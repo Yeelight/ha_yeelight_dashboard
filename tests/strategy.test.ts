@@ -75,6 +75,20 @@ describe("dashboard strategy", () => {
     expect(JSON.stringify(dashboard)).not.toContain("config/www/yeelight");
   });
 
+  it("shows actionable setup guidance when no scoped entities exist", async () => {
+    const ha = hass({}, { areas: [], devices: [], entities: [] });
+    const dashboard = await YeelightDashboardStrategy.generate({}, ha);
+    const overview = dashboard.views.find((view) => view.path === "overview")!;
+    expect(overview.sections).toHaveLength(1);
+    expect(overview.sections?.[0].title).toBe("开始使用");
+    const card = overview.sections?.[0].cards[0]!;
+    expect(card.type).toBe("markdown");
+    expect(String(card.content)).toContain("/config/integrations/dashboard");
+    expect(String(card.content)).toContain("/config/areas");
+    expect(String(card.content)).toContain("/config/devices");
+    expect(String(card.content)).toContain("为什么是空的？");
+  });
+
   it("generates HA custom canvas views with card view_layout when requested", async () => {
     const ha = hass(
       {

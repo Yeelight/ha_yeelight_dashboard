@@ -3,7 +3,7 @@ import { buildCanvasCards, canvasStyle } from "../layout/canvas-layout";
 import type { CanvasLayoutOverride } from "../layout/layout-types";
 import { buildRecipeSections, type RecipeTarget } from "../recipes/recipes";
 import { localize, type TranslationKey } from "../i18n";
-import type { LovelaceViewConfig } from "../types";
+import type { LovelaceSectionConfig, LovelaceViewConfig } from "../types";
 import { CANVAS_VIEW_TAG } from "./canvas-view";
 
 const VIEW_META: Record<RecipeTarget, { titleKey: TranslationKey; path: string; icon: string }> = {
@@ -22,7 +22,10 @@ export function buildSectionsViews(context: DashboardContext): LovelaceViewConfi
     .filter((target) => shouldIncludeView(context, target))
     .map((target) => {
       const meta = VIEW_META[target];
-      const sections = buildRecipeSections(target, context);
+      const sections =
+        target === "overview" && context.entities.length === 0
+          ? [setupSection(context)]
+          : buildRecipeSections(target, context);
       const title = localize(context.hass, meta.titleKey);
       if (context.config.layout_mode === "canvas") {
         return {
@@ -47,6 +50,25 @@ export function buildSectionsViews(context: DashboardContext): LovelaceViewConfi
         sections: sections.length ? sections : [{ type: "grid", title, cards: [{ type: "markdown", content: `### ${title}\n${localize(context.hass, "empty.no_entities")}` }] }]
       };
     });
+}
+
+function setupSection(context: DashboardContext): LovelaceSectionConfig {
+  const title = localize(context.hass, "setup.title");
+  const content = [
+    `## ${title}`,
+    localize(context.hass, "setup.intro"),
+    "",
+    `- [${localize(context.hass, "setup.gateway")}](/config/integrations/dashboard)`,
+    `- [${localize(context.hass, "setup.areas")}](/config/areas)`,
+    `- [${localize(context.hass, "setup.discovered")}](/config/devices)`,
+    "",
+    `> **${localize(context.hass, "setup.why_empty")}** ${localize(context.hass, "setup.why_empty_detail")}`
+  ].join("\n");
+  return {
+    type: "grid",
+    title: localize(context.hass, "setup.section_title"),
+    cards: [{ type: "markdown", content }]
+  };
 }
 
 function shouldIncludeView(context: DashboardContext, target: RecipeTarget): boolean {
