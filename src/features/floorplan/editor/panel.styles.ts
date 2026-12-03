@@ -15,8 +15,14 @@ export const floorplanEditorStyles = css`
 .side button.danger { color: var(--error-color, #db4437); }
 .topbar select { padding: 4px 8px; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 4px; max-width: 220px; }
 .similar-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+/* 胶囊组的引导词：没有它，一排药丸看不出是"同尺寸家族"还是别的筛选 */
+.similar-chips .chips-label { font-size: 11px; color: var(--secondary-text-color, #5f6368); margin-right: 2px; }
 .similar-chips .chip { padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--divider-color, #e0e0e0); background: color-mix(in srgb, var(--primary-color, #03a9f4) 8%, var(--card-background-color, #fff)); color: inherit; cursor: pointer; }
 .similar-chips .chip:hover { border-color: var(--primary-color, #03a9f4); color: var(--primary-color, #03a9f4); }
+/* 「只看适合<房间>」：房间名单独一档字号，按钮再长也不会盖过主按钮的视觉重量 */
+.topbar button .filter-room { margin-left: 4px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--primary-color, #03a9f4) 16%, transparent); font-size: 11px; }
+.topbar button.active .filter-room { background: color-mix(in srgb, var(--primary-color, #03a9f4) 24%, transparent); }
+.topbar button ha-icon { --mdc-icon-size: 16px; margin-right: 4px; vertical-align: -3px; }
 .workspace { display: flex; flex: 1; min-height: 0; }
 .canvas-wrap { position: relative; flex: 1 1 auto; display: flex; min-width: 0; min-height: 0; background: var(--card-background-color, #fff); }
 .floorplan-canvas { flex: 1 1 auto; min-width: 0; min-height: 0; touch-action: none; user-select: none; display: block; }

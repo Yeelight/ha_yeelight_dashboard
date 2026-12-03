@@ -486,18 +486,33 @@ export function furnitureByGroup(): Array<{ group: FurnitureGroup; label: string
 }
 
 /**
- * 按房间名推"这个房间通常放什么"：返回置顶的分组（NeonPlan 的"按房间类型过滤库"）。
- * 只做关键词匹配，认不出就返回空数组——不猜，宁可不置顶也不把厨房电器推到卧室。
+ * 按房间名推"这个房间通常放什么"：返回推荐的分组（NeonPlan 的"按房间类型过滤库"）。
+ * 只做关键词匹配，认不出就返回 null——不猜，宁可不推荐也不把厨房电器推到卧室。
+ *
+ * 顺序即优先级，且必须"更具体的在前"：
+ * - 儿童房 在 卧室 之前（"儿童房"含"房"，不是卧室的通用子集：婴儿床/尿布台只在儿童组）
+ * - 餐厨 在 厨房 之前命中厨房（"餐厨"是一体空间，按厨房配）
+ * - 餐厅 单独一条，因为纯餐厅只有餐桌椅和边柜，不需要灶台吊柜
+ * - 衣帽间 在 卧室 之前（"主卧衣帽间"应当按衣帽间配，不是按卧室）
+ * 不写成裸「室」这类宽词：一旦宽词在前，后面所有细分规则全部失效。
  */
 const ROOM_TYPE_GROUPS: Array<{ pattern: RegExp; groups: FurnitureGroup[]; label: string }> = [
-  { pattern: /卧室|主卧|次卧|儿童房|老人房|客房|衣帽|bedroom|kids?/i, groups: ["sleeping", "storage", "surface", "seating", "smart", "decor"], label: "卧室" },
-  { pattern: /厨房|餐厅|餐厨|kitchen|dining/i, groups: ["kitchen", "appliance", "surface", "seating", "storage", "smart"], label: "厨房 / 餐厅" },
-  { pattern: /卫|浴|洗手间|厕所|bath|toilet|wc/i, groups: ["bathroom", "household", "smart", "storage"], label: "卫生间" },
-  { pattern: /客厅|起居|影音|室|living|media|theatre/i, groups: ["seating", "living", "surface", "storage", "smart", "decor", "plants"], label: "客厅" },
-  { pattern: /书房|办公|工作|office|study/i, groups: ["office", "surface", "seating", "storage", "smart"], label: "书房" },
-  { pattern: /阳台|露台|天台|庭院|花园|院|outdoor|balcony|terrace|garden|patio/i, groups: ["plants", "outdoor", "household", "seating"], label: "户外" },
+  { pattern: /儿童房|宝宝房|婴儿房|kids|nursery|children/i, groups: ["kids", "sleeping", "storage", "decor", "smart"], label: "儿童房" },
+  { pattern: /衣帽间|衣帽|衣柜|closet|wardrobe|dressing/i, groups: ["storage", "decor", "smart"], label: "衣帽间" },
+  { pattern: /卧室|主卧|次卧|老人房|客房|bedroom|guest/i, groups: ["sleeping", "storage", "surface", "seating", "decor", "smart"], label: "卧室" },
+  { pattern: /厨房|餐厨|kitchen/i, groups: ["kitchen", "appliance", "surface", "storage", "smart"], label: "厨房" },
+  { pattern: /餐厅|dining/i, groups: ["surface", "seating", "kitchen", "decor", "storage", "smart"], label: "餐厅" },
+  { pattern: /卫|浴|洗手间|厕所|bath|toilet|wc/i, groups: ["bathroom", "household", "storage", "smart"], label: "卫生间" },
+  { pattern: /客厅|起居|影音|living|media|theatre/i, groups: ["seating", "living", "surface", "storage", "plants", "decor", "smart"], label: "客厅" },
+  { pattern: /书房|办公|工作|study|office/i, groups: ["office", "surface", "seating", "storage", "smart"], label: "书房" },
+  { pattern: /阳台|露台|天台|庭院|花园|院|outdoor|balcony|terrace|garden|patio/i, groups: ["plants", "outdoor", "seating", "household"], label: "户外" },
   { pattern: /健身|gym|fitness/i, groups: ["fitness", "household", "smart"], label: "健身区" },
-  { pattern: /车库|停车|garage|parking/i, groups: ["outdoor", "energy", "climate", "smart", "storage"], label: "车库" }
+  { pattern: /车库|停车|garage|parking/i, groups: ["outdoor", "energy", "climate", "storage", "smart"], label: "车库" },
+  { pattern: /洗衣|家政|杂物|家务|laundry|utility/i, groups: ["household", "appliance", "storage", "smart"], label: "家政区" },
+  { pattern: /储物|储藏|仓库|storage room|pantry/i, groups: ["storage", "household", "smart"], label: "储物间" },
+  { pattern: /玄关|门厅|入口|entry|foyer/i, groups: ["storage", "household", "decor", "smart"], label: "玄关" },
+  { pattern: /走廊|过道|楼梯间|corridor|hallway|stairwell/i, groups: ["decor", "storage", "smart"], label: "走廊" },
+  { pattern: /宠物|猫|狗|pet/i, groups: ["pets", "household", "smart"], label: "宠物区" }
 ];
 
 export type RoomFurnitureHint = { label: string; groups: FurnitureGroup[] };
@@ -505,11 +520,50 @@ export type RoomFurnitureHint = { label: string; groups: FurnitureGroup[] };
 export function roomFurnitureHint(roomName: string | null | undefined): RoomFurnitureHint | null {
   const name = (roomName ?? "").trim();
   if (!name) return null;
-  // 更具体的关键词先匹配：顺序即优先级（"儿童房"比"房"更具体，但两者都在卧室条目里）
   for (const rule of ROOM_TYPE_GROUPS) {
     if (rule.pattern.test(name)) return { label: rule.label, groups: rule.groups };
   }
   return null;
+}
+
+/** 家具库的一栏（一个 optgroup）。recommended = 这栏是按房间类型推出来的。 */
+export type FurnitureLibrarySection = {
+  group: FurnitureGroup;
+  label: string;
+  items: FurnitureCategory[];
+  recommended: boolean;
+};
+
+/**
+ * 家具库的渲染顺序：按房间类型推荐的分组在前（每个只出现一次），其余分组在后。
+ *
+ * 为什么要这个函数：早先工具栏是"置顶组 + 全量组"各渲染一遍，
+ * 同一个组在 300 项的下拉里出现两次，用户以为目录里有两套床具。
+ * `onlyRecommended` 打开后只剩推荐的分组——这是"按房间过滤"真正落地的形态，
+ * 而不是把推荐项顶到最前面还得让人往下拖着找。
+ */
+export function furnitureLibrary(
+  roomName: string | null | undefined,
+  options: { onlyRecommended?: boolean } = {}
+): { hint: RoomFurnitureHint | null; sections: FurnitureLibrarySection[] } {
+  const hint = roomFurnitureHint(roomName);
+  const byGroup = furnitureByGroup();
+  const sections: FurnitureLibrarySection[] = [];
+  const used = new Set<FurnitureGroup>();
+  for (const group of hint?.groups ?? []) {
+    const bucket = byGroup.find((candidate) => candidate.group === group);
+    if (!bucket || bucket.items.length === 0) continue;
+    used.add(group);
+    sections.push({ group, label: bucket.label, items: bucket.items, recommended: true });
+  }
+  // 认不出房间时"只推荐"没有依据：退回全量，否则下拉是空的
+  if (!options.onlyRecommended || !hint) {
+    for (const bucket of byGroup) {
+      if (used.has(bucket.group) || bucket.items.length === 0) continue;
+      sections.push({ group: bucket.group, label: bucket.label, items: bucket.items, recommended: false });
+    }
+  }
+  return { hint, sections };
 }
 
 /**

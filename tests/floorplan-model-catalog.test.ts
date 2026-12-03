@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FURNITURE_CATALOG, FURNITURE_GROUP_LABEL, FurnitureGroup, furnitureCategory, furnitureByGroup, roomFurnitureHint, similarFurniture } from "../src/domain/floorplan/catalog";
+import { FURNITURE_CATALOG, FURNITURE_GROUP_LABEL, FurnitureGroup, furnitureByGroup, furnitureCategory, furnitureLibrary, roomFurnitureHint, similarFurniture } from "../src/domain/floorplan/catalog";
 import { buildModel } from "../src/features/floorplan/components/model-registry";
 import { furnitureSymbol } from "../src/features/floorplan/components/plan-2d";
 import type { ModelSize } from "../src/features/floorplan/components/furniture-models";
@@ -119,6 +119,52 @@ describe("roomFurnitureHint / similarFurniture", () => {
     expect(roomFurnitureHint("书房")?.groups[0]).toBe("office");
     expect(roomFurnitureHint("神秘空间")).toBeNull();
     expect(roomFurnitureHint("")).toBeNull();
+  });
+
+  it("ranks narrow room types ahead of the broad ones", () => {
+    // 顺序即优先级：细分房间必须压过通用房间，否则"儿童房"永远按卧室配
+    expect(roomFurnitureHint("儿童房")?.label).toBe("儿童房");
+    expect(roomFurnitureHint("主卧衣帽间")?.label).toBe("衣帽间");
+    expect(roomFurnitureHint("餐厨一体")?.label).toBe("厨房");
+    expect(roomFurnitureHint("餐厅")?.label).toBe("餐厅");
+    expect(roomFurnitureHint("洗衣房")?.label).toBe("家政区");
+    expect(roomFurnitureHint("玄关")?.label).toBe("玄关");
+    expect(roomFurnitureHint("收纳储藏室")?.label).toBe("储物间");
+    expect(roomFurnitureHint("猫房")?.label).toBe("宠物区");
+    expect(roomFurnitureHint("二楼走廊")?.label).toBe("走廊");
+    // 裸「室」不再当客厅：影音室靠「影音」，普通"室"字不该把任何房间判成客厅
+    expect(roomFurnitureHint("工作室")?.label).not.toBe("客厅");
+  });
+
+  it("lists every group exactly once when it recommends by room", () => {
+    // 早先"推荐组 + 全量组"各渲染一遍，同一套床具在下拉里出现两次
+    const { hint, sections } = furnitureLibrary("主卧");
+    expect(hint?.label).toBe("卧室");
+    const groups = sections.map((section) => section.group);
+    expect(new Set(groups).size).toBe(groups.length);
+    // 推荐组排在前面，且全部标 recommended
+    const recommended = sections.filter((section) => section.recommended).map((section) => section.group);
+    expect(recommended).toEqual(hint!.groups.filter((group) => recommended.includes(group)));
+    expect(sections.slice(0, recommended.length).every((section) => section.recommended)).toBe(true);
+    // 一条不丢：全量模式下条目总数与目录一致
+    expect(sections.reduce((sum, section) => sum + section.items.length, 0)).toBe(FURNITURE_CATALOG.length);
+  });
+
+  it("narrows to only the recommended groups when asked", () => {
+    const bedroom = furnitureLibrary("主卧", { onlyRecommended: true });
+    expect(bedroom.sections.every((section) => section.recommended)).toBe(true);
+    expect(bedroom.sections.map((section) => section.group).sort()).toEqual(
+      [...roomFurnitureHint("主卧")!.groups].sort()
+    );
+    const narrowed = bedroom.sections.reduce((sum, section) => sum + section.items.length, 0);
+    expect(narrowed).toBeGreaterThan(0);
+    // 过滤要真的短：认得出房间时不该还是 300 项
+    expect(narrowed).toBeLessThan(FURNITURE_CATALOG.length);
+    // 认不出房间时不该假装知道：只推荐模式下退回全量，否则下拉会空掉
+    const unknown = furnitureLibrary("神秘空间", { onlyRecommended: true });
+    expect(unknown.hint).toBeNull();
+    expect(unknown.sections.length).toBeGreaterThan(0);
+    expect(unknown.sections.some((section) => section.recommended)).toBe(false);
   });
 
   it("returns same-group items within ±20% size as the similar family", () => {

@@ -93,6 +93,7 @@ import {
   saveIsoViewConfig,
   type IsoViewPreset
 } from "../../../domain/floorplan/projection";
+import { furnitureLibrary } from "../../../domain/floorplan/catalog";
 import { FloorplanGeometryLayer } from "../../../domain/floorplan/types";
 import type { HomeAssistant } from "../../../types";
 
@@ -103,6 +104,27 @@ const SNAP_PLACE_TOLERANCE_M = 0.5;
 
 /** 侧栏提示停留时长：够读完一句话，又不至于一直占着底部。 */
 const MESSAGE_TTL_MS = 6000;
+
+/** 家具库「只看适合这间房」的偏好：跟 analyze 的 key 一样只落本浏览器。 */
+const ONLY_RECOMMENDED_STORAGE_KEY = "lucore-floorplan-only-recommended";
+
+function readOnlyRecommended(): boolean {
+  try {
+    // 缺省 true：认出房间时先给一个短列表，比先给 300 项更有用
+    return window.localStorage.getItem(ONLY_RECOMMENDED_STORAGE_KEY) !== "0";
+  } catch {
+    // 隐私模式会抛错，按默认值走
+    return true;
+  }
+}
+
+function writeOnlyRecommended(value: boolean): void {
+  try {
+    window.localStorage.setItem(ONLY_RECOMMENDED_STORAGE_KEY, value ? "1" : "0");
+  } catch {
+    // 存不下不影响功能，下次还是默认值
+  }
+}
 
 // 面板工具第一版面向板端管理员，中文直接内嵌；国际化需要时再抽 key。
 export /**
@@ -131,6 +153,7 @@ export class LucoreFloorplanEditor extends LitElement {
     drawingPoints: { state: true },
     selection: { state: true },
     furnitureType: { state: true },
+    onlyRecommended: { state: true },
     message: { state: true },
     busy: { state: true },
     areas: { state: true },
@@ -192,6 +215,8 @@ export class LucoreFloorplanEditor extends LitElement {
   drawingPoints: FloorplanPoint[] = [];
   selection: Selection = null;
   furnitureType = "bed";
+  /** 家具库只看推荐分组：默认开，用户手动切全量后记住（落 localStorage） */
+  onlyRecommended = readOnlyRecommended();
   message = "";
   busy = "";
   /** Extended OpenAI Conversation 配置条目（HA 集成识图通道的候选） */
@@ -266,6 +291,8 @@ export class LucoreFloorplanEditor extends LitElement {
       void this.loadContext();
     }
     // 画完 / 识别完 / 换楼层后，"适配视图"的范围要跟着内容走；用户没动过视口就自动跟着适配。
+    // 换选中对象时推荐集可能变（选中卧室 vs 选中厨房），当前类型要跟着修正
+    if (changed.has("selection")) this.ensureFurnitureTypeVisible();
     if (changed.has("doc") || changed.has("image") || changed.has("activeFloorId")) {
       const wasFit = this.view && this.fit ? Math.abs(this.view.w - this.fit.w) < 1e-6 : true;
       const fit = this.computeFit();
@@ -2110,6 +2137,7 @@ export class LucoreFloorplanEditor extends LitElement {
         canRedo: this.canRedo,
         hasFurnitureSelection: this.selection?.kind === "furniture",
         roomName: this.selectedRoomName(),
+        onlyRecommended: this.onlyRecommended,
         preview3d: this.preview3d
       },
       {
@@ -2123,6 +2151,13 @@ export class LucoreFloorplanEditor extends LitElement {
             this.commit(rotateFurniture(this.doc, this.selection.floorId, this.selection.id, 15)[0]);
           }
         },
+        onToggleOnlyRecommended: () => {
+          this.onlyRecommended = !this.onlyRecommended;
+          writeOnlyRecommended(this.onlyRecommended);
+          // 切到"只看推荐"时，当前类型可能不在推荐集里：换成一个在集里的，
+          // 否则下拉显示的值在列表里找不到，浏览器会显示成空白。
+          this.ensureFurnitureTypeVisible();
+        },
         onUndo: () => this.undo(),
         onRedo: () => this.redo(),
         onOpen3d: () => {
@@ -2130,6 +2165,26 @@ export class LucoreFloorplanEditor extends LitElement {
         }
       }
     );
+  }
+
+  /**
+   * 保证当前家具类型在"只看推荐"的列表里可见。
+   *
+   * 为什么要这一步：下拉的 value 不在任何 optgroup 里时，浏览器会显示成空白，
+   * 用户以为"家具类型丢了"。此时换推荐集里的第一项，并在提示里说明换成了什么——
+   * 静默替换比空白更糟，用户会以为自己选的床变成了别的。
+   */
+  private ensureFurnitureTypeVisible(): void {
+    if (!this.onlyRecommended) return;
+    const { sections } = furnitureLibrary(this.selectedRoomName(), { onlyRecommended: true });
+    if (sections.length === 0) return;
+    const keys = new Set(sections.flatMap((section) => section.items.map((item) => item.key)));
+    if (keys.has(this.furnitureType)) return;
+    const fallback = sections[0].items[0];
+    if (!fallback) return;
+    const previous = this.furnitureType;
+    this.furnitureType = fallback.key;
+    this.say(`「${previous}」不在这个房间的常用家具里，已换成「${fallback.label}」；再点一次「只看适合」可以看全部品类。`);
   }
 
   private finishDrawing(): void {
