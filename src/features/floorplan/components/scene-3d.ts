@@ -147,6 +147,35 @@ function mixHex(a: string, b: string, ratio: number): string {
   return `#${ca.clone().lerp(cb, ratio).getHexString()}`;
 }
 
+/**
+ * 相对亮度（WCAG 口径），用于决定叠在这块底色上该用深字还是浅字。
+ *
+ * 只看 `#rrggbb` / `rgb()` 两种形态即可——palette 里的颜色都经过
+ * resolveColor 归一化，落到这里不会是 `color(srgb …)`。
+ */
+function relativeLuminance(color: string): number {
+  const value = color.trim();
+  let r = 255;
+  let g = 255;
+  let b = 255;
+  const hex = /^#([0-9a-f]{6})$/i.exec(value);
+  const rgb = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(value);
+  if (hex) {
+    r = parseInt(hex[1].slice(0, 2), 16);
+    g = parseInt(hex[1].slice(2, 4), 16);
+    b = parseInt(hex[1].slice(4, 6), 16);
+  } else if (rgb) {
+    r = Number(rgb[1]);
+    g = Number(rgb[2]);
+    b = Number(rgb[3]);
+  }
+  const channel = (raw: number): number => {
+    const v = Math.min(1, Math.max(0, raw / 255));
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
 function resolveColor(raw: string, fallback: string): string {
   const value = raw.trim();
   if (value.length === 0) return fallback;
@@ -1240,19 +1269,23 @@ function buildLabelSprite(text: string, palette: ScenePalette, lit: boolean): Sp
   canvas.width = width * 2;
   canvas.height = height * 2;
   const ctx = canvas.getContext("2d");
+  // 描边色/文字色按舞台底色的明暗翻转。
+  //
+  // 原来固定"白描边 + 深字"：浅色舞台上是干净的文字光晕，
+  // 但深色舞台（编辑器 3D 弹窗）下白描边比字本身还亮，
+  // 每块名牌都成一团白毛边，房名基本读不出来。
+  // 明暗两条支路各自成立，才能一套代码喂两个主题。
+  const dark = relativeLuminance(palette.background) < 0.4;
   if (ctx) {
     ctx.scale(2, 2);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = "600 30px system-ui, -apple-system, 'PingFang SC', sans-serif";
-    // 不用白色圆角底板：浅色主题下就是"贴在墙上的白纸"，很抢眼。
-    // 改成文字自带描边光晕（与 2D 的 paint-order: stroke 同一思路），
-    // 压在任何背景上都读得清，又不引入一整块色块。
+    ctx.font = "600 32px system-ui, -apple-system, 'PingFang SC', sans-serif";
     ctx.lineJoin = "round";
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = "rgba(255,255,255,0.92)";
+    ctx.lineWidth = dark ? 7 : 8;
+    ctx.strokeStyle = dark ? "rgba(12,14,18,0.9)" : "rgba(255,255,255,0.92)";
     ctx.strokeText(text, width / 2, height / 2);
-    ctx.fillStyle = lit ? palette.floorLit : "#2f3338";
+    ctx.fillStyle = lit ? palette.floorLit : dark ? "#f2f0ec" : "#2f3338";
     ctx.fillText(text, width / 2, height / 2);
   }
   const texture = new CanvasTexture(canvas);

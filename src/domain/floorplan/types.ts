@@ -31,6 +31,14 @@ import type { AreaRegistryEntry } from "../../types";
 
 export type FloorplanPoint = [number, number];
 
+/**
+ * 标注字号作用类别：房间名、家具名、门窗名。
+ *
+ * 三类的"合适字号"天然不同：房间名要盖住整间房，家具名只是个小标签，
+ * 门窗名更小且常被墙压住。所以要能按类分别调，而不是一个全局倍率拉所有文字。
+ */
+export type FloorplanLabelKind = "room" | "furniture" | "fixture";
+
 export type FloorplanDocRoom = {
   id: string;
   name?: string;
@@ -38,14 +46,36 @@ export type FloorplanDocRoom = {
   area?: string;
   /** 户外区域（阳台/露台/花园/车库）：3D 画栏杆不画墙，导出时不强制关联 HA 区域 */
   outdoor?: boolean;
+  /** 本房间标注字号的单独倍率（缺省 1）：小房间不想被名字糊满时按间调 */
+  labelScale?: number;
   points: FloorplanPoint[];
 };
+
+/** 门的开启形式：决定了 2D 平面图怎么画（单开弧线/双开两边/推拉平行线/纯洞口）。 */
+export type FloorplanDoorKind = "single" | "double" | "sliding" | "opening";
+
+/** 窗的开启形式：决定 2D 画法（固定单线/推拉双线/平开带弧/纯洞口）。 */
+export type FloorplanWindowKind = "fixed" | "sliding" | "casement" | "opening";
 
 export type FloorplanDocDoor = {
   id?: string;
   at: FloorplanPoint;
   /** 门洞宽度（米） */
   width: number;
+  /** 门洞高度（米），立面/3D 用，2D 渲染忽略 */
+  height?: number;
+  /** 开启形式，缺省 single */
+  kind?: FloorplanDoorKind;
+  /** 铰链在哪一端（沿墙边方向），缺省 start */
+  hinge?: "start" | "end";
+  /** 往房间内侧还是外侧开，缺省 in */
+  swing?: "in" | "out";
+  /** 显示名（"主卧门"）；不填则按所属房间名推导 */
+  name?: string;
+  /** 本门标注字号的单独倍率（缺省 1） */
+  labelScale?: number;
+  /** 门上装的智能设备（门磁/智能锁），与家具的 entity 同义 */
+  entity?: string;
 };
 
 export type FloorplanDocWindow = {
@@ -56,6 +86,14 @@ export type FloorplanDocWindow = {
   height?: number;
   /** 窗台离地高（米），立面/3D 用，2D 渲染忽略 */
   sill?: number;
+  /** 开启形式，缺省 fixed */
+  kind?: FloorplanWindowKind;
+  /** 显示名（"阳台窗"）；不填则按所属房间名推导 */
+  name?: string;
+  /** 本窗标注字号的单独倍率（缺省 1） */
+  labelScale?: number;
+  /** 窗上装的智能设备（窗帘电机/窗磁） */
+  entity?: string;
 };
 
 export type FloorplanDocFurniture = {
@@ -90,6 +128,8 @@ export type FloorplanDocFurniture = {
   light?: string;
   /** 尺寸单位是米；灯具的 height 表示离地安装高度，默认按类型推断 */
   mountHeight?: number;
+  /** 本物件标注字号的单独倍率（缺省跟随类别设置） */
+  labelScale?: number;
 };
 
 export type FloorplanDocFloor = {
@@ -104,6 +144,14 @@ export type FloorplanDocFloor = {
   furniture?: FloorplanDocFurniture[];
 };
 
+/**
+ * 标注字号的分类设置。
+ *
+ * 取值是"绝对倍率"，回退链是 物件 → 类别 → 文档全局 `labelScale` → 1，
+ * 不做逐层相乘：用户在三处看到 1.2 就是同一个视觉大小，不用心算。
+ */
+export type FloorplanDocLabels = Partial<Record<FloorplanLabelKind, number>>;
+
 export type FloorplanDocument = {
   version: 1;
   unit: "m";
@@ -112,6 +160,8 @@ export type FloorplanDocument = {
   labelScale?: number;
   /** 标签内容档位：full = 名称+面积+灯数，name = 仅名称，hidden = 隐藏 */
   labelMode?: "full" | "name" | "hidden";
+  /** 分类标注字号（房间名 / 家具名 / 门窗名各自可调） */
+  labels?: FloorplanDocLabels;
 };
 
 export type FloorplanDocParseResult = {
@@ -125,6 +175,8 @@ export type FloorplanRoomGeometry = {
   /** HA area_id，仅当 `area` 填写且 registry 真实存在时非空 */
   areaId: string | null;
   outdoor: boolean;
+  /** 本房间标注字号倍率（文档值，未填为 null） */
+  labelScale: number | null;
   polygon: FloorplanPoint[];
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 };
@@ -133,12 +185,31 @@ export type FloorplanWallFixture = {
   id: string;
   at: FloorplanPoint;
   width: number;
+  /** 显示名；未填为 null（渲染层按所属房间名推导） */
+  name: string | null;
+  /** 标注字号倍率；未填为 null */
+  labelScale: number | null;
+  /** 绑定的 HA 实体（门磁/智能锁/窗帘电机） */
+  entityId: string | null;
   /** 吸附到的房间 id；null = 容差内没有墙段 */
   roomId: string | null;
   /** 吸附到的房间边序号（polygon 边 index）；与 roomId 同 null/非 null */
   edgeIndex: number | null;
   /** 沿边的参数化位置 0-1（起点→终点的比例） */
   offsetRatio: number | null;
+};
+
+export type FloorplanDoorGeometry = FloorplanWallFixture & {
+  kind: FloorplanDoorKind;
+  hinge: "start" | "end";
+  swing: "in" | "out";
+  height: number | null;
+};
+
+export type FloorplanWindowGeometry = FloorplanWallFixture & {
+  kind: FloorplanWindowKind;
+  height: number | null;
+  sill: number | null;
 };
 
 export type FloorplanFurnitureGeometry = {
@@ -155,6 +226,8 @@ export type FloorplanFurnitureGeometry = {
   lightKind: string | null;
   /** 离地安装高度（米）；null = 按 lightKind 推断 */
   mountHeight: number | null;
+  /** 本物件标注字号倍率；null = 跟随类别设置 */
+  labelScale: number | null;
 };
 
 export type FloorplanGeometryLayer = {
@@ -162,12 +235,13 @@ export type FloorplanGeometryLayer = {
   haFloorId: string | null;
   haFloorName: string | null;
   rooms: FloorplanRoomGeometry[];
-  doors: FloorplanWallFixture[];
-  windows: Array<Omit<FloorplanWallFixture, "width"> & { width: number; height: number | null; sill: number | null }>;
+  doors: FloorplanDoorGeometry[];
+  windows: FloorplanWindowGeometry[];
   furniture: FloorplanFurnitureGeometry[];
 };
 
 /** 渲染层别名：吸附结果已就绪的窗/家具条目 */
 export type FloorplanWindowFixture = FloorplanGeometryLayer["windows"][number];
+export type FloorplanDoorFixture = FloorplanGeometryLayer["doors"][number];
 export type FloorplanFurnitureFixture = FloorplanFurnitureGeometry;
 

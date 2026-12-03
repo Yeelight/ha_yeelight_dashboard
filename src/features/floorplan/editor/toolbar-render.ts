@@ -21,6 +21,8 @@ export type ToolbarState = {
   hasFurnitureSelection: boolean;
   /** 主选中房间名：家具下拉置顶"适合这个房间"的分组；null 不置顶 */
   roomName: string | null;
+  /** 是否开了 3D 弹窗（按钮高亮） */
+  preview3d: boolean;
 };
 
 export type ToolbarHandlers = {
@@ -29,6 +31,8 @@ export type ToolbarHandlers = {
   onPickFurnitureType: (type: string) => void;
   onRotateFurniture: () => void;
   onUndo: () => void;
+  /** 打开 3D 预览弹窗 */
+  onOpen3d: () => void;
 };
 
 /** 置顶「适合：卧室」：按房间名把常用的几个分组提到最前，认不出的房间不置顶。 */
@@ -94,6 +98,9 @@ export function renderToolbar(state: ToolbarState, handlers: ToolbarHandlers): T
           ${renderSimilarChips(state, handlers)}
         `
       : nothing}
+    <button class=${state.preview3d ? "active" : ""} title="打开 3D 预览（可拖拽旋转 / 滚轮缩放）" @click=${() => handlers.onOpen3d()}>
+      <ha-icon icon="mdi:cube-outline"></ha-icon>3D
+    </button>
     <button @click=${() => handlers.onUndo()} ?disabled=${!state.canUndo}>撤销</button>
   `;
 }

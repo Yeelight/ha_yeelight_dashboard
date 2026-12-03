@@ -21,6 +21,7 @@ const RECT_ROOM: FloorplanRoomGeometry = {
   name: "客厅",
   areaId: "living",
   outdoor: false,
+  labelScale: null,
   polygon: [
     [0, 0],
     [4, 0],
@@ -82,7 +83,17 @@ describe("doorSwingPath", () => {
   });
 
   it("returns null for an unattached door", () => {
-    const door = { id: "d", at: [9, 9] as [number, number], width: 0.9, roomId: null, edgeIndex: null, offsetRatio: null };
+    const door = {
+      id: "d",
+      at: [9, 9] as [number, number],
+      width: 0.9,
+      name: null,
+      labelScale: null,
+      entityId: null,
+      roomId: null,
+      edgeIndex: null,
+      offsetRatio: null
+    };
     expect(doorSwingPath(RECT_ROOM, door)).toBeNull();
   });
 });

@@ -2,11 +2,12 @@ import type { AreaRegistryEntry } from "../../types";
 import type {
   FloorplanDocFloor,
   FloorplanDocument,
+  FloorplanDoorGeometry,
   FloorplanFurnitureGeometry,
   FloorplanGeometryLayer,
   FloorplanPoint,
   FloorplanRoomGeometry,
-  FloorplanWallFixture
+  FloorplanWindowGeometry
 } from "./types";
 import { asFinite } from "./parse";
 import { furnitureCategory, isLightKey, lightCategory } from "./catalog";
@@ -50,6 +51,47 @@ function snapToWall(
     }
   }
   return best ? { roomId: best.roomId, edgeIndex: best.edgeIndex, offsetRatio: best.t } : null;
+}
+
+/** 吸附结果：投影到墙上的点 + 归属房间 / 边序号 / 边内比例。 */
+export type WallSnap = {
+  point: FloorplanPoint;
+  roomId: string;
+  edgeIndex: number;
+  offsetRatio: number;
+  dist: number;
+};
+
+/**
+ * 把任意点吸附到最近的墙面上（投影夹在边两端之间）。
+ *
+ * 与 `snapToWall` 的区别：那个只要"归属信息"（给几何层用），这个要"投影后的坐标"——
+ * 放门窗时把鼠标位置换成墙上的点，落件才不会离墙飘着。
+ */
+export function snapPointToWall(
+  at: FloorplanPoint,
+  rooms: FloorplanRoomGeometry[],
+  tolerance = SNAP_TOLERANCE_M
+): WallSnap | null {
+  let best: WallSnap | null = null;
+  for (const room of rooms) {
+    const { polygon } = room;
+    for (let edgeIndex = 0; edgeIndex < polygon.length; edgeIndex++) {
+      const a = polygon[edgeIndex];
+      const b = polygon[(edgeIndex + 1) % polygon.length];
+      const { dist, t } = pointToSegment(at, a, b);
+      if (dist > tolerance) continue;
+      if (best && dist >= best.dist) continue;
+      best = {
+        point: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+        roomId: room.roomId,
+        edgeIndex,
+        offsetRatio: t,
+        dist
+      };
+    }
+  }
+  return best;
 }
 
 function matchHaFloor(
@@ -105,20 +147,32 @@ export function buildFloorplanGeometry(
         name: room.name ?? null,
         areaId: room.area !== undefined && areaIds.has(room.area) ? room.area : null,
         outdoor: room.outdoor === true,
+        labelScale: room.labelScale ?? null,
         polygon: room.points,
         bounds: { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) }
       };
     });
-    const doors: FloorplanWallFixture[] = (floor.doors ?? []).map((door) => ({
+    const doors: FloorplanDoorGeometry[] = (floor.doors ?? []).map((door) => ({
       id: door.id ?? `door-${door.at[0]}-${door.at[1]}`,
       at: door.at,
       width: door.width,
+      name: door.name ?? null,
+      labelScale: door.labelScale ?? null,
+      entityId: door.entity ?? null,
+      kind: door.kind ?? "single",
+      hinge: door.hinge ?? "start",
+      swing: door.swing ?? "in",
+      height: door.height ?? null,
       ...(snapToWall(door.at, rooms) ?? { roomId: null, edgeIndex: null, offsetRatio: null })
     }));
-    const windows = (floor.windows ?? []).map((win) => ({
+    const windows: FloorplanWindowGeometry[] = (floor.windows ?? []).map((win) => ({
       id: win.id ?? `window-${win.at[0]}-${win.at[1]}`,
       at: win.at,
       width: win.width,
+      name: win.name ?? null,
+      labelScale: win.labelScale ?? null,
+      entityId: win.entity ?? null,
+      kind: win.kind ?? "fixed",
       height: win.height ?? null,
       sill: win.sill ?? null,
       ...(snapToWall(win.at, rooms) ?? { roomId: null, edgeIndex: null, offsetRatio: null })
@@ -135,7 +189,8 @@ export function buildFloorplanGeometry(
       entityId: item.entity ?? null,
       // 灯具子类型：显式写了 light 就用它，否则看 type 本身是不是灯具键
       lightKind: item.light ?? (isLightKey(item.type) ? item.type : null),
-      mountHeight: item.mountHeight ?? null
+      mountHeight: item.mountHeight ?? null,
+      labelScale: item.labelScale ?? null
     }));
     return {
       docFloorId: floor.id,

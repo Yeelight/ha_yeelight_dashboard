@@ -1,0 +1,187 @@
+// 画布右键菜单：数据模型 + 渲染。
+//
+// 设计参照 Figma / excalidraw / Sweet Home 3D 的右键习惯，固定三段结构：
+//   ① 针对当前对象的直接操作（最多 5 项，最常用）
+//   ② 属性与关联（需要展开/输入的动作）
+//   ③ 编辑器级动作（撤销、视图、标注设置）
+// 分段的目的是让"看得见就能改"的东西留在画布上，右栏只放需要持续调整的
+// 长表单，避免右栏越堆越长（用户明确要求降低右栏负担）。
+import { html, nothing, type TemplateResult } from "lit";
+
+export type ContextMenuTarget =
+  | { kind: "room"; id: string }
+  | { kind: "door"; id: string }
+  | { kind: "window"; id: string }
+  | { kind: "furniture"; id: string }
+  | null;
+
+export type ContextMenuItem = {
+  label: string;
+  /** mdi 图标名；HA 前端已全局注册 ha-icon。 */
+  icon?: string;
+  /** 菜单项动作 id，panel 侧用 switch 分发。 */
+  action: string;
+  /** 传给动作的参数（例如区域 id、实体 id）。 */
+  value?: string;
+  disabled?: boolean;
+  danger?: boolean;
+  /** 右侧显示的快捷键提示。 */
+  hint?: string;
+};
+
+export type ContextMenuSection = { title?: string; items: ContextMenuItem[] };
+
+export type ContextMenuState = {
+  /** 相对编辑器容器的像素坐标。 */
+  x: number;
+  y: number;
+  target: ContextMenuTarget;
+  sections: ContextMenuSection[];
+};
+
+/** 菜单项渲染：图标 + 文案 + 快捷键提示；危险项用 error 色。 */
+function renderItem(item: ContextMenuItem, onPick: (item: ContextMenuItem) => void): TemplateResult {
+  return html`
+    <button
+      class="context-item${item.danger ? " danger" : ""}"
+      ?disabled=${Boolean(item.disabled)}
+      @click=${(event: Event) => {
+        event.stopPropagation();
+        if (!item.disabled) onPick(item);
+      }}
+    >
+      <span class="context-icon">
+        ${item.icon ? html`<ha-icon icon=${item.icon}></ha-icon>` : nothing}
+      </span>
+      <span class="context-label">${item.label}</span>
+      ${item.hint ? html`<span class="context-hint">${item.hint}</span>` : nothing}
+    </button>
+  `;
+}
+
+/**
+ * 渲染右键菜单。
+ *
+ * 用 fixed 定位而不是绝对定位：面板本身可能是滚动的，绝对定位会跟着画布跑偏。
+ * 坐标由调用方按视口坐标给出，并在渲染后夹进窗口内（见 panel 的 openContextMenu）。
+ */
+export function renderContextMenu(state: ContextMenuState, onPick: (item: ContextMenuItem) => void): TemplateResult {
+  return html`
+    <div class="context-menu" style=${`left:${state.x}px; top:${state.y}px`} @pointerdown=${(event: PointerEvent) => event.stopPropagation()}>
+      ${state.sections
+        .filter((section) => section.items.length > 0)
+        .map(
+          (section, index) => html`
+            ${index > 0 ? html`<div class="context-sep"></div>` : nothing}
+            ${section.title ? html`<div class="context-title">${section.title}</div>` : nothing}
+            ${section.items.map((item) => renderItem(item, onPick))}
+          `
+        )}
+    </div>
+  `;
+}
+
+/** 房间的右键菜单：改名 / 关联区域 / 复制 / 标注字号 / 删除。 */
+export function roomMenu(options: {
+  areaNames: Array<{ id: string; name: string }>;
+  currentArea: string | null;
+  hasCopy: boolean;
+}): ContextMenuSection[] {
+  return [
+    {
+      items: [
+        { label: "重命名", icon: "mdi:rename-box", action: "rename-room" },
+        { label: "复制一间", icon: "mdi:content-duplicate", action: "duplicate-room", disabled: !options.hasCopy },
+        { label: "删除房间", icon: "mdi:delete-outline", action: "delete", danger: true, hint: "Del" }
+      ]
+    },
+    {
+      title: "关联 HA 区域",
+      items:
+        options.areaNames.length > 0
+          ? options.areaNames.slice(0, 8).map((area) => ({
+              label: area.name,
+              icon: area.id === options.currentArea ? "mdi:check" : "mdi:home-outline",
+              action: "assign-area",
+              value: area.id
+            }))
+          : [{ label: "还没有 HA 区域", action: "noop", disabled: true }]
+    },
+    {
+      items: [
+        { label: "标注字号 +", icon: "mdi:format-size", action: "label-bigger" },
+        { label: "标注字号 −", icon: "mdi:format-size", action: "label-smaller" },
+        { label: "重置标注字号", icon: "mdi:restore", action: "label-reset" }
+      ]
+    }
+  ];
+}
+
+/** 门窗菜单：换边 / 翻转开向 / 改宽度 / 绑设备 / 删除。 */
+export function fixtureMenu(kind: "door" | "window", options: { hasEntity: boolean }): ContextMenuSection[] {
+  const widthPlus = { label: "宽度 +10cm", icon: "mdi:arrow-expand-horizontal", action: "width-plus" };
+  const widthMinus = { label: "宽度 −10cm", icon: "mdi:arrow-collapse-horizontal", action: "width-minus" };
+  const first =
+    kind === "door"
+      ? [
+          { label: "铰链换边", icon: "mdi:swap-horizontal", action: "flip-hinge" },
+          { label: "开向翻转（内/外开）", icon: "mdi:rotate-left", action: "flip-swing" }
+        ]
+      : [{ label: "换窗型", icon: "mdi:window-closed-variant", action: "cycle-kind" }];
+  return [
+    {
+      items: [
+        ...first,
+        widthPlus,
+        widthMinus,
+        { label: "删除", icon: "mdi:delete-outline", action: "delete", danger: true, hint: "Del" }
+      ]
+    },
+    {
+      title: "属性",
+      items: [
+        { label: options.hasEntity ? "更换绑定设备…" : "绑定设备…", icon: "mdi:devices", action: "bind-entity" },
+        { label: "标注字号 +", icon: "mdi:format-size", action: "label-bigger" },
+        { label: "标注字号 −", icon: "mdi:format-size", action: "label-smaller" }
+      ]
+    }
+  ];
+}
+
+/** 家具菜单：旋转 / 翻转 / 尺寸复位 / 绑设备 / 删除。 */
+export function furnitureMenu(options: { hasEntity: boolean; hasCustomSize: boolean }): ContextMenuSection[] {
+  return [
+    {
+      items: [
+        { label: "旋转 90°", icon: "mdi:rotate-right", action: "rotate-90" },
+        { label: "旋转 15°", icon: "mdi:rotate-right", action: "rotate-15" },
+        { label: "翻转朝向", icon: "mdi:flip-horizontal", action: "flip-180" },
+        { label: "尺寸复位", icon: "mdi:restore", action: "size-reset", disabled: !options.hasCustomSize },
+        { label: "删除", icon: "mdi:delete-outline", action: "delete", danger: true, hint: "Del" }
+      ]
+    },
+    {
+      title: "属性",
+      items: [
+        { label: options.hasEntity ? "更换绑定设备…" : "绑定设备…", icon: "mdi:devices", action: "bind-entity" },
+        { label: "重命名", icon: "mdi:rename-box", action: "rename-furniture" },
+        { label: "标注字号 +", icon: "mdi:format-size", action: "label-bigger" },
+        { label: "标注字号 −", icon: "mdi:format-size", action: "label-smaller" }
+      ]
+    }
+  ];
+}
+
+/** 空白处菜单：视图与文档级动作。 */
+export function canvasMenu(options: { canUndo: boolean; hasSelection: boolean }): ContextMenuSection[] {
+  return [
+    {
+      items: [
+        { label: "适配视图", icon: "mdi:fit-to-screen-outline", action: "fit-view", hint: "0" },
+        { label: "撤销", icon: "mdi:undo", action: "undo", disabled: !options.canUndo, hint: "Ctrl+Z" },
+        { label: "全选", icon: "mdi:select-all", action: "select-all" },
+        { label: "取消选择", icon: "mdi:close-circle-outline", action: "clear-selection", disabled: !options.hasSelection, hint: "Esc" }
+      ]
+    }
+  ];
+}

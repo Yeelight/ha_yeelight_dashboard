@@ -3,7 +3,12 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { renderFixtureGroup } from "./fixture-group";
 
-import { FloorplanDocument, FloorplanPoint } from "../../../domain/floorplan/types";
+import {
+  type FloorplanDocDoor,
+  type FloorplanDocWindow,
+  type FloorplanDocument,
+  type FloorplanPoint
+} from "../../../domain/floorplan/types";
 import { findRoomsWithoutArea, hasAnyAreaAssignment } from "../../../domain/floorplan/validate";
 
 import type { AnalyzeConfig } from "./analyze";
@@ -39,6 +44,14 @@ export type SideState = {
   areaNames: Map<string, string>;
   message: string;
   busy: string;
+  /** 当前楼层已有区域关联的房间数 / 总房间数（引导进度用） */
+  assignedCount: number;
+  /** 分类标注倍率（房间 / 家具 / 门窗），物件级另在各自面板单独调 */
+  labelScales: { room: number; furniture: number; fixture: number };
+  /** 当前是否已有未保存改动（顶栏"未保存"标记 + 引导第⑤步判完成） */
+  dirty: boolean;
+  /** 删楼层已进入二次确认（true 时按钮换成确认/取消，避免一次误点清掉整层） */
+  confirmingDeleteFloor: boolean;
 };
 
 export type SideHandlers = {
@@ -63,6 +76,7 @@ export type SideHandlers = {
   onPickFloor: (floorId: string) => void;
   onAddFloor: () => void;
   onDeleteFloor: () => void;
+  onCancelDeleteFloor: () => void;
   onRenameRoom: (roomId: string, name: string) => void;
   onAssignArea: (roomId: string, areaId: string) => void;
   onSetRoomOutdoor: (roomId: string, outdoor: boolean) => void;
@@ -75,6 +89,12 @@ export type SideHandlers = {
   /** 切换家具的灯具类型（空串表示"不是灯具"） */
   onPickLightKind: (furnitureId: string, lightKind: string) => void;
   onDeleteSelection: () => void;
+  /** 改门窗属性（宽度/高度/窗台/类型/铰链/开向/名称/字号/绑定实体），未给的键不动 */
+  onPatchFixture: (kind: "door" | "window", id: string, patch: Record<string, unknown>) => void;
+  /** 一键创建 HA 区域并绑定到该房间（名字已按房间名填好） */
+  onCreateArea: (roomId: string) => void;
+  /** 分类标注字号（1 = 默认，写 null 清掉） */
+  onCategoryLabel: (kind: "room" | "furniture" | "fixture", scale: number | null) => void;
 };
 
 function renderBaseMap(state: SideState, handlers: SideHandlers): TemplateResult {
@@ -202,6 +222,11 @@ function renderJsonGroup(state: SideState, handlers: SideHandlers): TemplateResu
   `;
 }
 
+function activeFloorName(state: SideState): string {
+  const floor = state.doc.floors.find((candidate) => candidate.id === state.activeFloorId);
+  return floor?.name ?? floor?.id ?? "当前楼层";
+}
+
 function renderFloorGroup(state: SideState, handlers: SideHandlers): TemplateResult {
   return html`
     <div class="group">
@@ -218,12 +243,125 @@ function renderFloorGroup(state: SideState, handlers: SideHandlers): TemplateRes
         )}
         <button @click=${() => handlers.onAddFloor()}>+ 楼层</button>
         ${state.doc.floors.length > 0
-          ? html`<button class="danger" @click=${() => handlers.onDeleteFloor()}>删楼层</button>`
+          ? state.confirmingDeleteFloor
+            ? html`<button
+                  class="danger"
+                  @click=${() => handlers.onDeleteFloor()}
+                  title="删除当前楼层及其所有房间、门窗与家具（可用 Ctrl/Cmd+Z 撤销）"
+                >
+                  确认删除「${activeFloorName(state)}」
+                </button>
+                <button @click=${() => handlers.onCancelDeleteFloor()}>取消</button>`
+            : html`<button
+                class="danger"
+                @click=${() => handlers.onDeleteFloor()}
+                title="删除当前楼层（需要二次确认，可用 Ctrl/Cmd+Z 撤销）"
+              >
+                删楼层
+              </button>`
           : nothing}
       </div>
     </div>
   `;
 }
+
+/** 门窗属性面板：以前选中门窗只有一个"删除"，改开向/换窗型/调宽窄都得重新放一个。 */
+function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): TemplateResult {
+  const selection = state.selection;
+  if (!selection || (selection.kind !== "door" && selection.kind !== "window")) return html`${nothing}`;
+  const floor = state.doc.floors.find((candidate) => candidate.id === selection.floorId);
+  const isDoor = selection.kind === "door";
+  const item = isDoor
+    ? (floor?.doors ?? []).find((candidate) => candidate.id === selection.id)
+    : (floor?.windows ?? []).find((candidate) => candidate.id === selection.id);
+  if (!item) return html`${nothing}`;
+  const door = isDoor ? (item as FloorplanDocDoor) : null;
+  const win = !isDoor ? (item as FloorplanDocWindow) : null;
+  const patch = (values: Record<string, unknown>) => handlers.onPatchFixture(selection.kind as "door" | "window", selection.id, values);
+  const labelScale = item.labelScale ?? state.labelScales.fixture;
+  return html`
+    <div class="group">
+      <div class="group-title">${isDoor ? "门" : "窗"}属性</div>
+      <label>名称
+        <input
+          .value=${item.name ?? ""}
+          placeholder=${isDoor ? "例如：入户门" : "例如：客厅落地窗"}
+          @change=${(event: Event) => patch({ name: (event.target as HTMLInputElement).value })}
+        />
+      </label>
+      <div class="row">
+        <label>宽度 ${(item.width ?? 0).toFixed(2)} m
+          <input type="range" min=${isDoor ? 0.4 : 0.3} max=${isDoor ? 3 : 6} step="0.05"
+            .value=${String(item.width)}
+            @input=${(event: Event) => patch({ width: Number((event.target as HTMLInputElement).value) })} />
+        </label>
+      </div>
+      ${isDoor
+        ? html`
+            <label>门型
+              <select @change=${(event: Event) => patch({ kind: (event.target as HTMLSelectElement).value })}>
+                ${DOOR_KIND_OPTIONS.map(
+                  (option) => html`<option value=${option.value} ?selected=${(door?.kind ?? "single") === option.value}>${option.label}</option>`
+                )}
+              </select>
+            </label>
+            <label>铰链位置
+              <select @change=${(event: Event) => patch({ hinge: (event.target as HTMLSelectElement).value })}>
+                <option value="start" ?selected=${(door?.hinge ?? "start") === "start"}>左侧（沿墙起点）</option>
+                <option value="end" ?selected=${door?.hinge === "end"}>右侧（沿墙终点）</option>
+              </select>
+            </label>
+            <label>开启方向
+              <select @change=${(event: Event) => patch({ swing: (event.target as HTMLSelectElement).value })}>
+                <option value="in" ?selected=${(door?.swing ?? "in") === "in"}>向内开</option>
+                <option value="out" ?selected=${door?.swing === "out"}>向外开</option>
+              </select>
+            </label>
+            <label>门高 ${(door?.height ?? 2.1).toFixed(2)} m
+              <input type="range" min="1.6" max="3" step="0.05" .value=${String(door?.height ?? 2.1)}
+                @input=${(event: Event) => patch({ height: Number((event.target as HTMLInputElement).value) })} />
+            </label>
+          `
+        : html`
+            <label>窗型
+              <select @change=${(event: Event) => patch({ kind: (event.target as HTMLSelectElement).value })}>
+                ${WINDOW_KIND_OPTIONS.map(
+                  (option) => html`<option value=${option.value} ?selected=${(win?.kind ?? "fixed") === option.value}>${option.label}</option>`
+                )}
+              </select>
+            </label>
+            <label>窗高 ${(win?.height ?? 1.4).toFixed(2)} m
+              <input type="range" min="0.3" max="3" step="0.05" .value=${String(win?.height ?? 1.4)}
+                @input=${(event: Event) => patch({ height: Number((event.target as HTMLInputElement).value) })} />
+            </label>
+            <label>窗台高 ${(win?.sill ?? 0.9).toFixed(2)} m
+              <input type="range" min="0" max="2.2" step="0.05" .value=${String(win?.sill ?? 0.9)}
+                @input=${(event: Event) => patch({ sill: Number((event.target as HTMLInputElement).value) })} />
+            </label>
+          `}
+      <label>标注字号 ${Math.round(labelScale * 100)}%
+        <input type="range" min="0.5" max="2.5" step="0.05" .value=${String(labelScale)}
+          @input=${(event: Event) => patch({ labelScale: Number((event.target as HTMLInputElement).value) })} />
+      </label>
+      <button class="danger" @click=${() => handlers.onDeleteSelection()}>删除${isDoor ? "门" : "窗"}</button>
+      <p class="hint">门窗贴在墙上：拖动会沿墙滑动，拖离墙超过半米保持原位。</p>
+    </div>
+  `;
+}
+
+const DOOR_KIND_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "single", label: "单开" },
+  { value: "double", label: "双开" },
+  { value: "sliding", label: "推拉" },
+  { value: "opening", label: "门洞" }
+];
+
+const WINDOW_KIND_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "fixed", label: "固定窗" },
+  { value: "sliding", label: "推拉窗" },
+  { value: "casement", label: "平开窗" },
+  { value: "opening", label: "窗洞" }
+];
 
 function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResult {
   const selection = state.selection;
@@ -235,8 +373,13 @@ function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResu
           <div class="group">
             <div class="group-title">房间属性</div>
             <label>名称
-              <input .value=${selectedRoom.name || ""} @change=${(event: Event) =>
-                handlers.onRenameRoom(selectedRoom.id, (event.target as HTMLInputElement).value)} />
+              <input
+                class="room-name"
+                .value=${selectedRoom.name || ""}
+                placeholder="例如：客厅"
+                @change=${(event: Event) =>
+                  handlers.onRenameRoom(selectedRoom.id, (event.target as HTMLInputElement).value)}
+              />
             </label>
             <label>关联区域
               <select @change=${(event: Event) =>
@@ -247,6 +390,11 @@ function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResu
                 )}
               </select>
             </label>
+            ${selectedRoom.area
+              ? nothing
+              : html`<button class="wide" @click=${() => handlers.onCreateArea(selectedRoom.id)}>
+                  在 HA 里创建「${selectedRoom.name || "这个房间"}」区域并关联
+                </button>`}
             <label class="checkbox"
               ><input
                 type="checkbox"
@@ -263,11 +411,6 @@ function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResu
             <button class="danger" @click=${() => handlers.onDeleteSelection()}>删除房间</button>
           </div>
         `
-      : nothing}
-    ${selection && selection.kind !== "room"
-      ? html`<div class="group">
-          <button class="danger" @click=${() => handlers.onDeleteSelection()}>删除选中项</button>
-        </div>`
       : nothing}
   `;
 }
@@ -291,15 +434,19 @@ function renderSelectedFixture(state: SideState, handlers: SideHandlers): Templa
 
 /** 户型图标注（房名/面积/灯数）的字号与显示档位；随文档保存，仪表盘同步生效。 */
 function renderLabelSettings(state: SideState, handlers: SideHandlers): TemplateResult {
-  const scale = state.doc.labelScale ?? 1;
   const mode = state.doc.labelMode ?? "full";
+  const category = (kind: "room" | "furniture" | "fixture", label: string) => {
+    const value = state.labelScales[kind];
+    return html`<label>${label} ${Math.round(value * 100)}%
+      <input type="range" min="0.4" max="3" step="0.05" .value=${String(value)}
+        @input=${(event: Event) => handlers.onCategoryLabel(kind, Number((event.target as HTMLInputElement).value))} />
+    </label>`;
+  };
   return html`
     <div class="group">
       <div class="group-title">标注显示</div>
-      <label>字号 ${Math.round(scale * 100)}%
-        <input type="range" min="0.4" max="2" step="0.05" .value=${String(scale)}
-          @input=${(event: Event) => handlers.onLabelScale(Number((event.target as HTMLInputElement).value))} />
-      </label>
+      ${category("room", "房间名")} ${category("fixture", "门窗")} ${category("furniture", "家具")}
+      <p class="hint">这三档是"这类东西默认多大"；选中单个房间/门窗/家具时，右侧面板里还能单独再调它的字号（单件优先于分类）。</p>
       <label>标注内容
         <select @change=${(event: Event) => handlers.onLabelMode((event.target as HTMLSelectElement).value)}>
           <option value="full" ?selected=${mode === "full"}>房间名 + 面积 + 灯数</option>
@@ -307,7 +454,7 @@ function renderLabelSettings(state: SideState, handlers: SideHandlers): Template
           <option value="hidden" ?selected=${mode === "hidden"}>隐藏标注</option>
         </select>
       </label>
-      <p class="hint">小房间文字挡住房间时，把字号调小或切到「仅房间名」。设置随户型文档保存，仪表盘上的户型图同步生效。</p>
+      <p class="hint">房间名挡住房间时把字号调小或切到「仅房间名」。设置随户型文档保存，仪表盘上的户型图同步生效。</p>
     </div>
   `;
 }
@@ -359,33 +506,62 @@ function renderFlowGuide(state: SideState, handlers: SideHandlers): TemplateResu
       hint: hasArea ? "一键写入，仪表盘户型图立即生效" : "先完成第 ④ 步，否则保存会被拦下"
     }
   ];
+  const doneCount = steps.filter((step) => step.done).length;
   const current = steps.findIndex((step) => !step.done);
+  if (current < 0) return html`${nothing}`;
+  // 折叠在侧栏底部，而不是常驻头部：右侧是操作区，向导只在没走完时提示，
+  // 顶栏有进度条（见 panel 的 guideProgress），这里默认收起，需要时展开。
   return html`
-    <ol class="flow-guide">
-      ${steps.map((step, index) =>
-        html`<li class=${`${step.done ? "done" : ""}${index === current ? " current" : ""}`}>
-          <button class="guide-step" @click=${step.onClick}>
-            <span class="guide-index">${index + 1}</span>
-            <span class="guide-text">
-              <span class="guide-label">${step.label}</span>
-              ${index === current ? html`<span class="guide-hint">${step.hint}</span>` : nothing}
-            </span>
-            ${step.done ? html`<span class="guide-check">✓</span>` : nothing}
-          </button>
-        </li>`
-      )}
-    </ol>
+    <details class="flow-guide-box">
+      <summary>
+        <span class="guide-progress-text">引导 · 第 ${current + 1} / ${steps.length} 步</span>
+        <span class="guide-bar"><span style=${`width:${Math.round((doneCount / steps.length) * 100)}%`}></span></span>
+        <span class="guide-now">${steps[current].label}</span>
+      </summary>
+      <ol class="flow-guide">
+        ${steps.map((step, index) =>
+          html`<li class=${`${step.done ? "done" : ""}${index === current ? " current" : ""}`}>
+            <button class="guide-step" @click=${step.onClick}>
+              <span class="guide-index">${index + 1}</span>
+              <span class="guide-text">
+                <span class="guide-label">${step.label}</span>
+                ${index === current ? html`<span class="guide-hint">${step.hint}</span>` : nothing}
+              </span>
+              ${step.done ? html`<span class="guide-check">✓</span>` : nothing}
+            </button>
+          </li>`
+        )}
+      </ol>
+    </details>
   `;
+}
+
+/** 引导进度（顶栏细条用）：返回当前步骤序号与完成数。 */
+export function guideProgress(state: SideState): { current: number; done: number; total: number; label: string } {
+  const hasRooms = state.floorRooms.length > 0;
+  const hasFurniture = (state.doc.floors.find((floor) => floor.id === state.activeFloorId)?.furniture ?? []).length > 0;
+  const hasArea = hasAnyAreaAssignment(state.doc);
+  const steps: Array<{ label: string; done: boolean }> = [
+    { label: "上传底图", done: state.image !== null || hasRooms },
+    { label: "画房间", done: hasRooms },
+    { label: "放门窗与家具", done: hasFurniture },
+    { label: "关联区域", done: hasArea },
+    { label: "保存", done: !state.dirty && hasArea }
+  ];
+  const done = steps.filter((step) => step.done).length;
+  const current = Math.min(steps.findIndex((step) => !step.done), steps.length - 1);
+  return { current: current < 0 ? steps.length - 1 : current, done, total: steps.length, label: steps[current < 0 ? steps.length - 1 : current].label };
 }
 
 export function renderSidePanel(state: SideState, handlers: SideHandlers): TemplateResult {
   return html`
     <div class="side">
-      ${renderFlowGuide(state, handlers)}
       ${renderBaseMap(state, handlers)} ${renderJsonGroup(state, handlers)} ${renderFloorGroup(state, handlers)}
-      ${renderLabelSettings(state, handlers)}
       ${renderRoomGroup(state, handlers)}
+      ${renderSelectedWallFixture(state, handlers)}
       ${renderSelectedFixture(state, handlers)}
+      ${renderLabelSettings(state, handlers)}
+      ${renderFlowGuide(state, handlers)}
       ${state.message ? html`<div class="message">${state.message}</div>` : nothing}
       ${state.busy ? html`<div class="message busy">${state.busy}</div>` : nothing}
     </div>

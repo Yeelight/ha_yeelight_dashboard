@@ -13,6 +13,8 @@ export const STRATEGY_TYPE = "yeelight-dashboard";
 export const STRATEGY_CONFIG_TYPE = `custom:${STRATEGY_TYPE}`;
 export const STRATEGY_TAG = "ll-strategy-dashboard-yeelight-dashboard";
 export const EDITOR_TAG = "yeelight-dashboard-strategy-editor";
+/** 配置结构版本：2 起 profile 默认主题不再用 Yeelight Minimal（会刷白仪表盘）。 */
+export const CONFIG_SCHEMA_VERSION = 2;
 
 const DEFAULT_VIEWS: Record<DashboardViewKey, boolean | "auto"> = {
   overview: true,
@@ -33,7 +35,12 @@ const PROFILE_DEFAULTS: Record<
   }
 > = {
   standard: {
-    theme: "Yeelight Minimal",
+    // 默认主题必须是 Yeelight Dark：出厂预置的 .storage/frontend_theme 也是它。
+    // 之前写 "Yeelight Minimal"，而 Minimal 自带 modes.light/dark 两套分支，
+    // HA 在 darkMode=false（用户系统没开夜间）时会套 Minimal 的浅色分支，
+    // 让 view 容器把 --ha-card-background 重算成 #FFFFFF，整块仪表盘变白底，
+    // 与产品预期的深色观感相反。Minimal 仍保留在 THEME_OPTIONS 里供用户自选。
+    theme: "Yeelight Dark",
     scope: "yeelight_and_area",
     layout_mode: "sections"
   },
@@ -52,7 +59,7 @@ const PROFILE_DEFAULTS: Record<
     preferences: { density: "compact", scene_limit: 6 }
   },
   advanced: {
-    theme: "Yeelight Minimal",
+    theme: "Yeelight Dark",
     scope: "all_area_devices",
     layout_mode: "sections",
     views: { environment: true, media: "auto", health: true },
@@ -64,9 +71,9 @@ export function defaultConfig(): YeelightDashboardConfig {
   const profileDefaults = PROFILE_DEFAULTS.standard;
   return {
     type: STRATEGY_CONFIG_TYPE,
-    schema_version: 1,
+    schema_version: CONFIG_SCHEMA_VERSION,
     profile: "standard",
-    theme: profileDefaults.theme || "Yeelight Minimal",
+    theme: profileDefaults.theme || "Yeelight Dark",
     scope: profileDefaults.scope || "yeelight_and_area",
     layout_mode: profileDefaults.layout_mode || "sections",
     area_mode: "auto",
@@ -85,18 +92,50 @@ export function defaultConfig(): YeelightDashboardConfig {
   };
 }
 
+/**
+ * schema 1 时期把 profile 默认主题持久化进 storage，而那时的默认值是
+ * "Yeelight Minimal"——Minimal 自带 modes.light/dark 两套分支，HA 在
+ * darkMode=false（用户系统没开夜间）时套它的浅色分支，会让 view 容器把
+ * --ha-card-background 重算成 #FFFFFF，整块仪表盘变白底。
+ *
+ * 这些存量值来自旧默认，不是用户手选，因此在 schema 1 → 2 时按该 profile
+ * 当前默认主题改写一次；升到 schema 2 之后用户再手动选 Minimal 就照存不误。
+ */
+const LEGACY_PROFILE_THEMES: Record<DashboardProfile, string[]> = {
+  standard: ["Yeelight Minimal"],
+  advanced: ["Yeelight Minimal"],
+  lighting: [],
+  panel: []
+};
+
+function migrateTheme(
+  profile: DashboardProfile,
+  theme: unknown,
+  profileDefaults: { theme?: string },
+  legacy: boolean
+): string {
+  const raw = typeof theme === "string" ? theme.trim() : "";
+  if (!raw) return profileDefaults.theme || "Yeelight Dark";
+  if (legacy && LEGACY_PROFILE_THEMES[profile].includes(raw)) {
+    return profileDefaults.theme || raw;
+  }
+  return raw;
+}
+
 export function normalizeConfig(input?: Partial<YeelightDashboardConfig>): YeelightDashboardConfig {
   const base = defaultConfig();
   const profile = enumValue(input?.profile, ["standard", "lighting", "panel", "advanced"], base.profile);
   const profileDefaults = PROFILE_DEFAULTS[profile];
+  // 没有 schema_version 的配置来自 schema 1 之前；等于 1 的同样要跑迁移。
+  const legacy = Number(input?.schema_version ?? 1) < CONFIG_SCHEMA_VERSION;
   const defaultPreferences = { ...base.preferences, ...(profileDefaults.preferences || {}) };
   return {
     ...base,
     ...input,
     type: STRATEGY_CONFIG_TYPE,
-    schema_version: 1,
+    schema_version: CONFIG_SCHEMA_VERSION,
     profile,
-    theme: String(input?.theme || profileDefaults.theme || base.theme),
+    theme: migrateTheme(profile, input?.theme, profileDefaults, legacy),
     scope: enumValue(input?.scope, ["yeelight_only", "yeelight_and_area", "all_area_devices"], profileDefaults.scope || base.scope),
     layout_mode: enumValue(input?.layout_mode, ["sections", "canvas"], profileDefaults.layout_mode || base.layout_mode),
     area_mode: enumValue(input?.area_mode, ["auto", "selected"], base.area_mode),

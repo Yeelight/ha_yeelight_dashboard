@@ -513,3 +513,240 @@ export function nearestEdge(polygon: FloorplanPoint[], point: FloorplanPoint, to
   }
   return best;
 }
+
+// ---------------------------------------------------------------------------
+// 门窗属性编辑、家具缩放、标注字号
+// ---------------------------------------------------------------------------
+
+/** 门窗共同的可编辑属性（name/labelScale/entity 是两者共有的）。 */
+export type FixturePatch = {
+  name?: string;
+  width?: number;
+  height?: number;
+  sill?: number;
+  kind?: string;
+  hinge?: "start" | "end";
+  swing?: "in" | "out";
+  labelScale?: number;
+  entity?: string;
+};
+
+/** 文字类字段：空串表示"清除这个键"，不留空字符串在文档里。 */
+function optionalText(value: string | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function dropUndefined<T extends Record<string, unknown>>(value: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined && entry !== null) out[key] = entry;
+  }
+  return out as T;
+}
+
+/** 门宽夹在 0.4~3m；超范围的输入直接夹回去，不静默丢弃用户意图。 */
+export const MIN_DOOR_WIDTH_M = 0.4;
+export const MAX_DOOR_WIDTH_M = 3;
+export const MIN_WINDOW_WIDTH_M = 0.3;
+export const MAX_WINDOW_WIDTH_M = 6;
+const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), max);
+
+/**
+ * 改一扇门的属性。
+ *
+ * 只改传进来的键：`width` 会按合理区间夹住，`name`/`entity` 传空串等于清除，
+ * 其余未传的键保持原值——右键菜单与属性面板可以只提交自己关心的那一项。
+ */
+export function updateDoor(doc: FloorplanDocument, floorId: string, id: string, patch: FixturePatch): [FloorplanDocument] {
+  const floor = doc.floors.find((candidate) => candidate.id === floorId);
+  if (!floor) return [doc];
+  const next = cloneFloor(doc, floorId)!;
+  next.doors = (next.doors || []).map((door) => {
+    if (door.id !== id) return door;
+    const name = optionalText(patch.name);
+    const entity = optionalText(patch.entity);
+    const merged: FloorplanDocDoor = {
+      ...door,
+      ...(patch.width !== undefined && Number.isFinite(patch.width)
+        ? { width: r3(clamp(patch.width, MIN_DOOR_WIDTH_M, MAX_DOOR_WIDTH_M)) }
+        : {}),
+      ...(patch.height !== undefined && Number.isFinite(patch.height) ? { height: r3(clamp(patch.height, 1.6, 3)) } : {}),
+      ...(patch.kind !== undefined ? { kind: patch.kind as FloorplanDocDoor["kind"] } : {}),
+      ...(patch.hinge !== undefined ? { hinge: patch.hinge } : {}),
+      ...(patch.swing !== undefined ? { swing: patch.swing } : {}),
+      ...(patch.labelScale !== undefined && Number.isFinite(patch.labelScale)
+        ? { labelScale: r3(clamp(patch.labelScale, 0.5, 2.5)) }
+        : {})
+    };
+    if (name === null) delete merged.name;
+    else if (typeof name === "string") merged.name = name;
+    if (entity === null) delete merged.entity;
+    else if (typeof entity === "string") merged.entity = entity;
+    return dropUndefined(merged);
+  });
+  return [withFloor(doc, next)];
+}
+
+/** 改一扇窗的属性；窗宽区间比门宽（落地窗更宽），窗高与窗台按建筑常识夹住。 */
+export function updateWindow(doc: FloorplanDocument, floorId: string, id: string, patch: FixturePatch): [FloorplanDocument] {
+  const floor = doc.floors.find((candidate) => candidate.id === floorId);
+  if (!floor) return [doc];
+  const next = cloneFloor(doc, floorId)!;
+  next.windows = (next.windows || []).map((win) => {
+    if (win.id !== id) return win;
+    const name = optionalText(patch.name);
+    const entity = optionalText(patch.entity);
+    const merged: FloorplanDocWindow = {
+      ...win,
+      ...(patch.width !== undefined && Number.isFinite(patch.width)
+        ? { width: r3(clamp(patch.width, MIN_WINDOW_WIDTH_M, MAX_WINDOW_WIDTH_M)) }
+        : {}),
+      ...(patch.height !== undefined && Number.isFinite(patch.height) ? { height: r3(clamp(patch.height, 0.3, 3)) } : {}),
+      ...(patch.sill !== undefined && Number.isFinite(patch.sill) ? { sill: r3(clamp(patch.sill, 0, 2.2)) } : {}),
+      ...(patch.kind !== undefined ? { kind: patch.kind as FloorplanDocWindow["kind"] } : {}),
+      ...(patch.labelScale !== undefined && Number.isFinite(patch.labelScale)
+        ? { labelScale: r3(clamp(patch.labelScale, 0.5, 2.5)) }
+        : {})
+    };
+    if (name === null) delete merged.name;
+    else if (typeof name === "string") merged.name = name;
+    if (entity === null) delete merged.entity;
+    else if (typeof entity === "string") merged.entity = entity;
+    return dropUndefined(merged);
+  });
+  return [withFloor(doc, next)];
+}
+
+/** 家具最小外形（米）：比这小就只剩一个抓不住的点。 */
+export const MIN_FURNITURE_SIZE_M = 0.2;
+export const MAX_FURNITURE_SIZE_M = 8;
+
+/**
+ * 缩放家具外包尺寸。
+ *
+ * `size` 是 [宽, 深]，两个方向独立夹取——单边手柄只改一边、角手柄传两边。
+ * 传 `null` 表示清掉自定义尺寸、回到目录默认值。
+ */
+export function resizeFurniture(
+  doc: FloorplanDocument,
+  floorId: string,
+  id: string,
+  size: [number, number] | null
+): [FloorplanDocument] {
+  const floor = doc.floors.find((candidate) => candidate.id === floorId);
+  if (!floor) return [doc];
+  const next = cloneFloor(doc, floorId)!;
+  next.furniture = (next.furniture || []).map((item) => {
+    if (item.id !== id) return item;
+    if (size === null) {
+      const cleared = { ...item };
+      delete cleared.size;
+      return cleared;
+    }
+    return {
+      ...item,
+      size: [
+        r3(clamp(Number.isFinite(size[0]) ? size[0] : MIN_FURNITURE_SIZE_M, MIN_FURNITURE_SIZE_M, MAX_FURNITURE_SIZE_M)),
+        r3(clamp(Number.isFinite(size[1]) ? size[1] : MIN_FURNITURE_SIZE_M, MIN_FURNITURE_SIZE_M, MAX_FURNITURE_SIZE_M))
+      ] as [number, number]
+    };
+  });
+  return [withFloor(doc, next)];
+}
+
+/** 改家具显示名（空串清除，渲染层退回按类型名显示）。 */
+export function renameFurniture(doc: FloorplanDocument, floorId: string, id: string, name: string): [FloorplanDocument] {
+  const floor = doc.floors.find((candidate) => candidate.id === floorId);
+  if (!floor) return [doc];
+  const next = cloneFloor(doc, floorId)!;
+  next.furniture = (next.furniture || []).map((item) => {
+    if (item.id !== id) return item;
+    const trimmed = name.trim();
+    if (trimmed.length === 0) {
+      const cleared = { ...item };
+      delete cleared.name;
+      return cleared;
+    }
+    return { ...item, name: trimmed };
+  });
+  return [withFloor(doc, next)];
+}
+
+/**
+ * 设置某个对象的标注字号倍率（房间 / 门窗 / 家具）。
+ *
+ * 传 `null` 清除对象级设置，回到类别设置；传 1 也当清除——1 是默认值，
+ * 落键只会让 JSON 变长而视觉无变化。
+ */
+export function setObjectLabelScale(
+  doc: FloorplanDocument,
+  floorId: string,
+  target: { kind: "room" | "door" | "window" | "furniture"; id: string },
+  scale: number | null
+): [FloorplanDocument] {
+  const floor = doc.floors.find((candidate) => candidate.id === floorId);
+  if (!floor) return [doc];
+  const next = cloneFloor(doc, floorId)!;
+  const apply = <T extends { id?: string; labelScale?: number }>(item: T): T => {
+    if (item.id !== target.id) return item;
+    if (scale === null) {
+      const cleared = { ...item };
+      delete cleared.labelScale;
+      return cleared;
+    }
+    return { ...item, labelScale: r3(clamp(scale, 0.5, 2.5)) };
+  };
+  if (target.kind === "room") next.rooms = next.rooms.map(apply);
+  else if (target.kind === "door") next.doors = (next.doors || []).map(apply);
+  else if (target.kind === "window") next.windows = (next.windows || []).map(apply);
+  else next.furniture = (next.furniture || []).map(apply);
+  return [withFloor(doc, next)];
+}
+
+/**
+ * 设置类别标注字号（`labels`）。
+ *
+ * 与 `labelScale` 的区别：`labelScale` 是"全文档统一缩放"，`labels` 是"按类别分别设"。
+ * 回退链是 物件 → 类别 → 全局 → 1，不做相乘，用户在三处看到同一个数字就是同一个大小。
+ */
+export function setCategoryLabelScale(
+  doc: FloorplanDocument,
+  kind: "room" | "furniture" | "fixture",
+  scale: number | null
+): [FloorplanDocument] {
+  const labels = { ...(doc.labels ?? {}) };
+  if (scale === null || Math.abs(scale - 1) < 1e-9) delete labels[kind];
+  else labels[kind] = r3(clamp(scale, 0.5, 2.5));
+  const next = { ...doc };
+  if (Object.keys(labels).length === 0) delete next.labels;
+  else next.labels = labels;
+  return [next];
+}
+
+/** 绑门窗到 HA 实体（门磁/智能锁/窗帘电机）；空串解绑。 */
+export function bindFixtureEntity(
+  doc: FloorplanDocument,
+  floorId: string,
+  kind: "door" | "window",
+  id: string,
+  entityId: string
+): [FloorplanDocument] {
+  return kind === "door" ? updateDoor(doc, floorId, id, { entity: entityId }) : updateWindow(doc, floorId, id, { entity: entityId });
+}
+
+/** 把家具旋转到指定绝对角度（手柄拖动用；rotateFurniture 是增量）。 */
+export function rotateFurnitureTo(
+  doc: FloorplanDocument,
+  floorId: string,
+  id: string,
+  deg: number
+): [FloorplanDocument] {
+  const floor = doc.floors.find((candidate) => candidate.id === floorId);
+  if (!floor) return [doc];
+  const next = cloneFloor(doc, floorId)!;
+  const normalized = ((Math.round(deg) % 360) + 360) % 360;
+  next.furniture = (next.furniture || []).map((item) => (item.id === id ? { ...item, rotation: normalized } : item));
+  return [withFloor(doc, next)];
+}

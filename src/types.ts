@@ -24,7 +24,7 @@ export type DashboardLayoutOverrides = Record<string, Record<string, DashboardLa
 
 export type YeelightDashboardConfig = {
   type?: string;
-  schema_version: 1;
+  schema_version: number;
   profile: DashboardProfile;
   theme: string;
   scope: DashboardScope;

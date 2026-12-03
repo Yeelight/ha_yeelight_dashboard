@@ -68,48 +68,260 @@ export function computeLayerViewBox(
   };
 }
 
-/** 门扇（朝房间内侧开 90°）+ 四分之一圆弧；未吸附门返回 null。 */
+/**
+ * 门扇（朝房间内侧开 90°）+ 四分之一圆弧；未吸附门返回 null。
+ *
+ * 保留这个薄封装是因为仪表盘 2D 卡片与既有测试都按「单扇 + 四分之一弧」取值；
+ * 真正的开法计算全在 doorSymbol 里，两处不会各算一套。
+ */
 export function doorSwingPath(
   room: FloorplanRoomGeometry,
   door: FloorplanWallFixture
 ): { leaf: [number, number, number, number]; arc: string } | null {
-  if (door.roomId === null || door.edgeIndex === null || door.offsetRatio === null || door.roomId !== room.roomId) {
+  const symbol = doorSymbol(room, door);
+  if (!symbol) return null;
+  const leaf = symbol.leaves[0];
+  const arc = symbol.arcs[0];
+  return leaf && arc ? { leaf, arc } : null;
+}
+
+/** 户型默认墙厚（米）：建筑图里墙体是有厚度的双线，不是一条细线。 */
+export const WALL_THICKNESS_M = 0.12;
+
+/** 墙上的开口（门洞 / 窗洞）在平面图上的完整画法。 */
+export type WallOpeningSymbol = {
+  /** 洞口线段（用来抹掉墙体）。 */
+  cut: { x1: number; y1: number; x2: number; y2: number };
+  /** 门扇 / 窗扇线段，每条 [x1, y1, x2, y2]。 */
+  leaves: Array<[number, number, number, number]>;
+  /** 开启弧线（SVG path d）。 */
+  arcs: string[];
+  /** 窗框双线（与墙垂直偏移 WALL_THICKNESS_M/2）。 */
+  frames: Array<[number, number, number, number]>;
+};
+
+/**
+ * 门窗的平面符号：单开/双开/推拉/纯洞口，铰链端与内外开向都参与计算。
+ *
+ * 为什么不各画各的：编辑器画布与仪表盘户型图必须逐像素一致，
+ * 用户在编辑器里把门翻到另一侧，仪表盘上看到的是同一扇门。
+ */
+function openingBasis(
+  room: FloorplanRoomGeometry,
+  fixture: FloorplanWallFixture
+): {
+  seg: { x1: number; y1: number; x2: number; y2: number };
+  ux: number;
+  uy: number;
+  nx: number;
+  ny: number;
+  len: number;
+} | null {
+  if (
+    fixture.roomId === null ||
+    fixture.edgeIndex === null ||
+    fixture.offsetRatio === null ||
+    fixture.roomId !== room.roomId
+  ) {
     return null;
   }
   const polygon = room.polygon;
-  const a = polygon[door.edgeIndex % polygon.length];
-  const b = polygon[(door.edgeIndex + 1) % polygon.length];
+  const a = polygon[fixture.edgeIndex % polygon.length];
+  const b = polygon[(fixture.edgeIndex + 1) % polygon.length];
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
-  const len = Math.hypot(dx, dy);
-  if (len === 0) return null;
+  const edgeLen = Math.hypot(dx, dy);
+  if (edgeLen === 0) return null;
   // 内法向 = 边向量旋转 90° 后朝房间质心的一侧
   const cx = room.bounds.minX + (room.bounds.maxX - room.bounds.minX) / 2;
   const cy = room.bounds.minY + (room.bounds.maxY - room.bounds.minY) / 2;
   const mx = (a[0] + b[0]) / 2;
   const my = (a[1] + b[1]) / 2;
-  let nx = -dy / len;
-  let ny = dx / len;
+  let nx = -dy / edgeLen;
+  let ny = dx / edgeLen;
   if (nx * (cx - mx) + ny * (cy - my) < 0) {
     nx = -nx;
     ny = -ny;
   }
-  const seg = edgeSegmentAt(room, door.edgeIndex, door.offsetRatio, door.width);
-  const leafWidth = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
-  if (leafWidth === 0) return null;
-  const leafX = r7(seg.x1 + nx * leafWidth);
-  const leafY = r7(seg.y1 + ny * leafWidth);
-  // SVG y 向下坐标系：从洞终点扫到门扇端，叉积 > 0 即顺时针 sweep=1
-  const cross = (dx / len) * ny - (dy / len) * nx;
-  const sweep = cross > 0 ? 1 : 0;
+  const seg = edgeSegmentAt(room, fixture.edgeIndex, fixture.offsetRatio, fixture.width);
+  const len = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
+  if (len === 0) return null;
+  return { seg, ux: (seg.x2 - seg.x1) / len, uy: (seg.y2 - seg.y1) / len, nx, ny, len };
+}
+
+/** 沿洞口方向的参数化取点：t=0 洞口起点，t=1 洞口终点。 */
+function along(
+  seg: { x1: number; y1: number; x2: number; y2: number },
+  t: number,
+  offsetX = 0,
+  offsetY = 0
+): [number, number] {
+  return [r7(seg.x1 + (seg.x2 - seg.x1) * t + offsetX), r7(seg.y1 + (seg.y2 - seg.y1) * t + offsetY)];
+}
+
+/**
+ * 门：`kind` 决定扇数与弧线，`hinge` 决定铰链端，`swing` 决定往哪边开。
+ *
+ * 纯洞口（opening）不画扇，只把墙抹掉——真实住宅里的过道门洞就是这样。
+ */
+export function doorSymbol(room: FloorplanRoomGeometry, door: FloorplanWallFixture): WallOpeningSymbol | null {
+  const basis = openingBasis(room, door);
+  if (!basis) return null;
+  const { seg, nx, ny, len } = basis;
+  const geometry = door as typeof door & {
+    kind?: string;
+    hinge?: "start" | "end";
+    swing?: "in" | "out";
+  };
+  const kind = geometry.kind ?? "single";
+  const hinge = geometry.hinge ?? "start";
+  const swing = geometry.swing ?? "in";
+  const sign = swing === "out" ? -1 : 1;
+  const mx = nx * sign;
+  const my = ny * sign;
+  const cut = { x1: seg.x1, y1: seg.y1, x2: seg.x2, y2: seg.y2 };
+
+  if (kind === "opening") return { cut, leaves: [], arcs: [], frames: [] };
+
+  if (kind === "sliding") {
+    // 推拉门：两扇错位的平行板，方向固定沿墙，没有铰链概念
+    const gap = Math.min(0.05, len * 0.08);
+    const [ax1, ay1] = along(seg, 0, mx * gap, my * gap);
+    const [ax2, ay2] = along(seg, 0.56, mx * gap, my * gap);
+    const [bx1, by1] = along(seg, 0.44, -mx * gap, -my * gap);
+    const [bx2, by2] = along(seg, 1, -mx * gap, -my * gap);
+    return {
+      cut,
+      leaves: [
+        [ax1, ay1, ax2, ay2],
+        [bx1, by1, bx2, by2]
+      ],
+      arcs: [],
+      frames: []
+    };
+  }
+
+  if (kind === "double") {
+    // 双开门：两扇各占一半，铰链分居洞口两端，各画自己的四分之一弧
+    const half = len / 2;
+    const startPivot: [number, number] = [seg.x1, seg.y1];
+    const endPivot: [number, number] = [seg.x2, seg.y2];
+    const startTip: [number, number] = [r7(startPivot[0] + mx * half), r7(startPivot[1] + my * half)];
+    const endTip: [number, number] = [r7(endPivot[0] + mx * half), r7(endPivot[1] + my * half)];
+    const startMeet = along(seg, 0.5);
+    const endMeet = along(seg, 0.5);
+    return {
+      cut,
+      leaves: [
+        [startPivot[0], startPivot[1], startTip[0], startTip[1]],
+        [endPivot[0], endPivot[1], endTip[0], endTip[1]]
+      ],
+      arcs: [
+        arcPath(startPivot, startMeet, startTip, half),
+        arcPath(endPivot, endMeet, endTip, half)
+      ],
+      frames: []
+    };
+  }
+
+  // 单开门：铰链端 90° 开扇 + 从洞口另一端扫到扇尖的四分之一弧
+  const pivot: [number, number] = hinge === "end" ? [seg.x2, seg.y2] : [seg.x1, seg.y1];
+  const other: [number, number] = hinge === "end" ? [seg.x1, seg.y1] : [seg.x2, seg.y2];
+  const tip: [number, number] = [r7(pivot[0] + mx * len), r7(pivot[1] + my * len)];
   return {
-    leaf: [seg.x1, seg.y1, leafX, leafY],
-    arc: `M ${seg.x2} ${seg.y2} A ${r7(leafWidth)} ${r7(leafWidth)} 0 0 ${sweep} ${leafX} ${leafY}`
+    cut,
+    leaves: [[pivot[0], pivot[1], tip[0], tip[1]]],
+    arcs: [arcPath(pivot, other, tip, len)],
+    frames: []
   };
 }
 
-/** 户型默认墙厚（米）：建筑图里墙体是有厚度的双线，不是一条细线。 */
-export const WALL_THICKNESS_M = 0.12;
+/**
+ * 圆弧 path：绕 pivot 从 from 扫到 to（两者到 pivot 等距，夹角 < 180°）。
+ *
+ * sweep 由叉积符号决定——SVG 的 y 轴向下，叉积为正对应正角度方向（视觉顺时针，sweep-flag=1）。
+ */
+function arcPath(pivot: [number, number], from: [number, number], to: [number, number], radius: number): string {
+  const cross = (from[0] - pivot[0]) * (to[1] - pivot[1]) - (from[1] - pivot[1]) * (to[0] - pivot[0]);
+  const sweep = cross > 0 ? 1 : 0;
+  return `M ${from[0]} ${from[1]} A ${r7(radius)} ${r7(radius)} 0 0 ${sweep} ${to[0]} ${to[1]}`;
+}
+
+/**
+ * 窗：`kind` 决定画法——固定窗两条平行双线，推拉窗中间断口，平开窗带开启弧，
+ * 纯洞口只抹墙。窗框始终贴墙厚中线两侧，保证"墙被挖开装了玻璃"的观感。
+ */
+export function windowSymbol(room: FloorplanRoomGeometry, win: FloorplanWallFixture): WallOpeningSymbol | null {
+  const basis = openingBasis(room, win);
+  if (!basis) return null;
+  const { seg, nx, ny, len } = basis;
+  const geometry = win as typeof win & { kind?: string };
+  const kind = geometry.kind ?? "fixed";
+  const cut = { x1: seg.x1, y1: seg.y1, x2: seg.x2, y2: seg.y2 };
+  if (kind === "opening") return { cut, leaves: [], arcs: [], frames: [] };
+
+  const half = WALL_THICKNESS_M / 2;
+  const inner: [number, number] = [nx * half, ny * half];
+  const outer: [number, number] = [-nx * half, -ny * half];
+
+  if (kind === "casement") {
+    // 平开窗：一扇贴墙偏移的玻璃线 + 朝内开启的半弧
+    const pivot: [number, number] = [seg.x1, seg.y1];
+    const tip: [number, number] = [r7(pivot[0] + nx * len), r7(pivot[1] + ny * len)];
+    const [gx1, gy1] = along(seg, 0, inner[0] * 1.6, inner[1] * 1.6);
+    const [gx2, gy2] = along(seg, 1, inner[0] * 1.6, inner[1] * 1.6);
+    return {
+      cut,
+      leaves: [[gx1, gy1, gx2, gy2], [pivot[0], pivot[1], tip[0], tip[1]]],
+      arcs: [arcPath(pivot, along(seg, 1), tip, len)],
+      frames: []
+    };
+  }
+
+  if (kind === "sliding") {
+    // 推拉窗：两扇错位的平行玻璃，中间留一道叠缝，两端各一封口
+    const [ax1, ay1] = along(seg, 0, inner[0], inner[1]);
+    const [ax2, ay2] = along(seg, 0.58, inner[0], inner[1]);
+    const [bx1, by1] = along(seg, 0.42, outer[0], outer[1]);
+    const [bx2, by2] = along(seg, 1, outer[0], outer[1]);
+    // 封口线：沿墙厚方向连接内外两条玻璃线的端点
+    const cap = (x: number, y: number): [number, number, number, number] => [
+      r7(x + inner[0]),
+      r7(y + inner[1]),
+      r7(x + outer[0]),
+      r7(y + outer[1])
+    ];
+    return {
+      cut,
+      leaves: [
+        [ax1, ay1, ax2, ay2],
+        [bx1, by1, bx2, by2]
+      ],
+      arcs: [],
+      frames: [
+        cap(ax1, ay1),
+        cap(ax2, ay2),
+        cap(bx1, by1),
+        cap(bx2, by2)
+      ]
+    };
+  }
+
+  // 固定窗（缺省）：墙厚两侧各一条平行线
+  const [ix1, iy1] = along(seg, 0, inner[0], inner[1]);
+  const [ix2, iy2] = along(seg, 1, inner[0], inner[1]);
+  const [ox1, oy1] = along(seg, 0, outer[0], outer[1]);
+  const [ox2, oy2] = along(seg, 1, outer[0], outer[1]);
+  return {
+    cut,
+    leaves: [],
+    arcs: [],
+    frames: [
+      [ix1, iy1, ix2, iy2],
+      [ox1, oy1, ox2, oy2]
+    ]
+  };
+}
 
 /** 多边形面积（平方米，鞋带公式取绝对值）。 */
 export function polygonArea(polygon: FloorplanGeometryLayer["rooms"][number]["polygon"]): number {

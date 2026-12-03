@@ -2,10 +2,12 @@ import type {
   FloorplanDocDoor,
   FloorplanDocFloor,
   FloorplanDocFurniture,
+  FloorplanDocLabels,
   FloorplanDocParseResult,
   FloorplanDocRoom,
   FloorplanDocWindow,
   FloorplanDocument,
+  FloorplanLabelKind,
   FloorplanPoint
 } from "./types";
 
@@ -14,9 +16,25 @@ import type {
  * 字段级坏数据降级保留并记 warnings。用户手改过的 JSON 不该让仪表盘整块白掉。
  */
 
+/** 标注字号倍率的合法区间：再大就撑破房间，再小就看不清（与侧栏滑杆一致）。 */
+export const LABEL_SCALE_MIN = 0.4;
+export const LABEL_SCALE_MAX = 3;
+
 /** 数值守卫：非有限数（NaN/Infinity/字符串）一律视为缺省，让坏字段降级而不是整块崩。 */
 export function asFinite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+/** 标注字号倍率守卫：夹到合法区间，1 视为"默认"不落键。 */
+function asLabelScale(value: unknown): number | null {
+  if (!asFinite(value)) return null;
+  const clamped = Math.min(Math.max(value, LABEL_SCALE_MIN), LABEL_SCALE_MAX);
+  return clamped === 1 ? null : Math.round(clamped * 100) / 100;
+}
+
+/** 非空字符串守卫。 */
+function asText(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 function parsePoint(value: unknown): FloorplanPoint | null {
@@ -53,11 +71,13 @@ function parseRooms(raw: unknown, warnings: string[], floorId: string): Floorpla
       return;
     }
     seenIds.add(id);
+    const roomScale = asLabelScale(source.labelScale);
     rooms.push({
       id,
       ...(typeof source.name === "string" && source.name.length > 0 ? { name: source.name } : {}),
       ...(typeof source.area === "string" && source.area.length > 0 ? { area: source.area } : {}),
       ...(source.outdoor === true ? { outdoor: true } : {}),
+      ...(roomScale !== null ? { labelScale: roomScale } : {}),
       points
     });
   });
@@ -75,9 +95,39 @@ function parseFixtures<T extends FloorplanDocDoor | FloorplanDocWindow | Floorpl
     .filter((item): item is T => item !== null);
 }
 
+/** 门窗共用的可选属性：名称、标注倍率、绑定实体。 */
+function sharedFixtureFields(source: Record<string, unknown>): {
+  name?: string;
+  labelScale?: number;
+  entity?: string;
+} {
+  const name = asText(source.name);
+  const scale = asLabelScale(source.labelScale);
+  const entity = asText(source.entity);
+  return {
+    ...(name !== null ? { name } : {}),
+    ...(scale !== null ? { labelScale: scale } : {}),
+    ...(entity !== null ? { entity } : {})
+  };
+}
+
+const DOOR_KINDS = new Set(["single", "double", "sliding", "opening"]);
+const WINDOW_KINDS = new Set(["fixed", "sliding", "casement", "opening"]);
+
 function parseDoor(source: Record<string, unknown>): FloorplanDocDoor | null {
   const at = parsePoint(source.at);
-  return at && asFinite(source.width) ? { ...(typeof source.id === "string" ? { id: source.id } : {}), at, width: source.width } : null;
+  if (!at || !asFinite(source.width)) return null;
+  return {
+    ...(typeof source.id === "string" ? { id: source.id } : {}),
+    at,
+    width: source.width,
+    ...(asFinite(source.height) ? { height: source.height } : {}),
+    // 未登记的取值直接丢键，让渲染层走缺省（single / start / in），不保留脏数据
+    ...(typeof source.kind === "string" && DOOR_KINDS.has(source.kind) ? { kind: source.kind as FloorplanDocDoor["kind"] } : {}),
+    ...(source.hinge === "start" || source.hinge === "end" ? { hinge: source.hinge } : {}),
+    ...(source.swing === "in" || source.swing === "out" ? { swing: source.swing } : {}),
+    ...sharedFixtureFields(source)
+  };
 }
 
 function parseWindow(source: Record<string, unknown>): FloorplanDocWindow | null {
@@ -88,7 +138,9 @@ function parseWindow(source: Record<string, unknown>): FloorplanDocWindow | null
     at,
     width: source.width,
     ...(asFinite(source.height) ? { height: source.height } : {}),
-    ...(asFinite(source.sill) ? { sill: source.sill } : {})
+    ...(asFinite(source.sill) ? { sill: source.sill } : {}),
+    ...(typeof source.kind === "string" && WINDOW_KINDS.has(source.kind) ? { kind: source.kind as FloorplanDocWindow["kind"] } : {}),
+    ...sharedFixtureFields(source)
   };
 }
 
@@ -96,6 +148,7 @@ function parseFurniture(source: Record<string, unknown>): FloorplanDocFurniture 
   const at = parsePoint(source.at);
   const type = typeof source.type === "string" && source.type.length > 0 ? source.type : "other";
   if (!at) return null;
+  const labelScale = asLabelScale(source.labelScale);
   return {
     ...(typeof source.id === "string" ? { id: source.id } : {}),
     type,
@@ -109,8 +162,23 @@ function parseFurniture(source: Record<string, unknown>): FloorplanDocFurniture 
     // （实体可能在 registry 之外，比如刚建的自动化实体，渲染层按 state 缺失降级）
     ...(typeof source.entity === "string" && source.entity.length > 0 ? { entity: source.entity } : {}),
     ...(typeof source.light === "string" && source.light.length > 0 ? { light: source.light } : {}),
-    ...(asFinite(source.mountHeight) ? { mountHeight: source.mountHeight } : {})
+    ...(asFinite(source.mountHeight) ? { mountHeight: source.mountHeight } : {}),
+    ...(labelScale !== null ? { labelScale } : {})
   };
+}
+
+const LABEL_KINDS: FloorplanLabelKind[] = ["room", "furniture", "fixture"];
+
+/** 分类标注字号：逐类守卫，全空则不落键（保持旧文档字节不变）。 */
+function parseLabels(raw: unknown): FloorplanDocLabels | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const source = raw as Record<string, unknown>;
+  const labels: FloorplanDocLabels = {};
+  for (const kind of LABEL_KINDS) {
+    const scale = asLabelScale(source[kind]);
+    if (scale !== null) labels[kind] = scale;
+  }
+  return Object.keys(labels).length > 0 ? labels : null;
 }
 
 /** 宽松解析 户型文档：结构错误整体拒绝，字段级坏数据降级保留并记 warnings。 */
@@ -145,12 +213,14 @@ export function parseFloorplanDocument(raw: unknown): FloorplanDocParseResult {
     : null;
   const labelMode =
     source.labelMode === "name" || source.labelMode === "hidden" ? source.labelMode : null;
+  const labels = parseLabels(source.labels);
   return {
     doc: {
       version: 1,
       unit: "m",
       ...(labelScale !== null && labelScale !== 1 ? { labelScale } : {}),
       ...(labelMode ? { labelMode } : {}),
+      ...(labels !== null ? { labels } : {}),
       floors
     },
     warnings
