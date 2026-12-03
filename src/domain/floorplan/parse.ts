@@ -84,15 +84,37 @@ function parseRooms(raw: unknown, warnings: string[], floorId: string): Floorpla
   return rooms;
 }
 
+/**
+ * 解析门窗/家具数组，并给缺 id 的项补一个稳定 id。
+ *
+ * 为什么必须补：几何层对缺 id 的门窗会用坐标派生一个临时 id
+ * （`door-3-2`）供渲染用，而所有写操作（删除、拖动、改属性）都按
+ * 「实体 id === 参数」匹配原对象——原对象 id 是 undefined 就永远匹配不上，
+ * 用户选中老户型里的门点删除会毫无反应。补 id 之后文档里始终有 id，
+ * 派生逻辑不再触发。按数组下标生成、避开已有 id，重复解析结果一致。
+ */
 function parseFixtures<T extends FloorplanDocDoor | FloorplanDocWindow | FloorplanDocFurniture>(
   raw: unknown,
-  map: (source: Record<string, unknown>) => T | null
+  map: (source: Record<string, unknown>) => T | null,
+  idPrefix: string
 ): T[] {
   if (!Array.isArray(raw)) return [];
-  return raw
+  const parsed = raw
     .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
     .map(map)
     .filter((item): item is T => item !== null);
+  const taken = new Set(parsed.map((item) => item.id).filter((id): id is string => typeof id === "string"));
+  let counter = 0;
+  return parsed.map((item) => {
+    if (typeof item.id === "string" && item.id.length > 0) return item;
+    let id: string;
+    do {
+      counter += 1;
+      id = `${idPrefix}-${counter}`;
+    } while (taken.has(id));
+    taken.add(id);
+    return { ...item, id };
+  });
 }
 
 /** 门窗共用的可选属性：名称、标注倍率、绑定实体。 */
@@ -200,10 +222,10 @@ export function parseFloorplanDocument(raw: unknown): FloorplanDocParseResult {
         ...(typeof floorSource.name === "string" && floorSource.name.length > 0 ? { name: floorSource.name } : {}),
         ...(asFinite(floorSource.level) ? { level: floorSource.level } : {}),
         rooms: parseRooms(floorSource.rooms, warnings, floorId),
-        ...(Array.isArray(floorSource.doors) ? { doors: parseFixtures<FloorplanDocDoor>(floorSource.doors, parseDoor) } : {}),
-        ...(Array.isArray(floorSource.windows) ? { windows: parseFixtures<FloorplanDocWindow>(floorSource.windows, parseWindow) } : {}),
+        ...(Array.isArray(floorSource.doors) ? { doors: parseFixtures<FloorplanDocDoor>(floorSource.doors, parseDoor, "door") } : {}),
+        ...(Array.isArray(floorSource.windows) ? { windows: parseFixtures<FloorplanDocWindow>(floorSource.windows, parseWindow, "window") } : {}),
         ...(Array.isArray(floorSource.furniture)
-          ? { furniture: parseFixtures<FloorplanDocFurniture>(floorSource.furniture, parseFurniture) }
+          ? { furniture: parseFixtures<FloorplanDocFurniture>(floorSource.furniture, parseFurniture, "furniture") }
           : {})
       });
     });

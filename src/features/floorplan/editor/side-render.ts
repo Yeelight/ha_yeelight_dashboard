@@ -21,6 +21,8 @@ export type SideState = {
   /** 当前楼层的文档数据，用于取选中房间属性 */
   floorRooms: FloorplanDocument["floors"][number]["rooms"];
   selection: Selection;
+  /** 多选项：>1 时右侧出现批量面板（复制/删除） */
+  multiSelection: Array<{ kind: "room" | "door" | "window" | "furniture"; id: string }>;
   image: EditorImage;
   imageOpacity: number;
   calibrationPts: FloorplanPoint[] | null;
@@ -77,6 +79,10 @@ export type SideHandlers = {
   onAddFloor: () => void;
   onDeleteFloor: () => void;
   onCancelDeleteFloor: () => void;
+  /** 批量复制选中的房间。 */
+  onDuplicateSelection: () => void;
+  /** 批量删除选中项。 */
+  onDeleteMultiSelection: () => void;
   onRenameRoom: (roomId: string, name: string) => void;
   onAssignArea: (roomId: string, areaId: string) => void;
   onSetRoomOutdoor: (roomId: string, outdoor: boolean) => void;
@@ -95,6 +101,12 @@ export type SideHandlers = {
   onCreateArea: (roomId: string) => void;
   /** 分类标注字号（1 = 默认，写 null 清掉） */
   onCategoryLabel: (kind: "room" | "furniture" | "fixture", scale: number | null) => void;
+  /** 家具改名（门窗走 onPatchFixture，家具单独一个） */
+  onRenameFurniture: (id: string, name: string) => void;
+  /** 单个对象（房间/门窗/家具）的标注字号倍率 */
+  onObjectLabelScale: (kind: "room" | "door" | "window" | "furniture", id: string, scale: number) => void;
+  /** 家具恢复目录默认尺寸 */
+  onResetFurnitureSize: (id: string) => void;
 };
 
 function renderBaseMap(state: SideState, handlers: SideHandlers): TemplateResult {
@@ -266,6 +278,38 @@ function renderFloorGroup(state: SideState, handlers: SideHandlers): TemplateRes
 }
 
 /** 门窗属性面板：以前选中门窗只有一个"删除"，改开向/换窗型/调宽窄都得重新放一个。 */
+/**
+ * 多选面板。
+ *
+ * 框选或 Shift 点选到两项以上时出现。以前多选只有"拖动一起移、Delete 全删"两种
+ * 手势，既看不见也发现不了；这里把可做的动作显式摆出来。
+ */
+function renderMultiSelection(state: SideState, handlers: SideHandlers): TemplateResult {
+  const picked = state.multiSelection;
+  if (picked.length < 2) return html`${nothing}`;
+  const rooms = picked.filter((item) => item.kind === "room").length;
+  const fixtures = picked.length - rooms;
+  const detail = [rooms > 0 ? `${rooms} 个房间` : "", fixtures > 0 ? `${fixtures} 个门窗/家具` : ""]
+    .filter(Boolean)
+    .join(" + ");
+  return html`
+    <div class="group">
+      <div class="group-title">已选中 ${picked.length} 项</div>
+      <div class="hint">${detail}。拖动任意一项会一起移动，对齐参考线按第一间房算。</div>
+      <button
+        class="wide"
+        ?disabled=${rooms === 0}
+        title=${rooms === 0 ? "复制只对房间生效：门窗和家具请单独复制" : "每间房复制一份并错开半米"}
+        @click=${() => handlers.onDuplicateSelection()}
+      >
+        复制所选房间
+      </button>
+      <button class="danger wide" @click=${() => handlers.onDeleteMultiSelection()}>删除这 ${picked.length} 项</button>
+      <div class="hint">按 Esc 取消选择。</div>
+    </div>
+  `;
+}
+
 function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): TemplateResult {
   const selection = state.selection;
   if (!selection || (selection.kind !== "door" && selection.kind !== "window")) return html`${nothing}`;
@@ -299,20 +343,29 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
       ${isDoor
         ? html`
             <label>门型
-              <select @change=${(event: Event) => patch({ kind: (event.target as HTMLSelectElement).value })}>
+              <select
+                .value=${door?.kind ?? "single"}
+                @change=${(event: Event) => patch({ kind: (event.target as HTMLSelectElement).value })}
+              >
                 ${DOOR_KIND_OPTIONS.map(
                   (option) => html`<option value=${option.value} ?selected=${(door?.kind ?? "single") === option.value}>${option.label}</option>`
                 )}
               </select>
             </label>
             <label>铰链位置
-              <select @change=${(event: Event) => patch({ hinge: (event.target as HTMLSelectElement).value })}>
+              <select
+                .value=${door?.hinge ?? "start"}
+                @change=${(event: Event) => patch({ hinge: (event.target as HTMLSelectElement).value })}
+              >
                 <option value="start" ?selected=${(door?.hinge ?? "start") === "start"}>左侧（沿墙起点）</option>
                 <option value="end" ?selected=${door?.hinge === "end"}>右侧（沿墙终点）</option>
               </select>
             </label>
             <label>开启方向
-              <select @change=${(event: Event) => patch({ swing: (event.target as HTMLSelectElement).value })}>
+              <select
+                .value=${door?.swing ?? "in"}
+                @change=${(event: Event) => patch({ swing: (event.target as HTMLSelectElement).value })}
+              >
                 <option value="in" ?selected=${(door?.swing ?? "in") === "in"}>向内开</option>
                 <option value="out" ?selected=${door?.swing === "out"}>向外开</option>
               </select>
@@ -324,7 +377,10 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
           `
         : html`
             <label>窗型
-              <select @change=${(event: Event) => patch({ kind: (event.target as HTMLSelectElement).value })}>
+              <select
+                .value=${win?.kind ?? "fixed"}
+                @change=${(event: Event) => patch({ kind: (event.target as HTMLSelectElement).value })}
+              >
                 ${WINDOW_KIND_OPTIONS.map(
                   (option) => html`<option value=${option.value} ?selected=${(win?.kind ?? "fixed") === option.value}>${option.label}</option>`
                 )}
@@ -423,11 +479,20 @@ function renderSelectedFixture(state: SideState, handlers: SideHandlers): Templa
   const furniture = (floor?.furniture ?? []).find((candidate) => candidate.id === selection.id);
   if (!furniture) return html`${nothing}`;
   return renderFixtureGroup(
-    { furniture, entities: state.entities, roomAreaId: state.roomAreaId, areaNames: state.areaNames },
+    {
+      furniture,
+      entities: state.entities,
+      roomAreaId: state.roomAreaId,
+      areaNames: state.areaNames,
+      labelScale: furniture.labelScale ?? state.labelScales.furniture
+    },
     {
       onBindEntity: handlers.onBindEntity,
       onPickLightKind: handlers.onPickLightKind,
-      onDelete: handlers.onDeleteSelection
+      onDelete: handlers.onDeleteSelection,
+      onRename: (name) => handlers.onRenameFurniture(selection.id, name),
+      onLabelScale: (scale) => handlers.onObjectLabelScale("furniture", selection.id, scale),
+      onResetSize: () => handlers.onResetFurnitureSize(selection.id)
     }
   );
 }
@@ -557,6 +622,7 @@ export function renderSidePanel(state: SideState, handlers: SideHandlers): Templ
   return html`
     <div class="side">
       ${renderBaseMap(state, handlers)} ${renderJsonGroup(state, handlers)} ${renderFloorGroup(state, handlers)}
+      ${renderMultiSelection(state, handlers)}
       ${renderRoomGroup(state, handlers)}
       ${renderSelectedWallFixture(state, handlers)}
       ${renderSelectedFixture(state, handlers)}

@@ -18,6 +18,7 @@ export type ToolbarState = {
   tool: Tool;
   furnitureType: string;
   canUndo: boolean;
+  canRedo: boolean;
   hasFurnitureSelection: boolean;
   /** 主选中房间名：家具下拉置顶"适合这个房间"的分组；null 不置顶 */
   roomName: string | null;
@@ -31,6 +32,7 @@ export type ToolbarHandlers = {
   onPickFurnitureType: (type: string) => void;
   onRotateFurniture: () => void;
   onUndo: () => void;
+  onRedo: () => void;
   /** 打开 3D 预览弹窗 */
   onOpen3d: () => void;
 };
@@ -73,7 +75,11 @@ export function renderToolbar(state: ToolbarState, handlers: ToolbarHandlers): T
     ${state.tool === "room" ? html`<button class="primary" title="Enter" @click=${() => handlers.onFinishRoom()}>闭合房间 <kbd>⏎</kbd></button>` : nothing}
     ${state.tool === "furniture"
       ? html`
-          <select @change=${(event: Event) => handlers.onPickFurnitureType((event.target as HTMLSelectElement).value)}>
+          <select
+            .value=${state.furnitureType}
+            title="选择要放置的家具类型"
+            @change=${(event: Event) => handlers.onPickFurnitureType((event.target as HTMLSelectElement).value)}
+          >
             ${renderRoomGroups(state)}
             ${furnitureByGroup().map(
               (group) => html`<optgroup label=${group.label}>
@@ -101,6 +107,7 @@ export function renderToolbar(state: ToolbarState, handlers: ToolbarHandlers): T
     <button class=${state.preview3d ? "active" : ""} title="打开 3D 预览（可拖拽旋转 / 滚轮缩放）" @click=${() => handlers.onOpen3d()}>
       <ha-icon icon="mdi:cube-outline"></ha-icon>3D
     </button>
-    <button @click=${() => handlers.onUndo()} ?disabled=${!state.canUndo}>撤销</button>
+    <button class="undo" title="撤销（Ctrl/Cmd+Z）" @click=${() => handlers.onUndo()} ?disabled=${!state.canUndo}>撤销</button>
+    <button class="redo" title="重做（Ctrl/Cmd+Shift+Z）" @click=${() => handlers.onRedo()} ?disabled=${!state.canRedo}>重做</button>
   `;
 }

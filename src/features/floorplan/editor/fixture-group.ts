@@ -156,12 +156,17 @@ export type FixtureGroupState = {
   roomAreaId: string | null;
   /** 区域名映射，用于显示"客厅 · "前缀 */
   areaNames: Map<string, string>;
+  /** 类别级标注字号：家具自己没设时用它做滑杆的起点 */
+  labelScale: number;
 };
 
 export type FixtureGroupHandlers = {
   onBindEntity: (furnitureId: string, entityId: string) => void;
   onPickLightKind: (furnitureId: string, lightKind: string) => void;
   onDelete: () => void;
+  onRename: (name: string) => void;
+  onLabelScale: (scale: number) => void;
+  onResetSize: () => void;
 };
 
 /** 把候选实体分成三档：本房间推荐 / 易来其它 / 其它。同档内按名称排。 */
@@ -249,6 +254,8 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
       <label>
         <span>${furniture.entity ? "换一个实体" : "全部实体"}</span>
         <select
+          class="entity-picker"
+          data-entity-picker
           .value=${furniture.entity ?? ""}
           @change=${(event: Event) => handlers.onBindEntity(furniture.id ?? "", (event.target as HTMLSelectElement).value)}
         >
@@ -277,6 +284,25 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
       </label>
       ${isLight ? html`<p class="hint">灯具类型决定 3D 里的外形与安装高度（吸顶灯贴顶、台灯在桌面）。</p>` : nothing}
 
+      <label>名称
+        <input
+          class="furniture-name"
+          .value=${furniture.name ?? ""}
+          placeholder="例如：主灯 / 沙发"
+          @change=${(event: Event) => handlers.onRename((event.target as HTMLInputElement).value)}
+        />
+      </label>
+      <label>标注字号 ${Math.round((furniture.labelScale ?? state.labelScale) * 100)}%
+        <input
+          type="range"
+          min="0.5"
+          max="2.5"
+          step="0.05"
+          .value=${String(furniture.labelScale ?? state.labelScale)}
+          @change=${(event: Event) => handlers.onLabelScale(Number((event.target as HTMLInputElement).value))}
+        />
+      </label>
+      <button class="wide" @click=${() => handlers.onResetSize()}>恢复默认尺寸${furniture.size ? "" : "（当前已是默认）"}</button>
       <button class="danger" @click=${() => handlers.onDelete()}>删除</button>
     </section>
   `;

@@ -38,6 +38,8 @@ export type CanvasHandlers = {
   onPointerDown: (event: PointerEvent) => void;
   onPointerMove: (event: PointerEvent) => void;
   onPointerUp: (event: PointerEvent) => void;
+  /** 指针离开画布：清掉放置预览，否则虚线草图会停在上一处不动 */
+  onPointerLeave: () => void;
   onWheel: (event: WheelEvent) => void;
   onContextMenu: (event: MouseEvent) => void;
   onZoom: (factor: number) => void;
@@ -473,6 +475,7 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
         @pointermove=${(event: PointerEvent) => handlers.onPointerMove(event)}
         @pointerup=${(event: PointerEvent) => handlers.onPointerUp(event)}
         @pointercancel=${(event: PointerEvent) => handlers.onPointerUp(event)}
+        @pointerleave=${() => handlers.onPointerLeave()}
         @wheel=${(event: WheelEvent) => handlers.onWheel(event)}
         @contextmenu=${(event: MouseEvent) => handlers.onContextMenu(event)}
       >

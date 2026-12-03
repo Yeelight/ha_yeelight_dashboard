@@ -6,6 +6,7 @@ import {
   addFloor,
   addWindow,
   closeRoom,
+  duplicateSelection,
   emptyDocument,
   renameFurniture,
   resizeFurniture,
@@ -178,5 +179,41 @@ describe("geometry layer carries the new fixture fields", () => {
     const layer = buildFloorplanGeometry(seeded(), [], [])[0];
     expect(layer.doors[0]).toMatchObject({ kind: "single", hinge: "start", swing: "in" });
     expect(layer.windows[0]).toMatchObject({ kind: "fixed" });
+  });
+});
+
+describe("duplicateSelection：批量复制房间", () => {
+  const doc = () =>
+    parseFloorplanDocument({
+      version: 1,
+      unit: "m",
+      floors: [
+        {
+          id: "f1",
+          rooms: [
+            { id: "r1", name: "客厅", area: "living", points: [[0, 0], [4, 0], [4, 3], [0, 3]] },
+            { id: "r2", name: "厨房", points: [[5, 0], [8, 0], [8, 3], [5, 3]] }
+          ]
+        }
+      ]
+    }).doc!;
+
+  it("复制多间，副本错开且不继承区域关联", () => {
+    const [next, created] = duplicateSelection(doc(), "f1", ["r1", "r2"]);
+    expect(created).toHaveLength(2);
+    const rooms = next.floors[0].rooms;
+    expect(rooms).toHaveLength(4);
+    const copy = rooms.find((room) => room.id === created[0])!;
+    expect(copy.name).toBe("客厅 副本");
+    expect(copy.area).toBeUndefined();
+    // 按自身宽度（4m）向右让开半米，副本不压在原件上
+    expect(copy.points[0]).toEqual([4.5, 0]);
+  });
+
+  it("空输入不动文档", () => {
+    const source = doc();
+    const [next, created] = duplicateSelection(source, "f1", []);
+    expect(created).toEqual([]);
+    expect(next).toBe(source);
   });
 });

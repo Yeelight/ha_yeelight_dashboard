@@ -62,8 +62,9 @@ function renderItem(item: ContextMenuItem, onPick: (item: ContextMenuItem) => vo
 /**
  * 渲染右键菜单。
  *
- * 用 fixed 定位而不是绝对定位：面板本身可能是滚动的，绝对定位会跟着画布跑偏。
- * 坐标由调用方按视口坐标给出，并在渲染后夹进窗口内（见 panel 的 openContextMenu）。
+ * 绝对定位，基准是 `.editor-shell`（它带 position: relative）。坐标由调用方
+ * 用 clientX − shellRect.left 折算成容器内坐标，这样侧栏宽度变化、画布滚动都
+ * 不会让菜单跑偏；夹边也按容器尺寸算（见 panel 的 openContextMenu）。
  */
 export function renderContextMenu(state: ContextMenuState, onPick: (item: ContextMenuItem) => void): TemplateResult {
   return html`
@@ -89,6 +90,7 @@ export function roomMenu(options: {
 }): ContextMenuSection[] {
   return [
     {
+      title: "房间",
       items: [
         { label: "重命名", icon: "mdi:rename-box", action: "rename-room" },
         { label: "复制一间", icon: "mdi:content-duplicate", action: "duplicate-room", disabled: !options.hasCopy },
@@ -108,6 +110,7 @@ export function roomMenu(options: {
           : [{ label: "还没有 HA 区域", action: "noop", disabled: true }]
     },
     {
+      title: "标注",
       items: [
         { label: "标注字号 +", icon: "mdi:format-size", action: "label-bigger" },
         { label: "标注字号 −", icon: "mdi:format-size", action: "label-smaller" },
@@ -130,6 +133,7 @@ export function fixtureMenu(kind: "door" | "window", options: { hasEntity: boole
       : [{ label: "换窗型", icon: "mdi:window-closed-variant", action: "cycle-kind" }];
   return [
     {
+      title: kind === "door" ? "门" : "窗",
       items: [
         ...first,
         widthPlus,
@@ -152,6 +156,7 @@ export function fixtureMenu(kind: "door" | "window", options: { hasEntity: boole
 export function furnitureMenu(options: { hasEntity: boolean; hasCustomSize: boolean }): ContextMenuSection[] {
   return [
     {
+      title: "家具",
       items: [
         { label: "旋转 90°", icon: "mdi:rotate-right", action: "rotate-90" },
         { label: "旋转 15°", icon: "mdi:rotate-right", action: "rotate-15" },
@@ -173,13 +178,27 @@ export function furnitureMenu(options: { hasEntity: boolean; hasCustomSize: bool
 }
 
 /** 空白处菜单：视图与文档级动作。 */
-export function canvasMenu(options: { canUndo: boolean; hasSelection: boolean }): ContextMenuSection[] {
+export function canvasMenu(options: {
+  canUndo: boolean;
+  canRedo: boolean;
+  hasSelection: boolean;
+  hasRooms: boolean;
+}): ContextMenuSection[] {
   return [
     {
+      title: "视图",
       items: [
         { label: "适配视图", icon: "mdi:fit-to-screen-outline", action: "fit-view", hint: "0" },
+        { label: "放大", icon: "mdi:magnify-plus-outline", action: "zoom-in", hint: "+" },
+        { label: "缩小", icon: "mdi:magnify-minus-outline", action: "zoom-out", hint: "−" }
+      ]
+    },
+    {
+      title: "编辑",
+      items: [
         { label: "撤销", icon: "mdi:undo", action: "undo", disabled: !options.canUndo, hint: "Ctrl+Z" },
-        { label: "全选", icon: "mdi:select-all", action: "select-all" },
+        { label: "重做", icon: "mdi:redo", action: "redo", disabled: !options.canRedo, hint: "Ctrl+Shift+Z" },
+        { label: "全选", icon: "mdi:select-all", action: "select-all", disabled: !options.hasRooms },
         { label: "取消选择", icon: "mdi:close-circle-outline", action: "clear-selection", disabled: !options.hasSelection, hint: "Esc" }
       ]
     }

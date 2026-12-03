@@ -3,7 +3,7 @@ import { css } from "lit";
 /** 编辑器面板样式：画布 SVG 用户单位必须带 px，否则整条声明在浏览器里失效。 */
 export const floorplanEditorStyles = css`
 :host { display: block; height: 100vh; background: var(--primary-background-color, #f5f5f5); color: var(--primary-text-color, #212121); }
-.editor-shell { display: flex; flex-direction: column; height: 100%; }
+.editor-shell { position: relative; display: flex; flex-direction: column; height: 100%; }
 .topbar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--divider-color, #e0e0e0); flex-wrap: wrap; }
 .title { font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
 .dirty { font-size: 11px; font-weight: 500; color: var(--accent-color, #ff9800); }
@@ -145,7 +145,8 @@ export const floorplanEditorStyles = css`
 .side label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .side label.checkbox { flex-direction: row; align-items: center; gap: 8px; margin: 8px 0 2px; cursor: pointer; }
 .side label.checkbox input { margin: 0; }
-.side input, .side select { padding: 4px 8px; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 4px; }
+.side input, .side select { min-height: 32px; padding: 6px 9px; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 6px; font-size: 13px; }
+.side input[type="range"] { min-height: 0; padding: 0; border: none; }
 .file-label { position: relative; overflow: hidden; border: 1px dashed var(--divider-color, #e0e0e0); border-radius: 6px; padding: 8px; text-align: center; cursor: pointer; }
 .file-label input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .file-label.ai.dimmed { opacity: 0.55; }
@@ -185,20 +186,24 @@ export const floorplanEditorStyles = css`
   padding: 6px;
   border-radius: 10px;
   border: 1px solid var(--fp-line, #2f333b);
-  background: color-mix(in srgb, var(--fp-surface, #1b1e25) 96%, transparent);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.38);
-  backdrop-filter: blur(10px);
+  /* 实心底：菜单里有快捷键提示这种小字，96% 半透明会让 HA 背景的装饰图案透上来，
+     读起来像字被划了一道。浮层不追求通透，清楚比好看重要。 */
+  background: var(--fp-surface, #1b1e25);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
   font-size: 13px;
 }
-.context-menu .menu-section + .menu-section { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--fp-line, #2f333b); }
-.context-menu .menu-title { padding: 4px 10px 2px; font-size: 11px; color: var(--fp-muted, #9aa0a6); }
+.context-menu .context-sep { height: 1px; margin: 4px 0; background: var(--fp-line, #2f333b); }
+.context-menu .context-title { padding: 6px 10px 2px; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fp-muted, #9aa0a6); }
 .context-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; border: none; border-radius: 6px; background: transparent; color: var(--fp-on-surface, #e8eaed); font-size: 13px; text-align: left; cursor: pointer; }
 .context-menu button:hover { background: color-mix(in srgb, var(--fp-select, #4da3ff) 16%, transparent); }
 .context-menu button.danger { color: var(--fp-guide, #f44336); }
 .context-menu button:disabled { opacity: 0.4; cursor: default; }
 .context-menu ha-icon { --mdc-icon-size: 18px; color: var(--fp-muted, #9aa0a6); }
 .context-menu button.danger ha-icon { color: inherit; }
-.context-menu .menu-hint { margin-left: auto; font-size: 11px; color: var(--fp-muted, #9aa0a6); }
+.context-menu .context-item { align-items: center; }
+.context-menu .context-icon { display: inline-flex; width: 18px; justify-content: center; flex: 0 0 18px; }
+.context-menu .context-label { flex: 1 1 auto; }
+.context-menu .context-hint { margin-left: auto; font-size: 11px; color: var(--fp-muted, #9aa0a6); }
 
 /* 设备绑定面板：推荐胶囊 + 已绑定卡片。目标是一眼看出"这台该绑谁"，而不是在一个长下拉里翻。 */
 .row { display: flex; gap: 6px; flex-wrap: wrap; }

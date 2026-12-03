@@ -294,6 +294,33 @@ export function duplicateRoom(
   return [withFloor(doc, next), id];
 }
 
+/**
+ * 批量复制选中的房间（多选面板 / Ctrl+D）。
+ *
+ * 副本要"看得出是另一间"：按自身宽度向右让开半米，而不是固定的小偏移——
+ * 固定 0.6m 在密集户型里会让副本压在原房间上，两个房名叠在一起没法认。
+ */
+export function duplicateSelection(
+  doc: FloorplanDocument,
+  floorId: string,
+  roomIds: string[]
+): [FloorplanDocument, string[]] {
+  let next = doc;
+  const created: string[] = [];
+  for (const roomId of roomIds) {
+    const floor = next.floors.find((candidate) => candidate.id === floorId);
+    const room = floor?.rooms.find((candidate) => candidate.id === roomId);
+    if (!room) continue;
+    const width = roomBounds(room).maxX - roomBounds(room).minX;
+    const [candidate, id] = duplicateRoom(next, floorId, roomId, [r3(width + 0.5), 0]);
+    if (id) {
+      next = candidate;
+      created.push(id);
+    }
+  }
+  return [next, created];
+}
+
 /** 批量平移：房间里所有顶点、门窗与家具锚点一起移动（框选后拖动）。 */
 export function translateSelection(
   doc: FloorplanDocument,

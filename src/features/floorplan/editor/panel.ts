@@ -20,6 +20,7 @@ import {
   type RoomPatch,
   bindFixtureEntity,
   duplicateRoom,
+  duplicateSelection,
   findAlignGuide,
   renameFurniture,
   resizeFurniture,
@@ -100,6 +101,9 @@ export const EDITOR_PANEL_TAG = "lucore-floorplan-editor";
 /** 放门窗时允许离墙的距离（米）：比几何层的吸附容差宽一点，用户不用精确贴线。 */
 const SNAP_PLACE_TOLERANCE_M = 0.5;
 
+/** 侧栏提示停留时长：够读完一句话，又不至于一直占着底部。 */
+const MESSAGE_TTL_MS = 6000;
+
 // 面板工具第一版面向板端管理员，中文直接内嵌；国际化需要时再抽 key。
 export /**
  * 文档里已被家具绑定的实体 → 绑定它的家具 id。
@@ -133,6 +137,7 @@ export class LucoreFloorplanEditor extends LitElement {
     haFloors: { state: true },
     calibrationPts: { state: true },
     canUndo: { state: true },
+    canRedo: { state: true },
     analyzeCfg: { state: true },
     preview3d: { state: true },
     previewYaw: { state: true },
@@ -196,6 +201,7 @@ export class LucoreFloorplanEditor extends LitElement {
   haFloors: Array<Record<string, unknown>> = [];
   calibrationPts: FloorplanPoint[] | null = null;
   canUndo = false;
+  canRedo = false;
   // ---------- 画布视口（缩放 / 平移），公式与 excalidraw / tldraw 同源 ----------
   /** 当前视口（米制 viewBox）；null = 还没量到容器尺寸，渲染层退回底图/默认范围 */
   view: CanvasView | null = null;
@@ -250,6 +256,7 @@ export class LucoreFloorplanEditor extends LitElement {
   private wheelPending: { factor: number; x: number; y: number } | null = null;
 
   private undoStack: FloorplanDocument[] = [];
+  private redoStack: FloorplanDocument[] = [];
   private furnitureTypePending = "bed";
   private loadedContext = false;
 
@@ -389,26 +396,98 @@ export class LucoreFloorplanEditor extends LitElement {
     if (this.undoStack.length > 50) this.undoStack.shift();
     this.doc = next;
     this.canUndo = true;
+    // 新的改动会让旧的重做历史失效：不清会让 Ctrl+Y 跳到一个已不相关的状态
+    this.redoStack = [];
+    this.canRedo = false;
   }
 
   private undo(): void {
     const prev = this.undoStack.pop();
-    if (prev) {
-      this.doc = prev;
-      this.selection = null;
-      this.canUndo = this.undoStack.length > 0;
+    if (!prev) {
+      this.say("没有可撤销的操作了。");
+      return;
     }
+    this.redoStack.push(this.doc);
+    this.doc = prev;
+    this.selection = null;
+    this.multiSelection = [];
+    this.canUndo = this.undoStack.length > 0;
+    this.canRedo = true;
+    this.setDirty(true);
   }
 
+  /** 生成一个没被占用的楼层 id。 */
+  private nextFloorId(): string {
+    const taken = new Set(this.doc.floors.map((floor) => floor.id));
+    for (let index = this.doc.floors.length + 1; index < this.doc.floors.length + 100; index += 1) {
+      const id = `f${index}`;
+      if (!taken.has(id)) return id;
+    }
+    return `f${Date.now()}`;
+  }
+
+  /**
+   * 切到另一层。
+   *
+   * 选中、多选、框选、拖动上下文全部属于"上一层"，不清空的话会作用到新楼层
+   * 里同名的 id 上（楼层 id 前缀不同，但房间 id 是 r1/r2 这种，很容易撞）。
+   */
+  private switchFloor(id: string): void {
+    this.activeFloorId = id;
+    this.selection = null;
+    this.multiSelection = [];
+    this.marquee = null;
+    this.alignGuide = null;
+    this.dragCtx = null;
+    this.drawingPoints = [];
+    this.confirmingDeleteFloor = false;
+  }
+
+  /**
+   * 切换工具。
+   *
+   * 三处入口（快捷键 / 工具栏 / 引导卡）以前各写一遍，行为还不一致：键盘会清
+   * 校准点、工具栏不会，于是"画到一半换工具"能留下半截折线或校准点。统一到这里。
+   */
+  private pickTool(tool: Tool): void {
+    this.tool = tool;
+    this.drawingPoints = [];
+    this.calibrationPts = null;
+    this.hoverPoint = null;
+    this.snapPoint = null;
+  }
+
+  private redo(): void {
+    const next = this.redoStack.pop();
+    if (!next) {
+      this.say("没有可重做的操作了。");
+      return;
+    }
+    this.undoStack.push(this.doc);
+    this.doc = next;
+    this.selection = null;
+    this.multiSelection = [];
+    this.canUndo = true;
+    this.canRedo = this.redoStack.length > 0;
+    this.setDirty(true);
+  }
+
+  /** 侧栏提示：几秒后自动收起，避免一直占着底部。 */
   private say(message: string): void {
     this.message = message;
+    if (this.messageTimer !== null) window.clearTimeout(this.messageTimer);
+    this.messageTimer = message
+      ? window.setTimeout(() => {
+          this.message = "";
+          this.messageTimer = null;
+        }, MESSAGE_TTL_MS)
+      : null;
   }
+
+  private messageTimer: number | null = null;
 
   protected override updated(changed: PropertyValues): void {
     super.updated(changed);
-    if (changed.has("message") && this.message) {
-      this.renderRoot?.querySelector(".message")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
     const canvas = this.renderRoot?.querySelector("svg.floorplan-canvas") as SVGSVGElement | null;
     if (canvas && !this.resizeObs) {
       this.resizeObs = new ResizeObserver(() => this.measureCanvas(canvas));
@@ -793,11 +872,26 @@ export class LucoreFloorplanEditor extends LitElement {
 
   private onKeyDown = (event: KeyboardEvent): void => {
     if (this.editingText(event.target)) return;
+    // 3D 弹窗是独立 <dialog>：开着时画布快捷键一律不响应，否则在弹窗里按 d/w/f
+    // 会偷偷把工具栏换掉，回到画布才发现工具变了。Esc 留给 dialog 自己关。
+    if (this.preview3d) return;
     const key = event.key.toLowerCase();
     const mod = event.metaKey || event.ctrlKey;
     if (mod && key === "z") {
       event.preventDefault();
-      this.undo();
+      if (event.shiftKey) this.redo();
+      else this.undo();
+      return;
+    }
+    if (mod && key === "y") {
+      event.preventDefault();
+      this.redo();
+      return;
+    }
+    // Ctrl/Cmd+S 直接保存：编辑器里最常做的动作应该能在键盘上完成
+    if (mod && key === "s") {
+      event.preventDefault();
+      void this.saveToDashboard();
       return;
     }
     if (mod || event.altKey) return;
@@ -809,11 +903,7 @@ export class LucoreFloorplanEditor extends LitElement {
       event.preventDefault();
       return;
     }
-    const pick = (tool: Tool) => {
-      this.tool = tool;
-      this.drawingPoints = [];
-      this.calibrationPts = null;
-    };
+    const pick = (tool: Tool) => this.pickTool(tool);
     switch (key) {
       case "v":
         pick("select");
@@ -835,6 +925,11 @@ export class LucoreFloorplanEditor extends LitElement {
         else if (this.calibrationPts) this.confirmCalibration();
         break;
       case "escape":
+        // 浮层优先：菜单开着时 Esc 只关菜单，不要顺手把选中/绘制一起清掉。
+        if (this.contextMenu) {
+          this.contextMenu = null;
+          break;
+        }
         // 确认态优先撤回：Esc 的语义是"退出当前这一步"，不是删掉一层楼。
         if (this.confirmingDeleteFloor) {
           this.confirmingDeleteFloor = false;
@@ -1138,6 +1233,8 @@ export class LucoreFloorplanEditor extends LitElement {
       return;
     }
     if (!this.hass) return;
+    // 连点会并发两次写入：第二次可能覆盖或报错，先挡住。
+    if (this.busy) return;
     this.busy = "保存中…";
     try {
       const result = await this.hass.callWS?.<{ path?: string }>({
@@ -1199,16 +1296,34 @@ export class LucoreFloorplanEditor extends LitElement {
     } catch (_error) {
       /* 非真实指针：靠元素自己的 move/up 监听也能完成拖动 */
     }
-    this.undoStack.push(this.doc);
+    const base = this.doc;
+    this.undoStack.push(base);
     this.canUndo = true;
+    // 没真挪动就别留撤销点：单击顶点只是选中房间，不该污染撤销栈
+    let moved = false;
     const move = (moveEvent: PointerEvent) => {
       const pt = this.pointerToMeter(moveEvent);
       if (!pt) return;
-      this.doc = moveVertex(this.doc, this.floorId, roomId, index, pt)[0];
+      const next = moveVertex(this.doc, this.floorId, roomId, index, pt)[0];
+      const room = next.floors.find((floor) => floor.id === this.floorId)?.rooms.find((item) => item.id === roomId);
+      const before = base.floors.find((floor) => floor.id === this.floorId)?.rooms.find((item) => item.id === roomId);
+      if (!moved && room && before) {
+        const a = room.points[index];
+        const b = before.points[index];
+        if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.02) return;
+        moved = true;
+      }
+      if (!moved) return;
+      this.doc = next;
+      this.setDirty(true);
     };
     const up = () => {
       vertex.removeEventListener("pointermove", move);
       vertex.removeEventListener("pointerup", up);
+      if (!moved) {
+        this.undoStack.pop();
+        this.canUndo = this.undoStack.length > 0;
+      }
     };
     vertex.addEventListener("pointermove", move);
     vertex.addEventListener("pointerup", up);
@@ -1280,7 +1395,7 @@ export class LucoreFloorplanEditor extends LitElement {
   /** 右键菜单：按命中对象给三段式菜单；空白处给视图级菜单。 */
   private openContextMenu(event: MouseEvent): void {
     const shell = this.renderRoot.querySelector(".editor-shell") as HTMLElement | null;
-    const rect = shell?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const rect = shell?.getBoundingClientRect() ?? { left: 0, top: 0, width: 0, height: 0 };
     const target = event.target as SVGElement | null;
     const fixtureEl = target?.closest?.("[data-kind]") as SVGElement | null;
     const roomEl = target?.closest?.("[data-room-id]") as SVGElement | null;
@@ -1314,14 +1429,30 @@ export class LucoreFloorplanEditor extends LitElement {
       const item = (this.floorDoc?.furniture ?? []).find((candidate) => candidate.id === this.selection!.id);
       sections = furnitureMenu({ hasEntity: Boolean(item?.entity), hasCustomSize: Boolean(item?.size) });
     } else {
-      sections = canvasMenu({ canUndo: this.canUndo, hasSelection: Boolean(this.selection) });
+      sections = canvasMenu({
+        canUndo: this.canUndo,
+        canRedo: this.canRedo,
+        hasSelection: Boolean(this.selection),
+        hasRooms: (this.floorDoc?.rooms ?? []).length > 0
+      });
     }
-    // 视口坐标 → 容器相对坐标；夹进窗口内，避免贴边时菜单被裁掉
+    // 视口坐标 → 容器相对坐标。夹边按"容器"而不是窗口算：容器已经比窗口窄
+    // （左侧还有 HA 侧栏），按窗口夹会把菜单放到容器外面去。
     const width = 240;
-    const height = Math.min(420, 60 + sections.reduce((sum, section) => sum + section.items.length * 34 + (section.title ? 26 : 0), 0));
+    const itemHeight = 32;
+    const sectionGap = 9;
+    const titleHeight = 24;
+    const estimated = sections.reduce(
+      (sum, section) => sum + section.items.length * itemHeight + (section.title ? titleHeight : 0) + sectionGap,
+      14
+    );
+    const containerW = rect.width || window.innerWidth;
+    const containerH = rect.height || window.innerHeight;
+    const localX = event.clientX - rect.left;
+    const localY = event.clientY - rect.top;
     this.contextMenu = {
-      x: Math.max(8, Math.min(event.clientX - rect.left, window.innerWidth - width - 8)),
-      y: Math.max(8, Math.min(event.clientY - rect.top, window.innerHeight - height - 8)),
+      x: Math.max(8, Math.min(localX, containerW - width - 8)),
+      y: Math.max(8, Math.min(localY, containerH - estimated - 8)),
       target: this.selection ? { kind: this.selection.kind, id: this.selection.id } : null,
       sections
     };
@@ -1351,8 +1482,17 @@ export class LucoreFloorplanEditor extends LitElement {
       case "undo":
         this.undo();
         return;
+      case "redo":
+        this.redo();
+        return;
       case "fit-view":
         this.fitToContent();
+        return;
+      case "zoom-in":
+        this.zoomBy(ZOOM_STEP);
+        return;
+      case "zoom-out":
+        this.zoomBy(1 / ZOOM_STEP);
         return;
       case "clear-selection":
         this.selection = null;
@@ -1562,11 +1702,18 @@ export class LucoreFloorplanEditor extends LitElement {
     };
     const el = event.target as SVGElement;
     this.capturePointer(el, event);
+    const before = this.doc;
     const move = (moveEvent: PointerEvent) => this.updateFixtureDrag(moveEvent, id, handle);
     const up = () => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       this.fixtureDrag = null;
+      // 只是点了一下手柄：没有实际改尺寸/角度就撤回这次撤销点，别让撤销栈白占一格
+      if (this.doc === before) {
+        this.undoStack.pop();
+        this.canUndo = this.undoStack.length > 0;
+        return;
+      }
       this.setDirty(true);
     };
     el.addEventListener("pointermove", move);
@@ -1665,6 +1812,18 @@ export class LucoreFloorplanEditor extends LitElement {
     }
   }
 
+  /** 批量复制选中的房间（多选面板按钮）：一次 commit，副本错开半米。 */
+  private duplicateSelection(): void {
+    const rooms = this.multiSelection.filter((item) => item.kind === "room").map((item) => item.id);
+    if (rooms.length === 0) return;
+    const [next, created] = duplicateSelection(this.doc, this.floorId, rooms);
+    if (created.length === 0) return;
+    this.commit(next);
+    this.multiSelection = created.map((id) => ({ kind: "room" as const, id }));
+    this.selection = { kind: "room", floorId: this.floorId, id: created[0] };
+    this.say(`已复制 ${created.length} 个房间，副本摆在原件右侧。`);
+  }
+
   private deleteSelection(): void {
     if (!this.selection) return;
     const floorId = this.selection.floorId;
@@ -1740,7 +1899,7 @@ export class LucoreFloorplanEditor extends LitElement {
         if (!floorId) return;
         this.selection = { kind: "furniture", floorId, id };
         this.multiSelection = [];
-        this.tool = "select";
+        this.pickTool("select");
         this.say("已在 3D 里选中该家具，可在右侧改属性。");
       }
     });
@@ -1836,6 +1995,10 @@ export class LucoreFloorplanEditor extends LitElement {
         onPointerDown: (event) => this.onCanvasPointerDown(event),
         onPointerMove: (event) => this.onCanvasPointerMove(event),
         onPointerUp: (event) => this.onCanvasPointerUp(event),
+      onPointerLeave: () => {
+        // 指针离开画布：放置预览该消失，否则虚线停在最后一处，像是已经落好了一件
+        if (this.hoverPoint) this.hoverPoint = null;
+      },
         onWheel: (event) => this.onCanvasWheel(event),
         onContextMenu: (event) => this.onCanvasContextMenu(event),
         onZoom: (factor) => this.zoomBy(factor),
@@ -1881,9 +2044,9 @@ export class LucoreFloorplanEditor extends LitElement {
     }
     if (!this.floorId) {
       const level = this.doc.floors.length;
-      const id = `f${level + 1}`;
+      const id = this.nextFloorId();
       this.commit(addFloor(this.doc, { id, level })[0]);
-      this.activeFloorId = id;
+      this.switchFloor(id);
     }
     const floorId = this.floorId;
     const [next, error] = closeRoom(this.doc, floorId, [
@@ -1896,7 +2059,7 @@ export class LucoreFloorplanEditor extends LitElement {
     this.commit(next);
     const roomId = next.floors.find((floor) => floor.id === floorId)?.rooms.slice(-1)[0]?.id;
     if (roomId) this.selection = { kind: "room", floorId, id: roomId };
-    this.tool = "select";
+    this.pickTool("select");
     this.say("已放好一间 3×3 米的房间：拖角点改大小，右侧改名并关联 HA 区域。要更多房间按 R 画。");
   }
 
@@ -1910,6 +2073,7 @@ export class LucoreFloorplanEditor extends LitElement {
       activeFloorId: this.activeFloorId,
       floorRooms: this.floorDoc?.rooms ?? [],
       selection: this.selection,
+      multiSelection: this.multiSelection,
       image: this.image,
       imageOpacity: this.imageOpacity,
       calibrationPts: this.calibrationPts,
@@ -1943,15 +2107,13 @@ export class LucoreFloorplanEditor extends LitElement {
         tool: this.tool,
         furnitureType: this.furnitureType,
         canUndo: this.canUndo,
+        canRedo: this.canRedo,
         hasFurnitureSelection: this.selection?.kind === "furniture",
         roomName: this.selectedRoomName(),
         preview3d: this.preview3d
       },
       {
-        onPickTool: (tool) => {
-          this.tool = tool;
-          this.drawingPoints = [];
-        },
+        onPickTool: (tool) => this.pickTool(tool),
         onFinishRoom: () => this.finishDrawing(),
         onPickFurnitureType: (type) => {
           this.furnitureType = type;
@@ -1962,6 +2124,7 @@ export class LucoreFloorplanEditor extends LitElement {
           }
         },
         onUndo: () => this.undo(),
+        onRedo: () => this.redo(),
         onOpen3d: () => {
           this.preview3d = true;
         }
@@ -2182,6 +2345,7 @@ export class LucoreFloorplanEditor extends LitElement {
         activeFloorId: this.activeFloorId,
         floorRooms: floor?.rooms ?? [],
         selection: this.selection,
+        multiSelection: this.multiSelection,
         image: this.image,
         imageOpacity: this.imageOpacity,
         calibrationPts: this.calibrationPts,
@@ -2238,10 +2402,7 @@ export class LucoreFloorplanEditor extends LitElement {
         onJsonChosen: (event) => void this.onJsonChosen(event),
         onSave: () => void this.saveToDashboard(),
         onExportJson: () => this.exportJson(),
-        onGuideTool: (tool) => {
-          this.tool = tool;
-          this.drawingPoints = [];
-        },
+        onGuideTool: (tool) => this.pickTool(tool),
         onGuidePickBase: () => this.openBaseImagePicker(),
         onGuidePickRoom: () => {
           // 优先选第一个没关联区域的房间；都关联了就选第一个房间
@@ -2254,14 +2415,11 @@ export class LucoreFloorplanEditor extends LitElement {
           }
         },
         onAutoMatch: () => this.autoMatch(),
-        onPickFloor: (id) => {
-          this.activeFloorId = id;
-          this.selection = null;
-        },
+        onPickFloor: (id) => this.switchFloor(id),
         onAddFloor: () => {
-          const id = `f${this.doc.floors.length + 1}`;
+          const id = this.nextFloorId();
           this.commit(addFloor(this.doc, { id })[0]);
-          this.activeFloorId = id;
+          this.switchFloor(id);
         },
         // 删楼层会一次清掉整层的房间/门窗/家具：先进入确认态，再点一次才真删。
         // 撤销栈仍可用（commit 前已 push），所以确认后也留了回退余地。
@@ -2273,12 +2431,18 @@ export class LucoreFloorplanEditor extends LitElement {
             return;
           }
           const floorName = this.doc.floors.find((floor) => floor.id === this.activeFloorId)?.name ?? "当前楼层";
+          const removedId = this.activeFloorId;
           this.confirmingDeleteFloor = false;
           this.selection = null;
           this.multiSelection = [];
-          this.commit(deleteFloor(this.doc, this.activeFloorId)[0]);
+          const [next] = deleteFloor(this.doc, removedId);
+          this.commit(next);
+          // 删掉的正是当前层：必须把活动层挪到剩下的一层，否则 floorId 会指向不存在的层
+          this.activeFloorId = next.floors[0]?.id ?? null;
           this.say(`已删除「${floorName}」，Ctrl/Cmd+Z 可撤销。`);
         },
+        onDuplicateSelection: () => this.duplicateSelection(),
+        onDeleteMultiSelection: () => this.deleteSelection(),
         onCancelDeleteFloor: () => {
           this.confirmingDeleteFloor = false;
         },
@@ -2316,7 +2480,11 @@ export class LucoreFloorplanEditor extends LitElement {
         onDeleteSelection: () => this.deleteSelection(),
         onPatchFixture: (kind, id, patch) => this.patchFixture(kind, id, patch),
         onCreateArea: (roomId) => void this.createAreaForRoom(roomId),
-        onCategoryLabel: (kind, scale) => this.commit(setCategoryLabelScale(this.doc, kind, scale)[0])
+        onCategoryLabel: (kind, scale) => this.commit(setCategoryLabelScale(this.doc, kind, scale)[0]),
+        onRenameFurniture: (id, name) => this.commit(renameFurniture(this.doc, this.floorId, id, name)[0]),
+        onObjectLabelScale: (kind, id, scale) =>
+          this.commit(setObjectLabelScale(this.doc, this.floorId, { kind, id }, Number.isFinite(scale) ? scale : null)[0]),
+        onResetFurnitureSize: (id) => this.commit(resizeFurniture(this.doc, this.floorId, id, null)[0])
       }
     );
   }
