@@ -249,6 +249,26 @@ export class LucoreFloorplanEditor extends LitElement {
   hoverPoint: FloorplanPoint | null = null;
   /** 放置工具的按下点：pointerdown 只记坐标，pointerup 且位移小于阈值才真正落件 */
   private placeDown: { at: FloorplanPoint; clientX: number; clientY: number } | null = null;
+  /**
+   * 暂停放置预览。
+   *
+   * 两种场景必须压住虚框，否则它会"跟错对象"：
+   * 1. 刚放下的一件还在鼠标底下，虚框继续贴着它，看起来像又落了一件；
+   * 2. 正在拖动已有物件（拖家具/拖门窗），此时画的是选中框和参考线，
+   *    再叠一个跟着走的虚线框，用户分不清自己在拖哪件。
+   * 由下一次真实位移（≥6px）或 pointerup 解除，指针没动就一直不显示。
+   */
+  private previewPaused = false;
+  /** 上次解除暂停时的指针位置，用来判断"是否真的动了" */
+  private previewPauseAt: { x: number; y: number } | null = null;
+  /**
+   * 正在拖动已有门窗 / 家具。
+   *
+   * 拖动期间画的是选中框与对齐参考线，鼠标一动就会让「暂停」失效；
+   * 光靠暂停挡不住，必须在拖动全程硬性闸掉放置虚框，否则拖一件东西时
+   * 屏幕上同时有选中框、缩放手柄和一个跟着走的虚线框，分不清在拖哪件。
+   */
+  private draggingFixture = false;
   /** 进行中的拖动：起点米坐标 + 起始文档（批量平移按起点差值算，避免累计误差） */
   private dragCtx: {
     start: FloorplanPoint;
@@ -673,7 +693,16 @@ export class LucoreFloorplanEditor extends LitElement {
     }
     if (this.tool === "door" || this.tool === "window" || this.tool === "furniture") {
       const pt = this.pointerToMeter(event);
-      if (pt) this.hoverPoint = pt;
+      if (pt) {
+        // 落下或拖完之后虚框先压住；指针真的挪开（≥6px）才让它重新出现，
+        // 否则停在原地会一直贴着刚放下的那件，看起来像连放了两个。
+        const at = this.previewPauseAt;
+        if (at && Math.hypot(event.clientX - at.x, event.clientY - at.y) >= 6) {
+          this.previewPaused = false;
+          this.previewPauseAt = null;
+        }
+        this.hoverPoint = pt;
+      }
     }
     if (this.tool === "room") this.updateSnap(event);
   }
@@ -741,6 +770,9 @@ export class LucoreFloorplanEditor extends LitElement {
       this.placeDown = null;
       if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) <= 4) {
         this.placeAt(down.at);
+        // 落件后立刻压住虚框：松手这一下鼠标还压在新物件上，
+        // 不压住它就会继续跟着指针走，看着像"刚放的这个又要再放一个"。
+        this.pausePlacePreview(event);
       }
       return;
     }
@@ -1359,6 +1391,9 @@ export class LucoreFloorplanEditor extends LitElement {
   private onFixtureDown(event: PointerEvent, kind: "door" | "window" | "furniture", id: string): void {
     if (this.pan || this.pinch || this.spaceHeld || event.button !== 0) return;
     event.stopPropagation();
+    // 拖的是已有物件：这一步画选中框与对齐参考线，放置虚框必须让位
+    this.draggingFixture = true;
+    this.pausePlacePreview(event);
     const el = event.target as SVGElement;
     try {
       el.setPointerCapture(event.pointerId);
@@ -1406,10 +1441,14 @@ export class LucoreFloorplanEditor extends LitElement {
       this.doc = translateSelection(base, floorId, targets, offset);
       this.setDirty(true);
     };
-    const up = () => {
+    const up = (upEvent: PointerEvent) => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       this.alignGuide = null;
+      this.draggingFixture = false;
+      // 松手时指针还压在被拖的物件上：重新压住虚框，等指针真的移开才让位，
+      // 否则刚拖完的那一件立刻又被一个虚线框框住。
+      this.pausePlacePreview(upEvent);
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
@@ -1653,9 +1692,21 @@ export class LucoreFloorplanEditor extends LitElement {
 
   // ---------- 放置预览 ----------
 
+  /**
+   * 压住放置虚框，直到指针真的移动过。
+   *
+   * 只记当前位置，不主动改 hoverPoint：改动 hoverPoint 会让虚框在别处闪一下，
+   * 而这里要的效果是"什么都不显示"。
+   */
+  private pausePlacePreview(event: { clientX: number; clientY: number }): void {
+    this.previewPaused = true;
+    this.previewPauseAt = { x: event.clientX, y: event.clientY };
+  }
+
   /** 放置预览几何：门窗吸附到最近墙面，家具按目录默认尺寸。 */
   private placePreview(): PlacePreview | null {
     if (this.tool !== "door" && this.tool !== "window" && this.tool !== "furniture") return null;
+    if (this.previewPaused || this.draggingFixture) return null;
     const at = this.hoverPoint;
     if (!at) return null;
     if (this.tool === "furniture") {
