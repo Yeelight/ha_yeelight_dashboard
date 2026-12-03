@@ -15,6 +15,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 
 import { LIGHT_CATALOG, lightCategory } from "../../../domain/floorplan/catalog";
+import { tip } from "./tip";
 import type { FloorplanDocFurniture } from "../../../domain/floorplan/types";
 
 /** 实体候选项：只取"能被控制"的域，避免列表里塞满 sensor。 */
@@ -213,10 +214,16 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
   const isLight = currentLight !== null || Boolean(furniture.light);
   const { recommended, others } = rankEntities(state, isLight);
   const current = state.entities.find((option) => option.entityId === furniture.entity);
+  const labelScale = furniture.labelScale ?? state.labelScale;
 
   return html`
     <section class="group fixture-group">
-      <h3>设备</h3>
+      <div class="group-title">
+        设备
+        ${tip(isLight
+          ? "绑定的灯会在这里直接控制：开关、亮度、色温、颜色；情景也可以绑，点一下就触发。灯具类型决定 3D 里的外形与安装高度。"
+          : "绑定后可以在户型图上直接控制这台设备；不绑定则只作装饰。")}
+      </div>
 
       ${furniture.entity
         ? html`
@@ -229,30 +236,22 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
               <button class="danger" @click=${() => handlers.onBindEntity(furniture.id ?? "", "")}>解除绑定</button>
             </div>
           `
-        : html`
-            <p class="hint">
-              ${isLight
-                ? "绑定的灯会在这里直接控制：开关、亮度、色温、颜色；情景也可以绑，点一下就触发。"
-                : "绑定后可以在户型图上直接控制这台设备；不绑定则只作装饰。"}
-            </p>
-            ${recommended.length
-              ? html`
-                  <div class="recommend-label">本房间的设备</div>
-                  <div class="chips">
-                    ${recommended.map(
-                      (option) => html`
-                        <button class="chip" title=${option.entityId} @click=${() => handlers.onBindEntity(furniture.id ?? "", option.entityId)}>
-                          ${option.yeelight ? "⚡ " : ""}${option.name}
-                        </button>
-                      `
-                    )}
-                  </div>
-                `
-              : nothing}
-          `}
+        : recommended.length
+          ? html`
+              <div class="recommend-label">本房间的设备</div>
+              <div class="chips">
+                ${recommended.map(
+                  (option) => html`
+                    <button class="chip" title=${option.entityId} @click=${() => handlers.onBindEntity(furniture.id ?? "", option.entityId)}>
+                      ${option.yeelight ? "⚡ " : ""}${option.name}
+                    </button>
+                  `
+                )}
+              </div>
+            `
+          : nothing}
 
-      <label>
-        <span>${furniture.entity ? "换一个实体" : "全部实体"}</span>
+      <label class="field-label">${furniture.entity ? "换一个实体" : "全部实体"}
         <select
           class="entity-picker"
           data-entity-picker
@@ -270,8 +269,7 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
       </label>
       ${!recommended.length && !others.length ? html`<p class="hint">没有可绑定的实体：这个品类对应 HA 里还没有设备。</p>` : nothing}
 
-      <label>
-        <span>灯具类型</span>
+      <label class="field-label">灯具类型
         <select
           .value=${furniture.light ?? ""}
           @change=${(event: Event) => handlers.onPickLightKind(furniture.id ?? "", (event.target as HTMLSelectElement).value)}
@@ -282,9 +280,8 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
           )}
         </select>
       </label>
-      ${isLight ? html`<p class="hint">灯具类型决定 3D 里的外形与安装高度（吸顶灯贴顶、台灯在桌面）。</p>` : nothing}
 
-      <label>名称
+      <label class="field-label">名称
         <input
           class="furniture-name"
           .value=${furniture.name ?? ""}
@@ -292,18 +289,26 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
           @change=${(event: Event) => handlers.onRename((event.target as HTMLInputElement).value)}
         />
       </label>
-      <label>标注字号 ${Math.round((furniture.labelScale ?? state.labelScale) * 100)}%
+
+      <div class="slider-row">
+        <span class="slider-label">标注字号</span>
         <input
           type="range"
           min="0.5"
           max="2.5"
           step="0.05"
-          .value=${String(furniture.labelScale ?? state.labelScale)}
+          .value=${String(labelScale)}
           @change=${(event: Event) => handlers.onLabelScale(Number((event.target as HTMLInputElement).value))}
         />
-      </label>
-      <button class="wide" @click=${() => handlers.onResetSize()}>恢复默认尺寸${furniture.size ? "" : "（当前已是默认）"}</button>
-      <button class="danger" @click=${() => handlers.onDelete()}>删除</button>
+        <span class="slider-value">${Math.round(labelScale * 100)}%</span>
+      </div>
+
+      <div class="actions-row">
+        <button class="subtle grow" @click=${() => handlers.onResetSize()}>恢复默认尺寸${furniture.size ? "" : "（已是默认）"}</button>
+        <button class="danger" @click=${() => handlers.onDelete()}>
+          <ha-icon icon="mdi:trash-can-outline"></ha-icon>删除
+        </button>
+      </div>
     </section>
   `;
 }

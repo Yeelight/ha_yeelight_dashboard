@@ -1,7 +1,12 @@
-// 编辑器右侧面板：底图与校准、导入导出、楼层管理、选中项属性、状态提示。
+// 编辑器右侧面板：选中项属性为主，低频设置收进弹层。
 // 纯模板；所有写操作都通过回调和文档操作函数走，不在渲染期改状态。
+//
+// 侧栏曾经把底图上传、AI 识别、保存导出、标注显示、楼层管理全铺成六张卡片常驻，
+// 占满一整列而画布区是编辑器的主体——视觉重量完全失衡，且底图上传对单个户型图
+// 只用一次。现在：常驻只有「选中项属性」+ 底部保存条，其余进右上角齿轮弹层。
 import { html, nothing, type TemplateResult } from "lit";
 import { renderFixtureGroup } from "./fixture-group";
+import { tip } from "./tip";
 
 import {
   type FloorplanDocDoor,
@@ -54,9 +59,23 @@ export type SideState = {
   dirty: boolean;
   /** 删楼层已进入二次确认（true 时按钮换成确认/取消，避免一次误点清掉整层） */
   confirmingDeleteFloor: boolean;
+  /** 当前打开的设置弹层 tab；null = 关闭 */
+  sheet: SheetTab | null;
 };
 
+/**
+ * 设置弹层的分栏。
+ *
+ * 这三类都是"建图时调一次、之后长期不动"的低频设置，早先全部常驻侧栏
+ * 与选中项属性抢位置。收进弹层后侧栏只剩当前对象的属性。
+ */
+export type SheetTab = "base" | "labels" | "data";
+
 export type SideHandlers = {
+  /** 打开/关闭设置弹层（同 tab 再点一次收起） */
+  onSheet: (tab: SheetTab | null) => void;
+  /** 弹层里切楼层等操作后仍需回到画布时用 */
+  onCloseSheet: () => void;
   onImageChosen: (event: Event) => void;
   onAnalyzeChosen: (event: Event) => void;
   onAnalyzeMode: (mode: string) => void;
@@ -109,18 +128,21 @@ export type SideHandlers = {
   onResetFurnitureSize: (id: string) => void;
 };
 
-function renderBaseMap(state: SideState, handlers: SideHandlers): TemplateResult {
+/** 底图 / 校准 / AI 识别通道：建图时用一次，之后长期不动，收进「底图」弹层。 */
+function renderBaseSheet(state: SideState, handlers: SideHandlers): TemplateResult {
   return html`
-    <div class="group">
-      <div class="group-title">底图</div>
-      <label class="file-label">上传户型图图片
-        <input type="file" accept="image/*" @change=${(event: Event) => handlers.onImageChosen(event)} />
-      </label>
-      <label class="file-label ai${state.analyzeReady ? "" : " dimmed"}">AI 识别
-        <input type="file" accept="image/*" @change=${(event: Event) => handlers.onAnalyzeChosen(event)} />
-      </label>
+    <div class="sheet-section">
+      <div class="field-row">
+        <label class="file-label grow">上传户型图图片
+          <input type="file" accept="image/*" @change=${(event: Event) => handlers.onImageChosen(event)} />
+        </label>
+        <label class="file-label ai grow${state.analyzeReady ? "" : " dimmed"}">AI 识别户型图
+          <input type="file" accept="image/*" @change=${(event: Event) => handlers.onAnalyzeChosen(event)} />
+        </label>
+      </div>
+      <p class="sheet-note">上传一张户型图作底图，或让 AI 直接识别出房间与门窗。识别质量取决于图像清晰度。</p>
       <details class="ai-settings">
-        <summary>AI 识别设置</summary>
+        <summary>AI 识别通道设置</summary>
         <label>通道
           <select @change=${(event: Event) => handlers.onAnalyzeMode((event.target as HTMLSelectElement).value)}>
             <option value="ha_query_image" ?selected=${state.analyzeCfg.mode === "ha_query_image"}>HA 集成识图（推荐）</option>
@@ -204,23 +226,24 @@ function renderBaseMap(state: SideState, handlers: SideHandlers): TemplateResult
   `;
 }
 
-function renderJsonGroup(state: SideState, handlers: SideHandlers): TemplateResult {
+/** 数据备份 / 迁移：导入导出与批量匹配，低频，收进「数据」弹层。 */
+function renderDataSheet(state: SideState, handlers: SideHandlers): TemplateResult {
   const unassigned = findRoomsWithoutArea(state.doc);
   const blocked = unassigned.length > 0 && !hasAnyAreaAssignment(state.doc);
   return html`
-    <div class="group">
-      <div class="group-title">保存 / 导出</div>
-      <div class="row">
-        <button class="primary" @click=${() => handlers.onSave()} title="写入 HA 的 www/floorplan.json，仪表盘户型图立即生效">保存到仪表盘</button>
-        <button @click=${() => handlers.onExportJson()} title="下载 floorplan.json 文件备份">导出 JSON</button>
-      </div>
-      <button class="primary wide" @click=${() => handlers.onAutoMatch()} title="按房间与名称给未绑定的设备自动建议实体">一键匹配设备</button>
-      <details class="import-json">
-        <summary>从 JSON 文件导入</summary>
-        <label class="file-label">选择 floorplan.json
+    <div class="sheet-section">
+      <button class="primary wide" @click=${() => handlers.onAutoMatch()} title="按房间与名称给未绑定的设备自动建议实体">
+        <ha-icon icon="mdi:auto-fix"></ha-icon>一键匹配设备
+      </button>
+      <div class="field-row">
+        <button class="grow" @click=${() => handlers.onExportJson()}>
+          <ha-icon icon="mdi:download"></ha-icon>导出 JSON
+        </button>
+        <label class="file-label grow">导入 JSON
           <input type="file" accept="application/json,.json" @change=${(event: Event) => handlers.onJsonChosen(event)} />
         </label>
-      </details>
+      </div>
+      <p class="sheet-note">导出用于备份或迁移到别的设备；导入会整体替换当前户型。</p>
       ${unassigned.length > 0
         ? html`<p class="warn">
             ${blocked
@@ -228,53 +251,57 @@ function renderJsonGroup(state: SideState, handlers: SideHandlers): TemplateResu
               : `${unassigned.map((room) => room.roomName).join("、")} 没关联区域，这些房间的灯光统计会是 0。`}
           </p>`
         : nothing}
-      <p class="save-hint">「保存到仪表盘」直接写入 HA 的 www/floorplan.json，户型图立即生效；
-        「导出 JSON」只用于备份或迁移到别的设备。</p>
     </div>
   `;
 }
+
 
 function activeFloorName(state: SideState): string {
   const floor = state.doc.floors.find((candidate) => candidate.id === state.activeFloorId);
   return floor?.name ?? floor?.id ?? "当前楼层";
 }
 
-function renderFloorGroup(state: SideState, handlers: SideHandlers): TemplateResult {
-  return html`
-    <div class="group">
-      <div class="group-title">楼层</div>
-      <div class="floor-tabs">
-        ${state.doc.floors.map(
-          (floor) => html`<button
-            class=${floor.id === state.activeFloorId ? "active" : ""}
-            @click=${() => handlers.onPickFloor(floor.id)}
-            title=${floor.id}
-          >
-            ${floor.name ?? floor.id}
-          </button>`
-        )}
-        <button @click=${() => handlers.onAddFloor()}>+ 楼层</button>
-        ${state.doc.floors.length > 0
-          ? state.confirmingDeleteFloor
-            ? html`<button
-                  class="danger"
-                  @click=${() => handlers.onDeleteFloor()}
-                  title="删除当前楼层及其所有房间、门窗与家具（可用 Ctrl/Cmd+Z 撤销）"
-                >
-                  确认删除「${activeFloorName(state)}」
-                </button>
-                <button @click=${() => handlers.onCancelDeleteFloor()}>取消</button>`
-            : html`<button
-                class="danger"
-                @click=${() => handlers.onDeleteFloor()}
-                title="删除当前楼层（需要二次确认，可用 Ctrl/Cmd+Z 撤销）"
-              >
-                删楼层
-              </button>`
-          : nothing}
-      </div>
-    </div>
-  `;
+/**
+ * 楼层切换：压成一行。
+ *
+ * 早先是「每个楼层一颗按钮 + 新建 + 删除」两到三行胶囊，一层户型就占掉 70px。
+ * 楼层数一般 1~3，用下拉 + 两个图标按钮足够，删除的二次确认挪到下拉旁边就地展开。
+ */
+function renderFloorRow(state: SideState, handlers: SideHandlers): TemplateResult {
+  if (state.doc.floors.length === 0) {
+    return html`<div class="floor-row">
+      <button class="ghost grow" @click=${() => handlers.onAddFloor()}>
+        <ha-icon icon="mdi:plus"></ha-icon>新建楼层
+      </button>
+    </div>`;
+  }
+  return html`<div class="floor-row">
+    <ha-icon class="floor-icon" icon="mdi:layers-outline"></ha-icon>
+    <select
+      .value=${state.activeFloorId ?? ""}
+      title="切换楼层"
+      @change=${(event: Event) => handlers.onPickFloor((event.target as HTMLSelectElement).value)}
+    >
+      ${state.doc.floors.map(
+        (floor) => html`<option value=${floor.id} ?selected=${floor.id === state.activeFloorId}>
+          ${floor.name ?? floor.id}
+        </option>`
+      )}
+    </select>
+    <button class="icon-btn" title="新建楼层" @click=${() => handlers.onAddFloor()}>
+      <ha-icon icon="mdi:plus"></ha-icon>
+    </button>
+    ${state.confirmingDeleteFloor
+      ? html`<button class="icon-btn danger" title="确认删除「${activeFloorName(state)}」及其中全部房间、门窗、家具" @click=${() => handlers.onDeleteFloor()}>
+          <ha-icon icon="mdi:check"></ha-icon>
+        </button>
+        <button class="icon-btn" title="取消删除" @click=${() => handlers.onCancelDeleteFloor()}>
+          <ha-icon icon="mdi:close"></ha-icon>
+        </button>`
+      : html`<button class="icon-btn" title="删除当前楼层（需再点一次确认，可 Ctrl/Cmd+Z 撤销）" @click=${() => handlers.onDeleteFloor()}>
+          <ha-icon icon="mdi:trash-can-outline"></ha-icon>
+        </button>`}
+  </div>`;
 }
 
 /** 门窗属性面板：以前选中门窗只有一个"删除"，改开向/换窗型/调宽窄都得重新放一个。 */
@@ -289,23 +316,26 @@ function renderMultiSelection(state: SideState, handlers: SideHandlers): Templat
   if (picked.length < 2) return html`${nothing}`;
   const rooms = picked.filter((item) => item.kind === "room").length;
   const fixtures = picked.length - rooms;
-  const detail = [rooms > 0 ? `${rooms} 个房间` : "", fixtures > 0 ? `${fixtures} 个门窗/家具` : ""]
+  const detail = [rooms > 0 ? `${rooms} 间房` : "", fixtures > 0 ? `${fixtures} 个门窗/家具` : ""]
     .filter(Boolean)
     .join(" + ");
   return html`
     <div class="group">
-      <div class="group-title">已选中 ${picked.length} 项</div>
-      <div class="hint">${detail}。拖动任意一项会一起移动，对齐参考线按第一间房算。</div>
-      <button
-        class="wide"
-        ?disabled=${rooms === 0}
-        title=${rooms === 0 ? "复制只对房间生效：门窗和家具请单独复制" : "每间房复制一份并错开半米"}
-        @click=${() => handlers.onDuplicateSelection()}
-      >
-        复制所选房间
-      </button>
-      <button class="danger wide" @click=${() => handlers.onDeleteMultiSelection()}>删除这 ${picked.length} 项</button>
-      <div class="hint">按 Esc 取消选择。</div>
+      <div class="group-title">
+        已选中 ${picked.length} 项
+        ${tip("拖动任意一项会整组一起移动，对齐参考线按第一间房算；按 Esc 取消选择。")}
+      </div>
+      <div class="hint">${detail}</div>
+      <div class="actions-row">
+        <button class="subtle grow" ?disabled=${rooms === 0}
+          title=${rooms === 0 ? "复制只对房间生效：门窗和家具请单独复制" : "每间房复制一份并错开半米"}
+          @click=${() => handlers.onDuplicateSelection()}>
+          <ha-icon icon="mdi:content-copy"></ha-icon>复制所选
+        </button>
+        <button class="danger" @click=${() => handlers.onDeleteMultiSelection()}>
+          <ha-icon icon="mdi:trash-can-outline"></ha-icon>删除
+        </button>
+      </div>
     </div>
   `;
 }
@@ -323,26 +353,38 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
   const win = !isDoor ? (item as FloorplanDocWindow) : null;
   const patch = (values: Record<string, unknown>) => handlers.onPatchFixture(selection.kind as "door" | "window", selection.id, values);
   const labelScale = item.labelScale ?? state.labelScales.fixture;
+  const slider = (
+    caption: string,
+    value: number,
+    min: number,
+    max: number,
+    step: number,
+    apply: (next: number) => void,
+    show = (value: number) => `${value.toFixed(2)}m`
+  ) => html`
+    <div class="slider-row">
+      <span class="slider-label">${caption}</span>
+      <input type="range" min=${min} max=${max} step=${step} .value=${String(value)}
+        @input=${(event: Event) => apply(Number((event.target as HTMLInputElement).value))} />
+      <span class="slider-value">${show(value)}</span>
+    </div>
+  `;
   return html`
     <div class="group">
-      <div class="group-title">${isDoor ? "门" : "窗"}属性</div>
-      <label>名称
+      <div class="group-title">
+        ${isDoor ? "门" : "窗"}
+        ${tip("门窗贴在墙上：拖动会沿墙滑动；拖离墙超过半米时保持原位不动。")}
+      </div>
+      <label class="field-label">名称
         <input
           .value=${item.name ?? ""}
           placeholder=${isDoor ? "例如：入户门" : "例如：客厅落地窗"}
           @change=${(event: Event) => patch({ name: (event.target as HTMLInputElement).value })}
         />
       </label>
-      <div class="row">
-        <label>宽度 ${(item.width ?? 0).toFixed(2)} m
-          <input type="range" min=${isDoor ? 0.4 : 0.3} max=${isDoor ? 3 : 6} step="0.05"
-            .value=${String(item.width)}
-            @input=${(event: Event) => patch({ width: Number((event.target as HTMLInputElement).value) })} />
-        </label>
-      </div>
       ${isDoor
         ? html`
-            <label>门型
+            <label class="field-label">门型
               <select
                 .value=${door?.kind ?? "single"}
                 @change=${(event: Event) => patch({ kind: (event.target as HTMLSelectElement).value })}
@@ -352,31 +394,31 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
                 )}
               </select>
             </label>
-            <label>铰链位置
-              <select
-                .value=${door?.hinge ?? "start"}
-                @change=${(event: Event) => patch({ hinge: (event.target as HTMLSelectElement).value })}
-              >
-                <option value="start" ?selected=${(door?.hinge ?? "start") === "start"}>左侧（沿墙起点）</option>
-                <option value="end" ?selected=${door?.hinge === "end"}>右侧（沿墙终点）</option>
-              </select>
-            </label>
-            <label>开启方向
-              <select
-                .value=${door?.swing ?? "in"}
-                @change=${(event: Event) => patch({ swing: (event.target as HTMLSelectElement).value })}
-              >
-                <option value="in" ?selected=${(door?.swing ?? "in") === "in"}>向内开</option>
-                <option value="out" ?selected=${door?.swing === "out"}>向外开</option>
-              </select>
-            </label>
-            <label>门高 ${(door?.height ?? 2.1).toFixed(2)} m
-              <input type="range" min="1.6" max="3" step="0.05" .value=${String(door?.height ?? 2.1)}
-                @input=${(event: Event) => patch({ height: Number((event.target as HTMLInputElement).value) })} />
-            </label>
+            <div class="field-row">
+              <label class="field-label grow">铰链
+                <select
+                  .value=${door?.hinge ?? "start"}
+                  @change=${(event: Event) => patch({ hinge: (event.target as HTMLSelectElement).value })}
+                >
+                  <option value="start" ?selected=${(door?.hinge ?? "start") === "start"}>左侧</option>
+                  <option value="end" ?selected=${door?.hinge === "end"}>右侧</option>
+                </select>
+              </label>
+              <label class="field-label grow">开向
+                <select
+                  .value=${door?.swing ?? "in"}
+                  @change=${(event: Event) => patch({ swing: (event.target as HTMLSelectElement).value })}
+                >
+                  <option value="in" ?selected=${(door?.swing ?? "in") === "in"}>向内</option>
+                  <option value="out" ?selected=${door?.swing === "out"}>向外</option>
+                </select>
+              </label>
+            </div>
+            ${slider("宽度", item.width ?? 0, 0.4, 3, 0.05, (next) => patch({ width: next }))}
+            ${slider("门高", door?.height ?? 2.1, 1.6, 3, 0.05, (next) => patch({ height: next }))}
           `
         : html`
-            <label>窗型
+            <label class="field-label">窗型
               <select
                 .value=${win?.kind ?? "fixed"}
                 @change=${(event: Event) => patch({ kind: (event.target as HTMLSelectElement).value })}
@@ -386,21 +428,17 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
                 )}
               </select>
             </label>
-            <label>窗高 ${(win?.height ?? 1.4).toFixed(2)} m
-              <input type="range" min="0.3" max="3" step="0.05" .value=${String(win?.height ?? 1.4)}
-                @input=${(event: Event) => patch({ height: Number((event.target as HTMLInputElement).value) })} />
-            </label>
-            <label>窗台高 ${(win?.sill ?? 0.9).toFixed(2)} m
-              <input type="range" min="0" max="2.2" step="0.05" .value=${String(win?.sill ?? 0.9)}
-                @input=${(event: Event) => patch({ sill: Number((event.target as HTMLInputElement).value) })} />
-            </label>
+            ${slider("宽度", item.width ?? 0, 0.3, 6, 0.05, (next) => patch({ width: next }))}
+            ${slider("窗高", win?.height ?? 1.4, 0.3, 3, 0.05, (next) => patch({ height: next }))}
+            ${slider("窗台高", win?.sill ?? 0.9, 0, 2.2, 0.05, (next) => patch({ sill: next }))}
           `}
-      <label>标注字号 ${Math.round(labelScale * 100)}%
-        <input type="range" min="0.5" max="2.5" step="0.05" .value=${String(labelScale)}
-          @input=${(event: Event) => patch({ labelScale: Number((event.target as HTMLInputElement).value) })} />
-      </label>
-      <button class="danger" @click=${() => handlers.onDeleteSelection()}>删除${isDoor ? "门" : "窗"}</button>
-      <p class="hint">门窗贴在墙上：拖动会沿墙滑动，拖离墙超过半米保持原位。</p>
+      ${slider("标注字号", labelScale, 0.5, 2.5, 0.05, (next) => patch({ labelScale: next }), (next) => `${Math.round(next * 100)}%`)}
+      <div class="actions-row">
+        <span class="grow"></span>
+        <button class="danger" @click=${() => handlers.onDeleteSelection()}>
+          <ha-icon icon="mdi:trash-can-outline"></ha-icon>删除${isDoor ? "门" : "窗"}
+        </button>
+      </div>
     </div>
   `;
 }
@@ -423,51 +461,54 @@ function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResu
   const selection = state.selection;
   const selectedRoom =
     selection?.kind === "room" ? state.floorRooms.find((room) => room.id === selection.id) : null;
+  if (!selectedRoom) return html`${nothing}`;
+  const roomName = selectedRoom.name || "这个房间";
   return html`
-    ${selectedRoom
-      ? html`
-          <div class="group">
-            <div class="group-title">房间属性</div>
-            <label>名称
-              <input
-                class="room-name"
-                .value=${selectedRoom.name || ""}
-                placeholder="例如：客厅"
-                @change=${(event: Event) =>
-                  handlers.onRenameRoom(selectedRoom.id, (event.target as HTMLInputElement).value)}
-              />
-            </label>
-            <label>关联区域
-              <select @change=${(event: Event) =>
-                handlers.onAssignArea(selectedRoom.id, (event.target as HTMLSelectElement).value)}>
-                <option value="">（不关联）</option>
-                ${state.areas.map(
-                  (area) => html`<option value=${area.id} ?selected=${selectedRoom.area === area.id}>${area.name}</option>`
-                )}
-              </select>
-            </label>
-            ${selectedRoom.area
-              ? nothing
-              : html`<button class="wide" @click=${() => handlers.onCreateArea(selectedRoom.id)}>
-                  在 HA 里创建「${selectedRoom.name || "这个房间"}」区域并关联
-                </button>`}
-            <label class="checkbox"
-              ><input
-                type="checkbox"
-                .checked=${selectedRoom.outdoor === true}
-                @change=${(event: Event) =>
-                  handlers.onSetRoomOutdoor(selectedRoom.id, (event.target as HTMLInputElement).checked)}
-              />户外区域（阳台 / 露台 / 花园 / 车库）</label
-            >
-            <p class="hint">
-              ${selectedRoom.outdoor
-                ? "户外区域在立体图里画成栏杆，不强制关联 HA 区域。"
-                : "关联区域后，仪表盘户型图才会统计该房间的灯具状态。"}
-            </p>
-            <button class="danger" @click=${() => handlers.onDeleteSelection()}>删除房间</button>
-          </div>
-        `
-      : nothing}
+    <div class="group">
+      <div class="group-title">
+        房间
+        ${tip(selectedRoom.outdoor
+          ? "户外区域在立体图里画成栏杆，不强制关联 HA 区域。"
+          : "关联区域后，仪表盘户型图才会统计该房间的灯具状态；房间名与区域名同名时，改名会自动关联。")}
+      </div>
+      <label class="field-label">名称
+        <input
+          class="room-name"
+          .value=${selectedRoom.name || ""}
+          placeholder="例如：客厅"
+          @change=${(event: Event) =>
+            handlers.onRenameRoom(selectedRoom.id, (event.target as HTMLInputElement).value)}
+        />
+      </label>
+      <label class="field-label">HA 区域
+        <select @change=${(event: Event) =>
+          handlers.onAssignArea(selectedRoom.id, (event.target as HTMLSelectElement).value)}>
+          <option value="">（不关联）</option>
+          ${state.areas.map(
+            (area) => html`<option value=${area.id} ?selected=${selectedRoom.area === area.id}>${area.name}</option>`
+          )}
+        </select>
+      </label>
+      ${selectedRoom.area
+        ? nothing
+        : html`<button class="wide subtle" @click=${() => handlers.onCreateArea(selectedRoom.id)}>
+            <ha-icon icon="mdi:plus-box-outline"></ha-icon>新建「${roomName}」区域并关联
+          </button>`}
+      <label class="checkbox"
+        ><input
+          type="checkbox"
+          .checked=${selectedRoom.outdoor === true}
+          @change=${(event: Event) =>
+            handlers.onSetRoomOutdoor(selectedRoom.id, (event.target as HTMLInputElement).checked)}
+        />户外区域（阳台 / 露台 / 花园 / 车库）</label
+      >
+      <div class="actions-row">
+        <span class="grow"></span>
+        <button class="danger" @click=${() => handlers.onDeleteSelection()}>
+          <ha-icon icon="mdi:trash-can-outline"></ha-icon>删除房间
+        </button>
+      </div>
+    </div>
   `;
 }
 
@@ -497,107 +538,36 @@ function renderSelectedFixture(state: SideState, handlers: SideHandlers): Templa
   );
 }
 
-/** 户型图标注（房名/面积/灯数）的字号与显示档位；随文档保存，仪表盘同步生效。 */
-function renderLabelSettings(state: SideState, handlers: SideHandlers): TemplateResult {
+/** 标注字号与显示档位：全局视觉调参，收进「显示」弹层。随文档保存，仪表盘同步生效。 */
+function renderLabelSheet(state: SideState, handlers: SideHandlers): TemplateResult {
   const mode = state.doc.labelMode ?? "full";
   const category = (kind: "room" | "furniture" | "fixture", label: string) => {
     const value = state.labelScales[kind];
-    return html`<label>${label} ${Math.round(value * 100)}%
+    return html`<label class="slider-row">
+      <span class="slider-label">${label}</span>
       <input type="range" min="0.4" max="3" step="0.05" .value=${String(value)}
         @input=${(event: Event) => handlers.onCategoryLabel(kind, Number((event.target as HTMLInputElement).value))} />
+      <span class="slider-value">${Math.round(value * 100)}%</span>
     </label>`;
   };
   return html`
-    <div class="group">
-      <div class="group-title">标注显示</div>
-      ${category("room", "房间名")} ${category("fixture", "门窗")} ${category("furniture", "家具")}
-      <p class="hint">这三档是"这类东西默认多大"；选中单个房间/门窗/家具时，右侧面板里还能单独再调它的字号（单件优先于分类）。</p>
-      <label>标注内容
+    <div class="sheet-section">
+      <label class="select-row">
+        <span>标注内容</span>
         <select @change=${(event: Event) => handlers.onLabelMode((event.target as HTMLSelectElement).value)}>
           <option value="full" ?selected=${mode === "full"}>房间名 + 面积 + 灯数</option>
           <option value="name" ?selected=${mode === "name"}>仅房间名</option>
           <option value="hidden" ?selected=${mode === "hidden"}>隐藏标注</option>
         </select>
       </label>
-      <p class="hint">房间名挡住房间时把字号调小或切到「仅房间名」。设置随户型文档保存，仪表盘上的户型图同步生效。</p>
+      ${category("room", "房间名")}
+      ${category("fixture", "门窗")}
+      ${category("furniture", "家具")}
+      <p class="sheet-note">
+        这三档是「这类东西默认多大」。选中单个房间 / 门窗 / 家具时，侧栏里还能单独再调它的字号，单件优先于分类。
+        设置随户型文档保存，仪表盘上的户型图同步生效。
+      </p>
     </div>
-  `;
-}
-
-/**
- * 新手引导：五步清单，每一步都能点——点哪步就切到对应工具/选中对应对象，
- * done 的画勾划线。放在侧栏最上面，用户一眼知道"现在在第几步、下一步点哪"。
- */
-function renderFlowGuide(state: SideState, handlers: SideHandlers): TemplateResult {
-  const hasRooms = state.floorRooms.length > 0;
-  const hasFurniture = (state.doc.floors.find((floor) => floor.id === state.activeFloorId)?.furniture ?? []).length > 0;
-  const hasArea = hasAnyAreaAssignment(state.doc);
-  // 第④步的目标：第一个还没关联区域的房间
-  const unassigned = findRoomsWithoutArea(state.doc);
-  const steps: Array<{ key: string; label: string; done: boolean; onClick: () => void; hint: string }> = [
-    {
-      key: "base",
-      label: state.analyzeReady ? "AI 识别户型图" : "上传底图",
-      done: state.image !== null || hasRooms,
-      onClick: () => handlers.onGuidePickBase(),
-      hint: state.analyzeReady ? "点这里选一张户型图，AI 直接识别出房间" : "点这里上传底图做参考"
-    },
-    {
-      key: "rooms",
-      label: "画房间",
-      done: hasRooms,
-      onClick: () => handlers.onGuideTool("room"),
-      hint: "沿底图逐点点边，点回起点闭合"
-    },
-    {
-      key: "fixtures",
-      label: "放门窗与家具",
-      done: hasFurniture,
-      onClick: () => handlers.onGuideTool("furniture"),
-      hint: "顶栏切到「门」「窗」「家具」后在图上点位置"
-    },
-    {
-      key: "areas",
-      label: "房间关联 HA 区域",
-      done: hasArea,
-      onClick: () => handlers.onGuidePickRoom(),
-      hint: unassigned.length > 0 ? `${unassigned.length} 个房间还没关联` : "已全部关联"
-    },
-    {
-      key: "save",
-      label: "保存到仪表盘",
-      done: false,
-      onClick: () => handlers.onSave(),
-      hint: hasArea ? "一键写入，仪表盘户型图立即生效" : "先完成第 ④ 步，否则保存会被拦下"
-    }
-  ];
-  const doneCount = steps.filter((step) => step.done).length;
-  const current = steps.findIndex((step) => !step.done);
-  if (current < 0) return html`${nothing}`;
-  // 折叠在侧栏底部，而不是常驻头部：右侧是操作区，向导只在没走完时提示，
-  // 顶栏有进度条（见 panel 的 guideProgress），这里默认收起，需要时展开。
-  return html`
-    <details class="flow-guide-box">
-      <summary>
-        <span class="guide-progress-text">引导 · 第 ${current + 1} / ${steps.length} 步</span>
-        <span class="guide-bar"><span style=${`width:${Math.round((doneCount / steps.length) * 100)}%`}></span></span>
-        <span class="guide-now">${steps[current].label}</span>
-      </summary>
-      <ol class="flow-guide">
-        ${steps.map((step, index) =>
-          html`<li class=${`${step.done ? "done" : ""}${index === current ? " current" : ""}`}>
-            <button class="guide-step" @click=${step.onClick}>
-              <span class="guide-index">${index + 1}</span>
-              <span class="guide-text">
-                <span class="guide-label">${step.label}</span>
-                ${index === current ? html`<span class="guide-hint">${step.hint}</span>` : nothing}
-              </span>
-              ${step.done ? html`<span class="guide-check">✓</span>` : nothing}
-            </button>
-          </li>`
-        )}
-      </ol>
-    </details>
   `;
 }
 
@@ -618,18 +588,166 @@ export function guideProgress(state: SideState): { current: number; done: number
   return { current: current < 0 ? steps.length - 1 : current, done, total: steps.length, label: steps[current < 0 ? steps.length - 1 : current].label };
 }
 
+/**
+ * 新手引导的当前一步，只渲染一条。
+ *
+ * 原先这里是五步清单，折叠在侧栏底部仍占一整块。既然顶栏已经有进度细条，
+ * 侧栏只需要回答「我现在该点哪里」——把当前那一步做成按钮就够了。
+ * 只在空态出现：一旦选中了对象，用户显然已经知道该干什么。
+ */
+function renderNextStep(state: SideState, handlers: SideHandlers): TemplateResult {
+  const hasRooms = state.floorRooms.length > 0;
+  const hasArea = hasAnyAreaAssignment(state.doc);
+  const steps = [
+    {
+      done: state.image !== null || hasRooms,
+      label: "沿底图画出第一个房间",
+      hint: "按 R 开始，点出墙面拐点，点回起点闭合",
+      onClick: () => handlers.onGuideTool("room")
+    },
+    {
+      done: hasRooms,
+      label: "放门窗与家具",
+      hint: "顶栏切到「门」「窗」「家具」后在图上点位置",
+      onClick: () => handlers.onGuideTool("furniture")
+    },
+    {
+      done: hasArea,
+      label: "把房间关联到 HA 区域",
+      hint: "关联后仪表盘才统计得了这间房的灯",
+      onClick: () => handlers.onGuidePickRoom()
+    },
+    {
+      done: !state.dirty && hasArea,
+      label: "保存到仪表盘",
+      hint: "写入 www/floorplan.json，户型图立即生效",
+      onClick: () => handlers.onSave()
+    }
+  ];
+  const current = steps.find((step) => !step.done);
+  if (!current) return html`${nothing}`;
+  return html`<button class="next-step" @click=${current.onClick}>
+    <span class="next-step-tag">下一步</span>
+    <span class="next-step-text">
+      <span class="next-step-label">${current.label}</span>
+      <span class="next-step-hint">${current.hint}</span>
+    </span>
+    <ha-icon icon="mdi:arrow-right"></ha-icon>
+  </button>`;
+}
+
+/** 无选中项时的空态：告诉用户"在这里能改什么"，而不是一列空白卡片。 */
+function renderEmptyState(state: SideState): TemplateResult {
+  const floor = state.doc.floors.find((candidate) => candidate.id === state.activeFloorId);
+  const counts = {
+    rooms: floor?.rooms.length ?? 0,
+    furniture: floor?.furniture?.length ?? 0,
+    fixtures: (floor?.doors?.length ?? 0) + (floor?.windows?.length ?? 0)
+  };
+  return html`
+    <div class="empty-state">
+      <ha-icon icon="mdi:cursor-default-click-outline"></ha-icon>
+      <p class="empty-title">${counts.rooms === 0 ? "还没画房间" : "点选画布上的对象"}</p>
+      <p class="empty-hint">
+        ${counts.rooms === 0
+          ? "按 R 沿底图点出房间边线，点回起点闭合；或先在「底图」里上传户型图让 AI 识别。"
+          : "房间、门窗、家具都可以点选后在这里改属性；也可以直接右键对象打开快捷菜单。"}
+      </p>
+      ${counts.rooms > 0
+        ? html`<div class="empty-stats">
+            <span>${counts.rooms} 间房</span>
+            <span>${counts.fixtures} 个门窗</span>
+            <span>${counts.furniture} 件家具</span>
+          </div>`
+        : nothing}
+    </div>
+  `;
+}
+
+/** 设置弹层：三个低频分栏，覆盖侧栏显示，关掉就回到属性面板。 */
+function renderSheet(state: SideState, handlers: SideHandlers): TemplateResult {
+  if (!state.sheet) return html`${nothing}`;
+  const tabs: Array<{ key: SheetTab; label: string; icon: string }> = [
+    { key: "base", label: "底图", icon: "mdi:image-outline" },
+    { key: "labels", label: "显示", icon: "mdi:format-size" },
+    { key: "data", label: "数据", icon: "mdi:database-outline" }
+  ];
+  return html`
+    <div class="sheet" role="dialog" aria-label="设置">
+      <div class="sheet-head">
+        <div class="sheet-tabs">
+          ${tabs.map(
+            (tab) => html`<button
+              class=${`sheet-tab ${state.sheet === tab.key ? "active" : ""}`}
+              title=${tab.label}
+              @click=${() => handlers.onSheet(tab.key)}
+            >
+              <ha-icon icon=${tab.icon}></ha-icon>${tab.label}
+            </button>`
+          )}
+        </div>
+        <button class="icon-btn" title="关闭（Esc）" @click=${() => handlers.onCloseSheet()}>
+          <ha-icon icon="mdi:close"></ha-icon>
+        </button>
+      </div>
+      <div class="sheet-body">
+        ${state.sheet === "base" ? renderBaseSheet(state, handlers) : nothing}
+        ${state.sheet === "labels" ? renderLabelSheet(state, handlers) : nothing}
+        ${state.sheet === "data" ? renderDataSheet(state, handlers) : nothing}
+      </div>
+    </div>
+  `;
+}
+
 export function renderSidePanel(state: SideState, handlers: SideHandlers): TemplateResult {
+  const selection = state.selection;
+  const multiSelected = state.multiSelection.length >= 2;
+  const nothingSelected = !multiSelected && !selection;
   return html`
     <div class="side">
-      ${renderBaseMap(state, handlers)} ${renderJsonGroup(state, handlers)} ${renderFloorGroup(state, handlers)}
-      ${renderMultiSelection(state, handlers)}
-      ${renderRoomGroup(state, handlers)}
-      ${renderSelectedWallFixture(state, handlers)}
-      ${renderSelectedFixture(state, handlers)}
-      ${renderLabelSettings(state, handlers)}
-      ${renderFlowGuide(state, handlers)}
+      <div class="side-head">
+        ${renderFloorRow(state, handlers)}
+        <div class="side-tools">
+          <button class=${`icon-btn ${state.sheet === "base" ? "active" : ""}`} title="底图 · 上传 / AI 识别 / 校准比例"
+            @click=${() => handlers.onSheet(state.sheet === "base" ? null : "base")}>
+            <ha-icon icon="mdi:image-outline"></ha-icon>
+          </button>
+          <button class=${`icon-btn ${state.sheet === "labels" ? "active" : ""}`} title="显示 · 标注字号与内容"
+            @click=${() => handlers.onSheet(state.sheet === "labels" ? null : "labels")}>
+            <ha-icon icon="mdi:format-size"></ha-icon>
+          </button>
+          <button class=${`icon-btn ${state.sheet === "data" ? "active" : ""}`} title="数据 · 导入导出 / 一键匹配设备"
+            @click=${() => handlers.onSheet(state.sheet === "data" ? null : "data")}>
+            <ha-icon icon="mdi:database-outline"></ha-icon>
+          </button>
+        </div>
+      </div>
+
+      <div class="side-body">
+        ${multiSelected
+          ? // 多选时只给批量动作：此时再铺一张单选属性面板，
+            // 用户会以为改的是"那一个"，而实际作用对象是整组
+            renderMultiSelection(state, handlers)
+          : html`
+              ${renderRoomGroup(state, handlers)}
+              ${renderSelectedWallFixture(state, handlers)}
+              ${renderSelectedFixture(state, handlers)}
+              ${nothingSelected ? html`${renderEmptyState(state)}${renderNextStep(state, handlers)}` : nothing}
+            `}
+      </div>
+
       ${state.message ? html`<div class="message">${state.message}</div>` : nothing}
       ${state.busy ? html`<div class="message busy">${state.busy}</div>` : nothing}
+
+      <div class="side-foot">
+        ${state.dirty ? html`<span class="dirty-dot" title="有改动还没保存到仪表盘">未保存</span>` : nothing}
+        <button class="primary grow" title="写入 HA 的 www/floorplan.json，仪表盘户型图立即生效"
+          @click=${() => handlers.onSave()}>
+          <ha-icon icon="mdi:content-save-outline"></ha-icon>保存到仪表盘
+        </button>
+      </div>
+
+      ${renderSheet(state, handlers)}
     </div>
   `;
 }

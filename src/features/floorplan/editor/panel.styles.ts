@@ -138,7 +138,85 @@ export const floorplanEditorStyles = css`
 .ai-settings input, .ai-settings select { width: 100%; box-sizing: border-box; padding: 4px 6px; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 6px; background: var(--card-background-color, #fff); color: inherit; font-size: 13px; }
 .ai-settings .hint { margin: 6px 0 0; font-size: 12px; color: var(--secondary-text-color, #727272); line-height: 1.5; }
 .ai-settings .hint.warn { color: var(--warning-color, #f39c12); }
-.side { width: 300px; border-left: 1px solid var(--fp-line, #2f333b); padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; background: var(--fp-surface, #1b1e25); }
+/* 侧栏分三段：头部（楼层 + 工具）固定、中部属性区滚动、底部保存条固定。
+   以前整列共用一个 overflow-y，滚到最底下才发现保存按钮，改一点东西还要再滚回去。 */
+.side { position: relative; width: 296px; border-left: 1px solid var(--fp-line, #2f333b); display: flex; flex-direction: column; min-height: 0; background: var(--fp-surface, #1b1e25); }
+.side-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--fp-line, #2f333b); }
+.side-tools { display: flex; gap: 4px; }
+.side-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.side-foot { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--fp-line, #2f333b); background: var(--fp-surface, #1b1e25); }
+/* 楼层：一行搞定。原先是「每层一颗胶囊 + 新建 + 删除」两行，一层户型就占掉 70px 高度 */
+.floor-row { display: flex; align-items: center; gap: 6px; }
+.floor-icon { --mdc-icon-size: 18px; color: var(--fp-muted, #9aa0a6); flex: 0 0 auto; }
+.floor-row select { flex: 1 1 auto; min-width: 0; }
+.side .icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 32px; min-height: 32px; padding: 0; border: 1px solid var(--fp-line, #2f333b); border-radius: 8px; background: transparent; color: var(--fp-on-surface, #e8eaed); cursor: pointer; }
+.side .icon-btn ha-icon { --mdc-icon-size: 18px; }
+.side .icon-btn:hover { background: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 8%, transparent); }
+.side .icon-btn.active { border-color: var(--fp-cta, #ffc56d); color: var(--fp-cta, #ffc56d); background: color-mix(in srgb, var(--fp-cta, #ffc56d) 12%, transparent); }
+.side .icon-btn.danger { border-color: color-mix(in srgb, var(--fp-guide, #f44336) 55%, transparent); color: var(--fp-guide, #f44336); }
+.side button.ghost { border-color: var(--fp-line, #2f333b); background: transparent; }
+.side .grow { flex: 1 1 auto; }
+.side .dirty-dot { flex: 0 0 auto; font-size: 11px; color: var(--fp-cta, #ffc56d); white-space: nowrap; }
+.side .dirty-dot::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+
+/* 属性行：标签在上、控件在下，行距比裸 label 紧一点，一屏能多看一项 */
+.field-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--fp-muted, #9aa0a6); }
+.field-label > input, .field-label > select { color: var(--fp-on-surface, #e8eaed); }
+.side button.subtle { border-style: dashed; color: var(--fp-muted, #9aa0a6); font-size: 12px; }
+.side button.subtle:hover { color: var(--fp-on-surface, #e8eaed); border-color: var(--fp-on-surface, #e8eaed); }
+.group-title .tip { margin-left: 6px; }
+
+/* 空态：没有选中项时不是留白，而是告诉用户"这里能改什么" */
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 8px; text-align: center; color: var(--fp-muted, #9aa0a6); }
+.empty-state ha-icon { --mdc-icon-size: 26px; opacity: 0.55; }
+.empty-title { margin: 4px 0 0; font-size: 13px; font-weight: 600; color: var(--fp-on-surface, #e8eaed); }
+.empty-hint { margin: 0; font-size: 12px; line-height: 1.7; max-width: 232px; }
+.empty-stats { display: flex; gap: 10px; margin-top: 6px; font-size: 11px; }
+.empty-stats span { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 7%, transparent); }
+
+/* 下一步：空态里唯一带 CTA 的整块按钮，一次只提示一件事 */
+.next-step { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--fp-cta, #ffc56d) 42%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--fp-cta, #ffc56d) 10%, transparent); color: var(--fp-on-surface, #e8eaed); text-align: left; cursor: pointer; }
+.next-step:hover { background: color-mix(in srgb, var(--fp-cta, #ffc56d) 17%, transparent); }
+.next-step-tag { flex: 0 0 auto; padding: 1px 7px; border-radius: 999px; background: var(--fp-cta, #ffc56d); color: #241a05; font-size: 10px; font-weight: 700; letter-spacing: 0.03em; }
+.next-step-text { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.next-step-label { font-size: 13px; font-weight: 600; }
+.next-step-hint { font-size: 11px; color: var(--fp-muted, #9aa0a6); line-height: 1.5; }
+.next-step ha-icon { --mdc-icon-size: 16px; color: var(--fp-cta, #ffc56d); flex: 0 0 auto; }
+
+/* 问号提示：长句说明收进悬浮气泡，侧栏只留参数本身 */
+.tip { display: inline-flex; align-items: center; margin-left: 4px; color: var(--fp-muted, #9aa0a6); cursor: help; vertical-align: -1px; }
+.tip ha-icon { --mdc-icon-size: 14px; }
+.tip:hover { color: var(--fp-cta, #ffc56d); }
+
+/* 设置弹层：盖住属性区，顶部分栏切换，关掉回到属性面板 */
+.sheet { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--fp-surface, #1b1e25); z-index: 5; }
+.sheet-head { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--fp-line, #2f333b); }
+.sheet-tabs { flex: 1 1 auto; display: flex; gap: 2px; }
+.side button.sheet-tab { display: inline-flex; align-items: center; gap: 5px; flex: 1 1 auto; justify-content: center; min-height: 30px; padding: 4px 8px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--fp-muted, #9aa0a6); font-size: 12px; cursor: pointer; }
+.side button.sheet-tab ha-icon { --mdc-icon-size: 15px; }
+.side button.sheet-tab:hover { background: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 7%, transparent); }
+.side button.sheet-tab.active { border-color: var(--fp-line, #2f333b); background: color-mix(in srgb, var(--fp-cta, #ffc56d) 12%, transparent); color: var(--fp-cta, #ffc56d); font-weight: 600; }
+.sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.sheet-section { display: flex; flex-direction: column; gap: 8px; }
+.sheet-note { margin: 2px 0 0; font-size: 11px; line-height: 1.65; color: var(--fp-muted, #9aa0a6); }
+.slider-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.slider-label-row > input[type="range"] { flex: 1 1 auto; min-width: 0; }
+.field-row { display: flex; gap: 6px; }
+.field-row > * { flex: 1 1 0; min-width: 0; }
+.side .field-row .file-label { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 8px; font-size: 13px; }
+.side .field-row button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.side .field-row ha-icon { --mdc-icon-size: 16px; }
+.side button.primary.wide, .side button.wide { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; }
+.side button ha-icon { --mdc-icon-size: 16px; }
+/* .side label 是「标签在上、控件在下」的竖排；横排行必须提高一级特异性压回横排 */
+.side .select-row { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 12px; }
+.select-row > span { flex: 0 0 auto; color: var(--fp-muted, #9aa0a6); }
+.select-row select { flex: 1 1 auto; min-width: 0; }
+/* 滑杆三段式：左标签、中间滑轨、右数值。数值定宽，拖动时不会把标签挤得跳来跳去 */
+.side .slider-row { display: grid; grid-template-columns: 52px 1fr 48px; align-items: center; gap: 8px; font-size: 12px; }
+.slider-label { color: var(--fp-muted, #9aa0a6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slider-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--fp-on-surface, #e8eaed); }
+.actions-row { display: flex; gap: 6px; }
 .group { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--fp-line, #2f333b); border-radius: 10px; background: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 3%, transparent); }
 .group-title { font-weight: 600; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fp-muted, #9aa0a6); }
 .side button:focus-visible, .topbar button:focus-visible { outline: 2px solid var(--fp-select, #4da3ff); outline-offset: 2px; }
@@ -181,7 +259,7 @@ export const floorplanEditorStyles = css`
 .flow-guide li.done .guide-step { color: var(--secondary-text-color, #727272); }
 .flow-guide li.done .guide-label { text-decoration: line-through; text-decoration-color: var(--success-color, #4caf50); }
 .flow-guide li.done .guide-index { background: var(--success-color, #4caf50); }
-.side .message { position: sticky; bottom: 0; margin-top: auto; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent-color, #ff9800) 12%, var(--card-background-color, #fff)); border-left: 3px solid var(--accent-color, #ff9800); font-size: 12px; color: var(--primary-text-color, #212121); white-space: pre-wrap; line-height: 1.5; }
+.side .message { flex: 0 0 auto; margin: 0 12px 10px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent-color, #ff9800) 12%, var(--card-background-color, #fff)); border-left: 3px solid var(--accent-color, #ff9800); font-size: 12px; color: var(--primary-text-color, #212121); white-space: pre-wrap; line-height: 1.5; }
 .side .message.busy { border-left-color: var(--primary-color, #03a9f4); background: color-mix(in srgb, var(--primary-color, #03a9f4) 10%, var(--card-background-color, #fff)); }
 .hint { font-size: 11px; color: var(--fp-muted, #9aa0a6); line-height: 1.6; }
 /* 右键菜单：三段式（对象操作 / 属性与关联 / 编辑器级），最多 5 项一段，扫一眼就能选。 */
@@ -218,8 +296,7 @@ export const floorplanEditorStyles = css`
 .import-json summary { font-size: 12px; color: var(--secondary-text-color, #5f6368); cursor: pointer; padding: 4px 0; }
 .import-json .file-label { margin-top: 6px; }
 .side button.primary { background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); border-color: transparent; }
-.fixture-group h3 { margin: 0; font-size: 13px; font-weight: 600; }
-.recommend-label { font-size: 11px; color: var(--secondary-text-color, #5f6368); }
+.recommend-label { font-size: 11px; color: var(--fp-muted, #9aa0a6); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips .chip {
   padding: 5px 10px;
@@ -241,6 +318,6 @@ export const floorplanEditorStyles = css`
   background: color-mix(in srgb, var(--state-good-color, #26a269) 8%, transparent);
 }
 .bound-card .bound-name { font-size: 13px; font-weight: 600; }
-.bound-card .bound-meta { font-size: 11px; color: var(--secondary-text-color, #5f6368); }
+.bound-card .bound-meta { font-size: 11px; color: var(--fp-muted, #9aa0a6); }
 .bound-card button { align-self: flex-start; margin-top: 2px; background: none; border: none; padding: 0; cursor: pointer; font-size: 12px; }
 `;

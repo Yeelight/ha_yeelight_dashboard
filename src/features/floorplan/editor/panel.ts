@@ -82,7 +82,7 @@ import {
   type PixelSize
 } from "./view";
 import { renderPreview3dModal, type Preview3dModalState } from "./preview-3d-modal";
-import { guideProgress, renderSidePanel } from "./side-render";
+import { guideProgress, renderSidePanel, type SheetTab } from "./side-render";
 import { collectEntityOptions } from "./fixture-group";
 import { renderToolbar } from "./toolbar-render";
 import type { EditorImage, Selection, Tool } from "./types";
@@ -161,6 +161,7 @@ export class LucoreFloorplanEditor extends LitElement {
     calibrationPts: { state: true },
     canUndo: { state: true },
     canRedo: { state: true },
+    sheet: { state: true },
     analyzeCfg: { state: true },
     preview3d: { state: true },
     previewYaw: { state: true },
@@ -241,6 +242,8 @@ export class LucoreFloorplanEditor extends LitElement {
   multiSelection: Array<{ kind: "room" | "door" | "window" | "furniture"; id: string }> = [];
   /** 删楼层二次确认：第一次点按钮只进入确认态，避免一次误点清掉整层 */
   confirmingDeleteFloor = false;
+  /** 右侧设置弹层当前分栏；null = 关闭，侧栏显示选中项属性 */
+  sheet: SheetTab | null = null;
   marquee: { a: FloorplanPoint; b: FloorplanPoint } | null = null;
   alignGuide: { axis: "x" | "y"; pos: number } | null = null;
   /** 右键上下文菜单；坐标是视口像素，target 决定菜单内容 */
@@ -2170,7 +2173,8 @@ export class LucoreFloorplanEditor extends LitElement {
       assignedCount: (this.floorDoc?.rooms ?? []).filter((room) => room.area).length,
       labelScales: this.labelScales(),
       dirty: this.dirty,
-      confirmingDeleteFloor: false
+      confirmingDeleteFloor: false,
+      sheet: null
     });
     if (progress.done >= progress.total) return html`${nothing}`;
     return html`<span class="topbar-progress" title=${`引导：${progress.label}`}>
@@ -2488,9 +2492,16 @@ export class LucoreFloorplanEditor extends LitElement {
         assignedCount: (floor?.rooms ?? []).filter((room) => room.area).length,
         labelScales: this.labelScales(),
         dirty: this.dirty,
-        confirmingDeleteFloor: this.confirmingDeleteFloor
+        confirmingDeleteFloor: this.confirmingDeleteFloor,
+        sheet: this.sheet
       },
       {
+        onSheet: (tab) => {
+          this.sheet = tab;
+        },
+        onCloseSheet: () => {
+          this.sheet = null;
+        },
         onBindEntity: (furnitureId, entityId) => this.bindEntity(furnitureId, entityId),
         onPickLightKind: (furnitureId, lightKind) => this.pickLightKind(furnitureId, lightKind),
         onImageChosen: (event) => void this.onImageChosen(event),
