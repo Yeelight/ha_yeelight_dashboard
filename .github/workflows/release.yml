@@ -49,4 +49,5 @@ jobs:
         run: |
           gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
             gh release create "$RELEASE_TAG" --generate-notes --title "Yeelight Dashboard $RELEASE_TAG"
-          gh release upload "$RELEASE_TAG" dist/ha_yeelight_dashboard.js#ha_yeelight_dashboard.js --clobber
+          node scripts/package-release.mjs
+          gh release upload "$RELEASE_TAG" dist/yeelight_dashboard.zip#yeelight_dashboard.zip --clobber

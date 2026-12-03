@@ -1,0 +1,25 @@
+import type { EN_EMPTY } from "../en/empty";
+
+export const ZH_EMPTY: Record<keyof typeof EN_EMPTY, string> = {
+  "empty.no_active_lights":                         "当前灯光均已关闭",
+  "empty.no_air":                         "当前范围暂无风扇、加湿器或空气读数。",
+  "empty.no_cameras":                         "当前范围暂无摄像头。",
+  "empty.no_climate":                         "当前范围暂无温控或舒适度实体。",
+  "empty.no_energy":                         "当前范围暂无能源读数。",
+  "empty.no_entities":                         "暂未匹配到实体。",
+  "empty.no_environment":                         "当前范围暂无环境实体。",
+  "empty.no_images":                         "请添加图片 URL、多行图片 URL，或选择摄像头实体。",
+  "empty.no_infrastructure":                         "当前范围暂无基础设施监控实体。",
+  "empty.no_issues":                         "当前没有明显问题。",
+  "empty.no_lights":                         "当前范围暂无灯光。",
+  "empty.no_media":                         "当前范围暂无播放器或遥控器。",
+  "empty.no_note":                         "请添加便签内容或关联实体。",
+  "empty.no_note_content":                         "暂未填写便签内容。",
+  "empty.no_panel_actions":                         "当前范围暂无可支持的快捷操作。",
+  "empty.no_power":                         "当前范围暂无插座或电量读数。",
+  "empty.no_presence":                         "当前范围暂无人员、定位器或人体存在传感器。",
+  "empty.no_rooms":                         "暂未匹配到有设备的房间。",
+  "empty.no_routines":                         "当前范围暂无场景或例程。",
+  "empty.no_security":                         "当前范围暂无报警、门锁或安防传感器。",
+  "empty.no_water":                         "当前范围暂无净水器或水质读数。",
+} as const;

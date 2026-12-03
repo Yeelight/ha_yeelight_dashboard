@@ -48,7 +48,7 @@ try {
       customElements.define("ha-form", class extends HTMLElement {});
     }
   }, snapshot);
-  await injectBundle(page, bundle);
+  await injectBundle(page, bundle, new URL("/local/ha_yeelight_dashboard.js", liveUrl).toString());
   const result = await page.evaluate(async () => {
     const hass = createSnapshotHass(window.__yeelightDashboardHassSnapshot);
     const strategy = customElements.get("ll-strategy-dashboard-yeelight-dashboard");
@@ -539,13 +539,26 @@ async function captureHassSnapshot(page) {
   });
 }
 
-async function injectBundle(page, source) {
-  await page.evaluate(async (bundle) => {
-    const url = URL.createObjectURL(new Blob([bundle], { type: "text/javascript" }));
-    try {
-      await import(url);
-    } finally {
-      URL.revokeObjectURL(url);
+async function injectBundle(page, source, resourceUrl) {
+  // 拆分后入口用相对路径 import chunks，blob: URL 解析不了相对路径，
+  // 所以优先从 /local 直接 import 真资源，blob 仅作单文件时代的兜底。
+  await page.evaluate(async ({ bundle, servedUrl }) => {
+    let loaded = false;
+    if (servedUrl) {
+      try {
+        await import(servedUrl);
+        loaded = true;
+      } catch (error) {
+        console.warn("served bundle import failed, falling back to blob", error);
+      }
+    }
+    if (!loaded) {
+      const url = URL.createObjectURL(new Blob([bundle], { type: "text/javascript" }));
+      try {
+        await import(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
     }
     window.__renderYeelightDashboardPreview = (dashboard, hass) => {
       const host = document.createElement("main");

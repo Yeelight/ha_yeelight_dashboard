@@ -1,0 +1,26 @@
+import type { EN_FLOORPLAN } from "../en/floorplan";
+
+export const ZH_FLOORPLAN: Record<keyof typeof EN_FLOORPLAN, string> = {
+  "floorplan.editor_entry":                             "户型编辑器",
+  "floorplan.floor_label":                             "楼层",
+  "floorplan.hint":                             "按楼层分组的灯光状态，点区域查看详情。",
+  "floorplan.iso_pitch":                             "俯仰",
+  "floorplan.iso_view":                             "视角",
+  "floorplan.legend_off":                             "关灯",
+  "floorplan.legend_on":                             "开灯",
+  "floorplan.lights_on_summary":                             "{on} 盏亮着 / 共 {total} 盏",
+  "floorplan.no_areas":                             "还没有区域。",
+  "floorplan.no_geometry":                             "还没有户型图。用左下角的「户型编辑器」画好房间后导出上传即可。",
+  "floorplan.preset_elevation":                             "立面",
+  "floorplan.preset_iso":                             "等轴测",
+  "floorplan.outdoor_count":                             "{count} 处户外",
+  "floorplan.outdoor_tag":                             "户外",
+  "floorplan.preset_top":                             "正俯视",
+  "floorplan.rooms_count":                             "{count} 个房间",
+  "floorplan.title":                             "户型图",
+  "floorplan.unassigned":                             "未分配楼层",
+  "floorplan.unassigned_room":                             "未关联区域",
+  "floorplan.view_2d":                             "平面",
+  "floorplan.view_3d":                             "立体",
+  "floorplan.view_control":                             "视角控制",
+} as const;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { STRATEGY_CONFIG_TYPE, normalizeConfig } from "../src/strategy/config";
+import { STRATEGY_CONFIG_TYPE, normalizeConfig } from "../src/features/dashboard/config";
 
 describe("strategy config", () => {
   it("keeps the HA strategy YAML type in normalized config", () => {

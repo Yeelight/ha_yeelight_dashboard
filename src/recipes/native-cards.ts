@@ -1,6 +1,6 @@
-import { localize } from "../i18n";
-import type { DashboardContext } from "../model/context";
-import { domainOf } from "../model/registry";
+import { localize } from "../shared/i18n/index";
+import type { DashboardContext } from "../domain/home/context";
+import { domainOf } from "../domain/home/registry";
 import type { LovelaceCardConfig } from "../types";
 import {
   cameraEntities,

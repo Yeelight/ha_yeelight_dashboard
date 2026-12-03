@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { DASHBOARD_CARD_TAGS } from "../src/cards/register";
-import { EDITOR_TAG, STRATEGY_TAG, STRATEGY_TYPE } from "../src/strategy/config";
-import { CANVAS_VIEW_TAG } from "../src/views/canvas-view";
+import { DASHBOARD_CARD_TAGS } from "../src/features/cards/register";
+import { EDITOR_TAG, STRATEGY_TAG, STRATEGY_TYPE } from "../src/features/dashboard/config";
+import { CANVAS_VIEW_TAG } from "../src/features/dashboard/views/canvas-view";
 import { entity, hass } from "./fixtures";
 import "../src/index";
 
@@ -22,7 +22,7 @@ describe("registration", () => {
     }
     expect(window.customStrategies?.some((item) => item.type === STRATEGY_TYPE && item.strategyType === "dashboard")).toBe(true);
     expect(window.customCards?.filter((item) => String(item.type).startsWith("yeelight-dashboard-")).map((item) => item.type)).toEqual(DASHBOARD_CARD_TAGS);
-    const strategy = customElements.get(STRATEGY_TAG) as typeof import("../src/strategy/dashboard-strategy").YeelightDashboardStrategy;
+    const strategy = customElements.get(STRATEGY_TAG) as typeof import("../src/features/dashboard/strategy").YeelightDashboardStrategy;
     expect(strategy.getCreateSuggestions()).toEqual({ title: "Yeelight Dashboard", icon: "mdi:view-dashboard" });
   });
 

@@ -1,6 +1,7 @@
 {
   "name": "Yeelight Dashboard",
-  "filename": "ha_yeelight_dashboard.js",
+  "filename": "yeelight_dashboard.zip",
+  "zip_release": true,
   "render_readme": true,
   "content_in_root": false,
   "homeassistant": "2026.5.0",

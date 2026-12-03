@@ -1,5 +1,6 @@
-import type { DashboardContext } from "../model/context";
-import { localize } from "../i18n";
+import { buildOnboardingCard, onboardingPending } from "../features/onboarding/onboarding";
+import type { DashboardContext } from "../domain/home/context";
+import { localize } from "../shared/i18n/index";
 import type { LovelaceCardConfig, LovelaceSectionConfig } from "../types";
 import {
   areaSummaries,
@@ -47,7 +48,15 @@ import {
   tiles
 } from "./native-cards";
 
-export type RecipeTarget = "overview" | "lighting" | "areas" | "routines" | "environment" | "media" | "health";
+export type RecipeTarget =
+  | "overview"
+  | "lighting"
+  | "areas"
+  | "routines"
+  | "environment"
+  | "media"
+  | "health"
+  | "floorplan";
 
 export type DashboardRecipe = {
   id: string;
@@ -66,7 +75,11 @@ export const RECIPES: DashboardRecipe[] = [
     sourceLegacyWidgets: ["hero", "panel-hero", "time-card", "daily-quote-card", "status", "notice", "rooms", "favorite-lights", "quick-scenes", "ecosystem", "health", ...FOUNDATION_NATIVE_LEGACY_WIDGETS],
     match: () => true,
     build: (context) => [
+      // 向导卡是 position:fixed 的悬浮层，脱离文档流、不占栅格；
+      // 但它必须挂在已有一个 section 里——单独成 section 会让那个 section
+      // 因唯一子元素脱离文档流而塌成空列，就是页面上多出来的那一条空白。
       section(localize(context.hass, "section.home"), [
+        ...(onboardingPending(context.hass) ? [buildOnboardingCard()] : []),
         dashboardCard(context, "hero", context.entities, "overview.hero", { subtype: "panel", area_summaries: areaSummaries(context) }),
         dashboardCard(context, "status", context.entities, "overview.status", { area_summaries: areaSummaries(context) })
       ]),

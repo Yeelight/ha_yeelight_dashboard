@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCanvasCards } from "../src/layout/canvas-layout";
+import { buildCanvasCards } from "../src/shared/layout/canvas-layout";
 
 describe("canvas layout", () => {
   it("converts section cards into stable view_layout boxes", () => {

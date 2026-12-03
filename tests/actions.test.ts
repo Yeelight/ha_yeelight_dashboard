@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { executeEntityAction, turnOffLights } from "../src/cards/actions";
+import { executeEntityAction, turnOffLights } from "../src/domain/actions";
 import { entity, hass, type ServiceCall } from "./fixtures";
 
 describe("dashboard card actions", () => {

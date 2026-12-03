@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { localizeLanguage, stateText } from "../src/i18n";
+import { localizeLanguage, stateText } from "../src/shared/i18n/index";
 import type { HomeAssistant } from "../src/types";
 
 function hassWithLanguage(language: string): HomeAssistant {

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { DASHBOARD_CARD_DEFINITIONS } from "../src/cards/card-definitions";
-import { CARD_SUBTYPES } from "../src/cards/card-subtypes";
-import type { DashboardCardKind } from "../src/cards/types";
+import { DASHBOARD_CARD_DEFINITIONS } from "../src/features/cards/definitions";
+import { CARD_SUBTYPES } from "../src/features/cards/subtypes";
+import type { DashboardCardKind } from "../src/features/cards/types";
 import { NATIVE_RECIPE_LEGACY_WIDGETS } from "../src/recipes/native-cards";
 import { RECIPES } from "../src/recipes/recipes";
 

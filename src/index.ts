@@ -1,8 +1,11 @@
-import { registerDashboardCards } from "./cards/register";
-import { YeelightDashboardStrategy } from "./strategy/dashboard-strategy";
-import { EDITOR_TAG, STRATEGY_TAG, STRATEGY_TYPE } from "./strategy/config";
-import { YeelightDashboardStrategyEditor } from "./strategy/editor";
-import { CANVAS_VIEW_TAG, YeelightDashboardCanvasView } from "./views/canvas-view";
+import { registerDashboardCards } from "./features/cards/register";
+import { YeelightDashboardStrategy } from "./features/dashboard/strategy";
+import { EDITOR_TAG, STRATEGY_TAG, STRATEGY_TYPE } from "./features/dashboard/config";
+import { YeelightDashboardStrategyEditor } from "./features/dashboard/options/editor";
+import { CANVAS_VIEW_TAG, YeelightDashboardCanvasView } from "./features/dashboard/views/canvas-view";
+import { ONBOARDING_TAG, YeelightDashboardOnboardingCard } from "./features/onboarding/onboarding";
+import { FLOORPLAN_TAG, YeelightDashboardFloorplanCard } from "./features/floorplan/components/lights-card";
+import { FLOORPLAN_GEOMETRY_TAG, FloorplanGeometryCard } from "./features/floorplan/components/geometry-card";
 
 register();
 
@@ -15,6 +18,15 @@ function register(): void {
   }
   if (!customElements.get(CANVAS_VIEW_TAG)) {
     customElements.define(CANVAS_VIEW_TAG, YeelightDashboardCanvasView);
+  }
+  if (!customElements.get(ONBOARDING_TAG)) {
+    customElements.define(ONBOARDING_TAG, YeelightDashboardOnboardingCard);
+  }
+  if (!customElements.get(FLOORPLAN_TAG)) {
+    customElements.define(FLOORPLAN_TAG, YeelightDashboardFloorplanCard);
+  }
+  if (!customElements.get(FLOORPLAN_GEOMETRY_TAG)) {
+    customElements.define(FLOORPLAN_GEOMETRY_TAG, FloorplanGeometryCard);
   }
   registerDashboardCards();
   registerCommunityDashboard();

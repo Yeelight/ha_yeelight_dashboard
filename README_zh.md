@@ -21,7 +21,10 @@ Yeelight Dashboard 是一个 Home Assistant Community Dashboard Strategy，用�
 
 - 注册 `ll-strategy-dashboard-yeelight-dashboard`。
 - 注册 `window.customStrategies`，可被 HA 2026.5+ 的 Community dashboards 入口发现。
-- 生成 Overview、Lighting、Areas、Scenes、Environment、Media、Health 的 HA `sections` 视图。
+- 生成 Overview、Lighting、Areas、Scenes、Environment、Media、Health 的 HA `sections` 视图，以及户型图（Floorplan）的 `panel` 视图。
+- 户型图视图用 `panel` 而不是 `sections`：`sections` 的单列被 HA 锁在约 500px，整块平面画布会被挤成窄条；`panel` 内容区能到全宽且顶部视图切换 tab 仍保留。`layout_mode: canvas` 下户型卡靠 `grid_options: { columns: "full" }` 占满栅格。
+- 户型图数据是自研 v1 格式的 JSON（`/local/floorplan.json`，回退 `/media/local/floorplan.json`），2D 平面与 3D 轴测双视角、视角/俯仰滑杆与预设按钮、视角设置存 localStorage。**房间必须显式填写 `rooms[].area` 并命中 HA 区域，才会统计该房间的灯具状态**——编辑器导出时会校验：一个区域都没关联就取消导出并列出房间，部分缺失则放行并提示哪些房间统计会是 0。
+- 附带一个独立的户型编辑器面板（`/lucore-floorplan-editor`，侧栏「户型编辑器」）：上传底图 → 校准比例 → 描点画房间 → 放门窗家具 → 关联区域 → 导出 JSON。它作为独立入口 `ha_yeelight_floorplan_editor.js` 按需加载，不进仪表盘首屏。
 - 支持 `layout_mode: canvas`，通过 `custom:yeelight-dashboard-canvas-view` 承接自由布局；卡片仍由 Home Assistant 创建和维护，自定义视图根据卡片级 `view_layout` 排布，并提供可视拖拽和缩放控件。
 - 通过标准 `hass.callWS` 读取 Area、Floor、Device、Entity、Label registry。
 - 通过 `hass.states` 读取实时状态。
@@ -107,9 +110,15 @@ npm run build
 npm run test:browser
 ```
 
-发布产物是 `dist/ha_yeelight_dashboard.js`。
+发布产物是 `dist/` 目录：两个入口 `ha_yeelight_dashboard.js`（仪表盘策略与卡片）与
+`ha_yeelight_floorplan_editor.js`（户型编辑器面板），外加 `chunks/` 下按模块拆分的分块。
+拆分为的是让排查能从产物文件名看出代码归属，也让编辑器只在打开面板时才下载；
+构建刻意关闭压缩（`minify: false`），板上的这份代码要保持可读。
 
-推送 `v*` tag 后会由 `.github/workflows/release.yml` 自动发布。HACS release asset 必须保持命名为 `ha_yeelight_dashboard.js`。
+推送 `v*` tag 后会由 `.github/workflows/release.yml` 自动发布。HACS 渠道走整包分发：
+`hacs.json` 声明 `filename: "yeelight_dashboard.zip"` + `zip_release: true`，
+`scripts/package-release.mjs` 用系统 `zip` 把 `dist/` 全量（含 `chunks/`）打成该 zip。
+HACS 会把它解压到插件目录，入口之间靠相对路径互相引用，因此 zip 结构必须与 `dist/` 一致。
 
 可选的已登录真实 Home Assistant smoke：
 

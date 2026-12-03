@@ -59,8 +59,24 @@ export type HomeAssistant = {
   connected?: boolean;
   locale?: { language?: string };
   themes?: { themes?: Record<string, unknown> };
-  callService?: (domain: string, service: string, data?: Record<string, unknown>) => Promise<unknown>;
+  callService?: (
+    domain: string,
+    service: string,
+    data?: Record<string, unknown>,
+    target?: Record<string, unknown>
+  ) => Promise<unknown>;
+  services?: Record<string, Record<string, unknown>>;
   callWS?: <T = unknown>(message: Record<string, unknown>) => Promise<T>;
+  /** HA 前端连接对象：只用到 subscribeEvents（户型卡订阅 lucore_floorplan_saved） */
+  /** subscribeEvents 是异步的：返回 Promise<unsubscribe>（曾经按同步写，断开时"unsubscribe is not a function"且监听泄漏）。 */
+  connection?: { subscribeEvents?: (callback: (event: unknown) => void, eventType: string) => Promise<() => void> };
+  auth?: unknown;
+  /**
+   * HA 前端带鉴权的 fetch。注意：运行时签名只有 (path, auth)，会忽略
+   * 第三参 init —— 不能传 method/body（上传等自定义请求直接用原生 fetch
+   * 加 `Bearer hass.auth.accessToken`）。未登录或用户面板里可能缺失，调用前必须判空。
+   */
+  fetchWithAuth?: (path: string, auth: unknown) => Promise<Response>;
 };
 
 export type AreaRegistryEntry = {
@@ -101,7 +117,13 @@ export type RegistryData = {
 };
 
 export type LovelaceCardConfig = Record<string, unknown> & { type: string };
-export type LovelaceSectionConfig = { type?: string; title?: string; cards: LovelaceCardConfig[] };
+export type LovelaceSectionConfig = {
+  type?: string;
+  title?: string;
+  /** 视图像素列数上限；户型图是整块画布，限 1 列让它占满整行 */
+  max_columns?: number;
+  cards: LovelaceCardConfig[];
+};
 export type LovelaceViewConfig = {
   title: string;
   path: string;

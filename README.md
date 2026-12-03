@@ -21,7 +21,10 @@ It is not a backend device integration, not a runtime dependency on `ha_yeelight
 
 - Registers `ll-strategy-dashboard-yeelight-dashboard`.
 - Registers `window.customStrategies` metadata for the HA 2026.5+ Community dashboards picker.
-- Generates HA `sections` views for Overview, Lighting, Areas, Scenes, Environment, Media, and Health.
+- Generates HA `sections` views for Overview, Lighting, Areas, Scenes, Environment, Media, and Health, plus a `panel` view for the floorplan.
+- The floorplan view uses `panel` instead of `sections`: HA caps a `sections` column at roughly 500px, which squeezes a full floor canvas into a narrow strip, while `panel` content spans the full width and still keeps the view tab bar. Under `layout_mode: canvas` the floorplan card fills the grid via `grid_options: { columns: "full" }`.
+- Floorplan data is a JSON document in a project-owned v1 format (`/local/floorplan.json`, falling back to `/media/local/floorplan.json`) with 2D plan and 3D isometric views, yaw/pitch sliders and presets, and view settings persisted in localStorage. **Each room must carry an explicit `rooms[].area` that resolves to a HA area before its lights are counted** — the editor enforces this on export: a document with no area assignment is refused with the room list, and a partial assignment exports with a warning naming the rooms that will report zero.
+- Ships a standalone floorplan editor panel (`/lucore-floorplan-editor`, sidebar "Floorplan editor"): upload a base map, calibrate scale, trace rooms, place doors/windows/furniture, assign areas, export JSON. It is a separate entry (`ha_yeelight_floorplan_editor.js`) loaded on demand and never part of the dashboard first paint.
 - Supports `layout_mode: canvas` through `custom:yeelight-dashboard-canvas-view`; Home Assistant still creates and owns card elements, while the view arranges them from card-level `view_layout` data and exposes visual move/resize controls.
 - Reads Area, Floor, Device, Entity, and Label registries through standard `hass.callWS`.
 - Reads live state from `hass.states`.
@@ -107,9 +110,18 @@ npm run build
 npm run test:browser
 ```
 
-The release bundle is `dist/ha_yeelight_dashboard.js`.
+The release artifact is the `dist/` directory: two entries, `ha_yeelight_dashboard.js`
+(dashboard strategy and cards) and `ha_yeelight_floorplan_editor.js` (the floorplan editor
+panel), plus per-module chunks under `chunks/`. Splitting keeps the shipped filenames
+self-explanatory and lets the editor load only when its panel is opened; minification is
+deliberately off (`minify: false`) so the copy on the device stays readable.
 
-Release publication is automated by `.github/workflows/release.yml` when a `v*` tag is pushed. The HACS release asset must stay named `ha_yeelight_dashboard.js`.
+Release publication is automated by `.github/workflows/release.yml` when a `v*` tag is pushed.
+The HACS channel ships a whole directory: `hacs.json` declares
+`filename: "yeelight_dashboard.zip"` with `zip_release: true`, and
+`scripts/package-release.mjs` zips the entire `dist/` (including `chunks/`) with the system
+`zip` tool. HACS extracts it into the plugin directory, and the entries reference each other
+by relative path, so the zip layout must match `dist/`.
 
 Optional authenticated live Home Assistant smoke:
 

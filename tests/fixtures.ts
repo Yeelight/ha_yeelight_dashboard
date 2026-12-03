@@ -10,6 +10,7 @@ export type RegistryFixture = {
   areas?: AreaRegistryEntry[];
   devices?: DeviceRegistryEntry[];
   entities?: EntityRegistryEntry[];
+  floors?: Array<Record<string, unknown>>;
 };
 
 export type ServiceCall = {
@@ -39,6 +40,7 @@ function response<T>(type: unknown, registry: RegistryFixture): T {
   if (type === "config/area_registry/list") return (registry.areas || []) as T;
   if (type === "config/device_registry/list") return (registry.devices || []) as T;
   if (type === "config/entity_registry/list") return (registry.entities || []) as T;
-  if (type === "config/floor_registry/list" || type === "config/label_registry/list") return [] as T;
+  if (type === "config/floor_registry/list") return (registry.floors || []) as T;
+  if (type === "config/label_registry/list") return [] as T;
   return [] as T;
 }

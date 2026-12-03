@@ -1,6 +1,6 @@
-import type { DashboardAreaSummary } from "../cards/types";
-import type { DashboardContext } from "../model/context";
-import { domainOf, entityName, isAvailable } from "../model/registry";
+import type { DashboardAreaSummary } from "../features/cards/types";
+import type { DashboardContext } from "../domain/home/context";
+import { domainOf, entityName, isAvailable } from "../domain/home/registry";
 
 export function domainEntities(context: DashboardContext, domain: string): string[] {
   return context.entities.filter((entityId) => domainOf(entityId) === domain && shouldShow(context, entityId));

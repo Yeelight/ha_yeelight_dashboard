@@ -1,5 +1,5 @@
-import type { DashboardContext } from "../model/context";
-import { domainOf } from "../model/registry";
+import type { DashboardContext } from "../domain/home/context";
+import { domainOf } from "../domain/home/registry";
 import {
   airEntities,
   climateEntities,

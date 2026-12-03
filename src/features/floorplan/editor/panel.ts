@@ -1,0 +1,1691 @@
+import { LitElement, html, nothing, type TemplateResult } from "lit";
+import type { PropertyValues } from "lit";
+
+import {
+  addDoor,
+  addFixtureFurniture,
+  addFloor,
+  addWindow,
+  assignRoom,
+  autoLinkRooms,
+  closeRoom,
+  deleteFixture,
+  deleteFloor,
+  deleteRoom,
+  moveFixture,
+  moveVertex,
+  nearestEdge,
+  rotateFurniture,
+  type RoomPatch,
+  duplicateRoom,
+  findAlignGuide,
+  roomBounds,
+  slideFixtureOnWall,
+  translateSelection
+} from "./drawing";
+import {
+  type AnalyzeConfig,
+  analyzeFloorplanImage,
+  loadAnalyzeConfig,
+  migrateLegacyAnalyze,
+  missingAnalyzeFields,
+  saveAnalyzeConfig
+} from "./analyze";
+import { type FloorplanDocument, type FloorplanPoint } from "../../../domain/floorplan/types";
+import { parseFloorplanDocument } from "../../../domain/floorplan/parse";
+import { findRoomsWithoutArea, hasAnyAreaAssignment } from "../../../domain/floorplan/validate";
+import { buildFloorplanGeometry } from "../../../domain/floorplan/layer";
+import { loadFloorplanDocument, resetFloorplanDocumentCache } from "../../../domain/floorplan/loader";
+import { pointInPolygon } from "../../../domain/floorplan/geometry";
+import { suggestBindings } from "../../../domain/floorplan/matching";
+import { buildRegistryIndex, loadRegistry } from "../../../domain/home/registry";
+import { floorplanEditorStyles } from "./panel.styles";
+import { fileToDataUrl, imageNaturalSize, needsResize, shrinkDataUrl } from "./image-import";
+import { renderEditorCanvas } from "./canvas-render";
+import {
+  ZOOM_STEP,
+  fitView,
+  lerpView,
+  panBy,
+  polygonsBounds,
+  unionBounds,
+  wheelZoomFactor,
+  accumulateWheel,
+  zoomAt,
+  zoomCentered,
+  zoomPercent,
+  type CanvasView,
+  type PixelSize
+} from "./view";
+import { renderPreview3d } from "./preview-3d-render";
+import { renderSidePanel } from "./side-render";
+import { collectEntityOptions } from "./fixture-group";
+import { renderToolbar } from "./toolbar-render";
+import type { EditorImage, Selection, Tool } from "./types";
+import {
+  DEFAULT_PITCH_DEG,
+  applyViewPreset,
+  loadIsoViewConfig,
+  saveIsoViewConfig,
+  type IsoViewPreset
+} from "../../../domain/floorplan/projection";
+import { FloorplanGeometryLayer } from "../../../domain/floorplan/types";
+import type { HomeAssistant } from "../../../types";
+
+export const EDITOR_PANEL_TAG = "lucore-floorplan-editor";
+
+// 面板工具第一版面向板端管理员，中文直接内嵌；国际化需要时再抽 key。
+export /**
+ * 文档里已被家具绑定的实体 → 绑定它的家具 id。
+ * 推荐候选时用它把"已被占用的实体"排除掉：同一盏灯绑到两件家具上，
+ * 3D 里会同时点亮两处，这是真实数据错误而不是显示问题。
+ */
+function boundEntityMap(doc: FloorplanDocument): Map<string, string> {
+  const bound = new Map<string, string>();
+  for (const floor of doc.floors) {
+    for (const item of floor.furniture ?? []) {
+      if (item.entity && item.id) bound.set(item.entity, item.id);
+    }
+  }
+  return bound;
+}
+
+export class LucoreFloorplanEditor extends LitElement {
+  static properties = {
+    hass: { state: true },
+    doc: { state: true },
+    image: { state: true },
+    imageOpacity: { state: true },
+    activeFloorId: { state: true },
+    tool: { state: true },
+    drawingPoints: { state: true },
+    selection: { state: true },
+    furnitureType: { state: true },
+    message: { state: true },
+    busy: { state: true },
+    areas: { state: true },
+    haFloors: { state: true },
+    calibrationPts: { state: true },
+    canUndo: { state: true },
+    analyzeCfg: { state: true },
+    preview3d: { state: true },
+    previewYaw: { state: true },
+    previewPitch: { state: true },
+    view: { state: true },
+    zoomPercent: { state: true },
+    panning: { state: true },
+    spaceHeld: { state: true },
+    pxPerMeter: { state: true },
+    snapPoint: { state: true },
+    /** 框选中的多项（房间/门窗/家具）；selection 仍是主选中（属性面板用） */
+    multiSelection: { state: true },
+    /** 正在拉出的框选矩形（米制，两个对角） */
+    marquee: { state: true },
+    /** 拖动时命中的对齐参考线 */
+    alignGuide: { state: true }
+  };
+
+  static styles = floorplanEditorStyles;
+
+  hass?: HomeAssistant;
+  analyzeCfg: AnalyzeConfig = loadAnalyzeConfig() ?? {
+    mode: "openai",
+    baseUrl: "",
+    model: "",
+    apiKey: ""
+  };
+  /** 边画边看：3D 预览开关与观察角（视角持久化与渲染卡同 key 共享） */
+  preview3d = true;
+  previewYaw = loadIsoViewConfig()?.yaw ?? 30;
+  previewPitch = loadIsoViewConfig()?.pitch ?? DEFAULT_PITCH_DEG;
+  doc: FloorplanDocument = { version: 1, unit: "m", floors: [] };
+  image: EditorImage = null;
+  imageOpacity = 0.35;
+  activeFloorId: string | null = null;
+  tool: Tool = "select";
+  drawingPoints: FloorplanPoint[] = [];
+  selection: Selection = null;
+  furnitureType = "bed";
+  message = "";
+  busy = "";
+  /** Extended OpenAI Conversation 配置条目（HA 集成识图通道的候选） */
+  haAiEntries: Array<{ entry_id: string; title: string }> = [];
+  /** task.* 实体（ai_task 通道的候选）；每次渲染从 hass.states 现算，用户可能刚装完集成 */
+  areas: Array<{ id: string; name: string }> = [];
+  haFloors: Array<Record<string, unknown>> = [];
+  calibrationPts: FloorplanPoint[] | null = null;
+  canUndo = false;
+  // ---------- 画布视口（缩放 / 平移），公式与 excalidraw / tldraw 同源 ----------
+  /** 当前视口（米制 viewBox）；null = 还没量到容器尺寸，渲染层退回底图/默认范围 */
+  view: CanvasView | null = null;
+  zoomPercent = 100;
+  panning = false;
+  spaceHeld = false;
+  /** 屏幕每米像素数：吸附半径、手柄尺寸按它换算成"屏幕恒定" */
+  pxPerMeter = 0;
+  /** 画房间时鼠标吸附到的点（米） */
+  snapPoint: FloorplanPoint | null = null;
+  /** 多选（框选 / Shift+点）；空数组表示没有多选 */
+  multiSelection: Array<{ kind: "room" | "door" | "window" | "furniture"; id: string }> = [];
+  marquee: { a: FloorplanPoint; b: FloorplanPoint } | null = null;
+  alignGuide: { axis: "x" | "y"; pos: number } | null = null;
+  /** 进行中的拖动：起点米坐标 + 起始文档（批量平移按起点差值算，避免累计误差） */
+  private dragCtx: {
+    start: FloorplanPoint;
+    base: FloorplanDocument;
+    targets: Array<{ kind: "room" | "door" | "window" | "furniture"; id: string }>;
+    mode: "move" | "copy" | "marquee";
+    copyOf: string | null;
+    moved: boolean;
+  } | null = null;
+
+  private fit: CanvasView | null = null;
+  private canvasSize: PixelSize = { w: 0, h: 0 };
+  private resizeObs: ResizeObserver | null = null;
+  private viewAnim = 0;
+  /** 指针跟踪：单指平移 / 双指捏合 */
+  private pointers = new Map<number, { x: number; y: number }>();
+  private pan: { x: number; y: number; view: CanvasView } | null = null;
+  private pinch: { dist: number; view: CanvasView } | null = null;
+  /** 滚轮缩放按帧合并，连续滚动才顺滑 */
+  private wheelPending: { factor: number; x: number; y: number } | null = null;
+
+  private undoStack: FloorplanDocument[] = [];
+  private furnitureTypePending = "bed";
+  private loadedContext = false;
+
+  protected override willUpdate(changed: Map<string, unknown>): void {
+    if (!this.loadedContext && this.hass) {
+      this.loadedContext = true;
+      void this.loadContext();
+    }
+    // 画完 / 识别完 / 换楼层后，"适配视图"的范围要跟着内容走；用户没动过视口就自动跟着适配。
+    if (changed.has("doc") || changed.has("image") || changed.has("activeFloorId")) {
+      const wasFit = this.view && this.fit ? Math.abs(this.view.w - this.fit.w) < 1e-6 : true;
+      const fit = this.computeFit();
+      if (fit) this.fit = fit;
+      if (!this.view || wasFit) this.view = fit;
+    }
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
+    window.addEventListener("blur", this.releaseSpace);
+    if (this.dirty) window.addEventListener("beforeunload", this.onBeforeUnload);
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
+    window.removeEventListener("blur", this.releaseSpace);
+    window.removeEventListener("beforeunload", this.onBeforeUnload);
+    this.resizeObs?.disconnect();
+    this.resizeObs = null;
+    cancelAnimationFrame(this.viewAnim);
+  }
+
+  /** HA registry（区域/设备/实体），实体推荐要知道"哪个实体在哪个房间、是不是易来的"。 */
+  private registry: ReturnType<typeof buildRegistryIndex> | null = null;
+
+  private async loadContext(): Promise<void> {
+    const registry = await loadRegistry(this.hass);
+    const index = buildRegistryIndex(this.hass, registry);
+    this.registry = index;
+    this.areas = registry.areas.map((area) => ({
+      id: String((area as Record<string, unknown>).area_id || ""),
+      name: String((area as Record<string, unknown>).name || (area as Record<string, unknown>).area_id || "")
+    }));
+    this.haFloors = registry.floors;
+    // 仪表盘上已经保存过户型：打开编辑器直接载入，而不是给用户一张白纸让他重画。
+    // 载入不算"改动"：直接赋值，不进撤销栈、不置"未保存"。
+    // 竞态守卫：await 期间用户可能已经点了「自己画」，回来后再查一次，别把人家刚画的覆盖掉。
+    let saved: FloorplanDocument | null = null;
+    try {
+      saved = parseFloorplanDocument(await loadFloorplanDocument()).doc;
+    } catch (_error) {
+      // 读不到（没保存过 / 网络抖动）就当新用户走空状态
+    }
+    if (this.doc.floors.length === 0 && saved) {
+      this.doc = saved;
+      this.activeFloorId = saved.floors[0]?.id ?? null;
+      this.say("已载入仪表盘上保存的户型，改完点「保存到仪表盘」即可生效。");
+    }
+    // HA 里已经配好楼层、而文档还是空的：直接按 HA 楼层建好，用户不用再一个个"+楼层"
+    if (this.doc.floors.length === 0 && registry.floors.length > 0) {
+      let doc = this.doc;
+      for (const floor of registry.floors) {
+        const record = floor as Record<string, unknown>;
+        const id = String(record.floor_id ?? record.id ?? `f${doc.floors.length + 1}`);
+        const name = String(record.name ?? record.floor_id ?? id);
+        doc = addFloor(doc, { id, level: Number(record.level ?? doc.floors.length), name })[0];
+      }
+      this.doc = doc;
+      this.activeFloorId = doc.floors[0]?.id ?? null;
+    }
+    await this.loadHaAiEntries();
+    const hasTaskEntity = Object.keys(this.hass?.states ?? {}).some((entityId) => entityId.startsWith("task."));
+    // 旧配置是浏览器直调（CORS 必挂）；HA 里有识图集成就静默迁过去，别让用户踩一遍坑才发现。
+    const hasQueryImage = Boolean(this.hass?.services?.extended_openai_conversation?.query_image);
+    const migrated = migrateLegacyAnalyze(this.analyzeCfg, hasQueryImage, this.haAiEntries[0]?.entry_id ?? null);
+    if (migrated) {
+      this.analyzeCfg = migrated;
+      saveAnalyzeConfig(migrated);
+    }
+    if (!loadAnalyzeConfig()) {
+      // 首次使用自动挑通道：HA 集成识图 > ai_task（要有 task.* 实体才算有提供者）。
+      const services = this.hass?.services ?? {};
+      if (services.extended_openai_conversation?.query_image) {
+        this.analyzeCfg = {
+          mode: "ha_query_image",
+          entryId: this.haAiEntries[0]?.entry_id ?? "",
+          model: "gpt-5.6-luna"
+        };
+        saveAnalyzeConfig(this.analyzeCfg);
+      } else if (hasTaskEntity) {
+        this.analyzeCfg = { mode: "ai_task", taskName: "户型图识别" };
+        saveAnalyzeConfig(this.analyzeCfg);
+      }
+    }
+  }
+
+  /** 读 Extended OpenAI Conversation 的配置条目，失败静默（面板会显示未安装提示）。 */
+  private async loadHaAiEntries(): Promise<void> {
+    try {
+      const entries = await this.hass?.callWS?.<Array<Record<string, unknown>>>({ type: "config_entries/get" });
+      this.haAiEntries = (entries ?? [])
+        .filter((entry) => entry.domain === "extended_openai_conversation")
+        .map((entry) => ({ entry_id: String(entry.entry_id ?? ""), title: String(entry.title ?? "") }));
+    } catch {
+      this.haAiEntries = [];
+    }
+  }
+
+  // ---------- 变更管理 ----------
+
+  private dirty = false;
+
+  // 有未保存改动时拦一下关页/刷新：HA 的 Service Worker 在版本更新后会自动 reload 一次页面，
+  // 长编辑页如果正好撞上，画到一半的户型就没了（浏览器只在页面有过交互时才弹确认）。
+  private readonly onBeforeUnload = (event: BeforeUnloadEvent): void => {
+    if (!this.dirty) return;
+    event.preventDefault();
+    event.returnValue = "";
+  };
+
+  private setDirty(next: boolean): void {
+    if (this.dirty === next) return;
+    this.dirty = next;
+    if (next) window.addEventListener("beforeunload", this.onBeforeUnload);
+    else window.removeEventListener("beforeunload", this.onBeforeUnload);
+  }
+
+  private commit(next: FloorplanDocument): void {
+    this.setDirty(true);
+    this.undoStack.push(this.doc);
+    if (this.undoStack.length > 50) this.undoStack.shift();
+    this.doc = next;
+    this.canUndo = true;
+  }
+
+  private undo(): void {
+    const prev = this.undoStack.pop();
+    if (prev) {
+      this.doc = prev;
+      this.selection = null;
+      this.canUndo = this.undoStack.length > 0;
+    }
+  }
+
+  private say(message: string): void {
+    this.message = message;
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    if (changed.has("message") && this.message) {
+      this.renderRoot?.querySelector(".message")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+    const canvas = this.renderRoot?.querySelector("svg.floorplan-canvas") as SVGSVGElement | null;
+    if (canvas && !this.resizeObs) {
+      this.resizeObs = new ResizeObserver(() => this.measureCanvas(canvas));
+      this.resizeObs.observe(canvas);
+      this.measureCanvas(canvas);
+    }
+  }
+
+  private measureCanvas(canvas: SVGSVGElement): void {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    const size = { w: rect.width, h: rect.height };
+    const changedSize = Math.abs(size.w - this.canvasSize.w) > 0.5 || Math.abs(size.h - this.canvasSize.h) > 0.5;
+    if (!changedSize) return;
+    const wasFit = this.view && this.fit ? Math.abs(this.view.w - this.fit.w) < 1e-6 : true;
+    this.canvasSize = size;
+    const fit = this.computeFit();
+    if (fit) this.fit = fit;
+    if (!this.view || wasFit) this.view = fit;
+  }
+
+  /** 适配范围 = 房间 ∪ 底图 + 留白，按容器宽高比居中。 */
+  private computeFit(): CanvasView | null {
+    if (this.canvasSize.w < 1) return null;
+    const rooms = this.floorDoc?.rooms ?? [];
+    const image = this.image;
+    const imageBounds =
+      image && image.widthPx > 0 && image.ppm > 0
+        ? { minX: 0, minY: 0, maxX: image.widthPx / image.ppm, maxY: image.heightPx / image.ppm }
+        : null;
+    const bounds = unionBounds(polygonsBounds(rooms.map((room) => room.points)), imageBounds);
+    // 楼层切换/提交的中间帧 rooms 可能瞬间为空：这时不要把视口"弹回"默认世界，沿用上一帧的适配范围
+    if (!bounds && this.fit) return this.fit;
+    return fitView(bounds, this.canvasSize);
+  }
+
+  private updatePxPerMeter(): void {
+    if (this.view && this.canvasSize.w > 0) this.pxPerMeter = this.canvasSize.w / this.view.w;
+  }
+
+  private applyView(next: CanvasView | null): void {
+    if (!next || !this.fit) return;
+    this.view = next;
+    this.zoomPercent = zoomPercent(next, this.fit);
+    this.updatePxPerMeter();
+  }
+
+  /** 适配视图（带 180ms 补间，和 excalidraw 的 zoomToFit 一样有"飞回去"的感觉）。 */
+  private fitToContent(animate = true): void {
+    const fit = this.computeFit();
+    if (!fit) return;
+    this.fit = fit;
+    if (!animate || !this.view) {
+      this.applyView(fit);
+      return;
+    }
+    const from = this.view;
+    cancelAnimationFrame(this.viewAnim);
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / 180);
+      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      this.applyView(lerpView(from, fit, eased));
+      if (t < 1) this.viewAnim = requestAnimationFrame(tick);
+    };
+    this.viewAnim = requestAnimationFrame(tick);
+  }
+
+  private zoomBy(factor: number, px?: number, py?: number): void {
+    if (!this.view || !this.fit) return;
+    const x = px ?? this.canvasSize.w / 2;
+    const y = py ?? this.canvasSize.h / 2;
+    this.applyView(zoomAt(this.view, factor, x, y, this.canvasSize, this.fit));
+  }
+
+  // ---------- 画布事件 ----------
+
+  private canvasLocal(event: { clientX: number; clientY: number }): { x: number; y: number } | null {
+    const svg = this.renderRoot.querySelector("svg.floorplan-canvas") as SVGSVGElement | null;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  /** 指针按下的第一道关：空格 / 中键 / 右键 / 双指 在这里接管平移。返回 true 表示已接管；
+   *  调用方随后靠 this.pan / this.pinch 状态让绘制逻辑直接返回。 */
+  private onCanvasPointerDownCapture(event: PointerEvent): boolean {
+    const svg = (event.currentTarget ?? this.renderRoot.querySelector("svg.floorplan-canvas")) as SVGSVGElement | null;
+    if (!svg) return false;
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (this.pointers.size === 2) {
+      // 双指：第一指可能已经落了一个画房间的点，撤回它再开始捏合
+      if (this.drawingPoints.length > 0 && this.tool === "room") this.drawingPoints = this.drawingPoints.slice(0, -1);
+      const [a, b] = [...this.pointers.values()];
+      this.pinch = { dist: Math.hypot(b.x - a.x, b.y - a.y), view: this.view! };
+      this.pan = null;
+      this.panning = true;
+      this.capturePointer(svg, event);
+      event.preventDefault();
+      return true;
+    }
+    if (this.spaceHeld || event.button === 1 || event.button === 2) {
+      this.pan = { x: event.clientX, y: event.clientY, view: this.view! };
+      this.panning = true;
+      this.capturePointer(svg, event);
+      event.preventDefault();
+      return true;
+    }
+    return false;
+  }
+
+  /** 合成事件 / 指针已释放时 setPointerCapture 会抛；捕获失败不影响元素级监听，吞掉即可。 */
+  private capturePointer(el: Element, event: PointerEvent): void {
+    try {
+      el.setPointerCapture(event.pointerId);
+    } catch (_error) {
+      /* 非真实指针 */
+    }
+  }
+
+  private onCanvasPointerMove(event: PointerEvent): void {
+    if (this.pointers.has(event.pointerId)) this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (this.pinch && this.view && this.pointers.size >= 2 && this.fit) {
+      const [a, b] = [...this.pointers.values()];
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      if (this.pinch.dist > 0 && dist > 0) {
+        const local = this.canvasLocal({ clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 });
+        this.applyView(zoomAt(this.pinch.view, dist / this.pinch.dist, local?.x ?? 0, local?.y ?? 0, this.canvasSize, this.fit));
+      }
+      return;
+    }
+    if (this.pan && this.view) {
+      this.applyView(panBy(this.pan.view, event.clientX - this.pan.x, event.clientY - this.pan.y, this.canvasSize));
+      return;
+    }
+    if (this.dragCtx) {
+      this.updateDrag(event);
+      return;
+    }
+    if (this.tool === "room") this.updateSnap(event);
+  }
+
+  /** 拖动中：框选更新矩形；移动/复制按起点差值平移，并对齐参考线吸附。 */
+  private updateDrag(event: PointerEvent): void {
+    const ctx = this.dragCtx;
+    const pt = this.pointerToMeter(event);
+    if (!ctx || !pt) return;
+    if (ctx.mode === "marquee") {
+      this.marquee = { a: ctx.start, b: pt };
+      return;
+    }
+    let offset: FloorplanPoint = [pt[0] - ctx.start[0], pt[1] - ctx.start[1]];
+    if (!ctx.moved && Math.hypot(offset[0], offset[1]) < 0.02) return;
+    // Shift 复制：第一次真正移动时才生成副本，之后拖的是副本
+    if (ctx.mode === "copy" && ctx.copyOf) {
+      const [next, copyId] = duplicateRoom(this.doc, this.floorId, ctx.copyOf, [0, 0]);
+      if (!copyId) return;
+      this.doc = next;
+      ctx.targets = [{ kind: "room", id: copyId }];
+      ctx.base = this.doc;
+      ctx.copyOf = null;
+    }
+    // 对齐参考线：拿被拖房间（第一个）的包围盒去撞其它房间
+    const movingRoom = ctx.base.floors
+      .find((floor) => floor.id === this.floorId)
+      ?.rooms.find((room) => room.id === ctx.targets[0]?.id);
+    this.alignGuide = null;
+    if (movingRoom && ctx.targets[0]?.kind === "room") {
+      const shifted = roomBounds(movingRoom);
+      const moving = { minX: shifted.minX + offset[0], minY: shifted.minY + offset[1], maxX: shifted.maxX + offset[0], maxY: shifted.maxY + offset[1] };
+      const others = (this.doc.floors.find((floor) => floor.id === this.floorId)?.rooms ?? [])
+        .filter((room) => !ctx.targets.some((target) => target.kind === "room" && target.id === room.id))
+        .map((room) => roomBounds(room));
+      const guide = findAlignGuide(moving, others, 10 / (this.pxPerMeter || 60));
+      if (guide) {
+        offset = guide.axis === "x" ? [offset[0] + guide.offset, offset[1]] : [offset[0], offset[1] + guide.offset];
+        this.alignGuide = { axis: guide.axis, pos: guide.pos };
+      }
+    }
+    this.doc = translateSelection(ctx.base, this.floorId, ctx.targets, offset);
+    ctx.moved = true;
+    this.setDirty(true);
+  }
+
+  private onCanvasPointerUp(event: PointerEvent): void {
+    this.pointers.delete(event.pointerId);
+    if (this.pointers.size < 2) this.pinch = null;
+    if (this.pointers.size === 0) {
+      this.pan = null;
+      this.panning = false;
+      this.snapPoint = null;
+    }
+    if (!this.dragCtx) return;
+    const ctx = this.dragCtx;
+    this.dragCtx = null;
+    if (ctx.mode === "marquee") {
+      this.finishMarquee();
+      return;
+    }
+    this.alignGuide = null;
+    if (!ctx.moved) {
+      // 没动过：只是一次点击，撤销栈里那一笔不该留
+      this.undoStack.pop();
+      this.canUndo = this.undoStack.length > 0;
+      this.commitMulti(ctx.targets);
+    } else if (ctx.targets[0]?.kind === "room") {
+      this.selection = { kind: "room", floorId: this.floorId, id: ctx.targets[0].id };
+      // 单项拖完就是普通单选，不留一项的"多选"（会让 Delete 走批量分支、Esc 多按一次）
+      this.multiSelection = ctx.targets.length > 1 ? ctx.targets : [];
+      if (ctx.targets.length > 1) this.say(`已移动 ${ctx.targets.length} 项。`);
+    }
+  }
+
+  /** 框选结束：房间按包围盒中心在框内、构件按锚点在框内。 */
+  private finishMarquee(): void {
+    const box = this.marquee;
+    this.marquee = null;
+    if (!box) return;
+    const minX = Math.min(box.a[0], box.b[0]);
+    const maxX = Math.max(box.a[0], box.b[0]);
+    const minY = Math.min(box.a[1], box.b[1]);
+    const maxY = Math.max(box.a[1], box.b[1]);
+    if (maxX - minX < 0.05 && maxY - minY < 0.05) {
+      // 空白处单击：清空选择
+      this.multiSelection = [];
+      this.selection = null;
+      return;
+    }
+    const inside = (x: number, y: number) => x >= minX && x <= maxX && y >= minY && y <= maxY;
+    const floor = this.floorDoc;
+    if (!floor) return;
+    const picked: Array<{ kind: "room" | "door" | "window" | "furniture"; id: string }> = [];
+    for (const room of floor.rooms) {
+      const b = roomBounds(room);
+      if (inside((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2)) picked.push({ kind: "room", id: room.id });
+    }
+    for (const door of floor.doors ?? []) if (door.id && inside(door.at[0], door.at[1])) picked.push({ kind: "door", id: door.id });
+    for (const win of floor.windows ?? []) if (win.id && inside(win.at[0], win.at[1])) picked.push({ kind: "window", id: win.id });
+    for (const item of floor.furniture ?? []) if (item.id && inside(item.at[0], item.at[1])) picked.push({ kind: "furniture", id: item.id });
+    this.commitMulti(picked);
+    if (picked.length > 1) this.say(`选中 ${picked.length} 项：拖动任意一项一起移动，Delete 全部删除，Esc 取消。`);
+  }
+
+  /** 多选落地：写 multiSelection，主选中优先取房间（属性面板才有东西可显示）。 */
+  private commitMulti(picked: Array<{ kind: "room" | "door" | "window" | "furniture"; id: string }>): void {
+    this.multiSelection = picked.length > 1 ? picked : [];
+    const primary = picked.find((item) => item.kind === "room") ?? picked[0];
+    this.selection = primary ? { kind: primary.kind, floorId: this.floorId, id: primary.id } : null;
+  }
+
+  private onCanvasWheel(event: WheelEvent): void {
+    event.preventDefault();
+    if (!this.view || !this.fit) return;
+    if (event.shiftKey && !event.ctrlKey) {
+      // Shift+滚轮 = 横向平移（触控板用户习惯）；Ctrl+滚轮是触控板的捏合手势，走缩放。
+      // 平移不走 rAF 队列，必须在累乘之前返回：否则 pending 被写入却永远不应用，
+      // 之后每一次普通滚轮都命中「已有 pending」分支，缩放就此卡死（真机探针实证）。
+      this.applyView(panBy(this.view, event.deltaY * (this.view.w / this.canvasSize.w), 0, this.canvasSize));
+      return;
+    }
+    const local = this.canvasLocal(event);
+    const factor = wheelZoomFactor(event.deltaY, event.deltaMode);
+    const { pending, applyNow } = accumulateWheel(
+      this.wheelPending,
+      factor,
+      local?.x ?? this.canvasSize.w / 2,
+      local?.y ?? this.canvasSize.h / 2
+    );
+    this.wheelPending = pending;
+    if (!applyNow) return;
+    requestAnimationFrame(() => {
+      const next = this.wheelPending;
+      this.wheelPending = null;
+      if (next) this.zoomBy(next.factor, next.x, next.y);
+    });
+  }
+
+  private onCanvasContextMenu(event: MouseEvent): void {
+    event.preventDefault();
+  }
+
+  /** 画房间时吸附到已有顶点 / 边（屏幕 10px 内），和 NextFloor / SH3D 一样省得对齐半天。 */
+  private updateSnap(event: PointerEvent): void {
+    const pt = this.pointerToMeter(event);
+    if (!pt || !this.view) return;
+    const tol = 10 / (this.pxPerMeter || 60);
+    const layer = this.geometryLayer();
+    let best: FloorplanPoint | null = null;
+    let bestDist = tol;
+    for (const room of layer?.rooms ?? []) {
+      for (const vertex of room.polygon) {
+        const d = Math.hypot(vertex[0] - pt[0], vertex[1] - pt[1]);
+        if (d < bestDist) {
+          bestDist = d;
+          best = [vertex[0], vertex[1]];
+        }
+      }
+      if (this.drawingPoints.length > 0) {
+        const edge = nearestEdge(room.polygon, pt, bestDist);
+        if (edge) {
+          const a = room.polygon[edge.edgeIndex];
+          const b = room.polygon[(edge.edgeIndex + 1) % room.polygon.length];
+          best = [a[0] + (b[0] - a[0]) * edge.t, a[1] + (b[1] - a[1]) * edge.t];
+          bestDist = edge.dist;
+        }
+      }
+    }
+    // 正在画的折线自身：首点放大提示闭合，相邻边也吸附
+    const start = this.drawingPoints[0];
+    if (start) {
+      const d = Math.hypot(start[0] - pt[0], start[1] - pt[1]);
+      if (d < bestDist) {
+        best = [start[0], start[1]];
+        bestDist = d;
+      }
+    }
+    this.snapPoint = best;
+  }
+
+  /** 应用吸附：返回落点（吸附到就返回吸附点，否则原样，四舍五入到厘米）。 */
+  private snapped(pt: FloorplanPoint): FloorplanPoint {
+    if (this.snapPoint && this.tool === "room") return this.snapPoint;
+    return [Math.round(pt[0] * 100) / 100, Math.round(pt[1] * 100) / 100];
+  }
+
+  // ---------- 快捷键 ----------
+
+  private editingText(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+  }
+
+  /** 最近一次指针按下是否按着 Shift（click 回调拿不到事件，只能这样带过去）。 */
+  private lastClickShift = false;
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    if (this.editingText(event.target)) return;
+    const key = event.key.toLowerCase();
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && key === "z") {
+      event.preventDefault();
+      this.undo();
+      return;
+    }
+    if (mod || event.altKey) return;
+    if (event.code === "Space") {
+      if (!this.spaceHeld) {
+        this.spaceHeld = true;
+        this.snapPoint = null;
+      }
+      event.preventDefault();
+      return;
+    }
+    const pick = (tool: Tool) => {
+      this.tool = tool;
+      this.drawingPoints = [];
+      this.calibrationPts = null;
+    };
+    switch (key) {
+      case "v":
+        pick("select");
+        break;
+      case "r":
+        pick("room");
+        break;
+      case "d":
+        pick("door");
+        break;
+      case "w":
+        pick("window");
+        break;
+      case "f":
+        pick("furniture");
+        break;
+      case "enter":
+        if (this.drawingPoints.length >= 3) this.finishDrawing();
+        else if (this.calibrationPts) this.confirmCalibration();
+        break;
+      case "escape":
+        if (this.drawingPoints.length > 0 || this.calibrationPts) {
+          this.drawingPoints = [];
+          this.calibrationPts = null;
+          this.say("已取消。");
+        } else if (this.multiSelection.length > 0 || this.marquee) {
+          this.multiSelection = [];
+          this.marquee = null;
+          this.selection = null;
+        } else this.selection = null;
+        break;
+      case "delete":
+      case "backspace":
+        if (this.selection) {
+          event.preventDefault();
+          this.deleteSelection();
+        }
+        break;
+      case "+":
+      case "=":
+        this.zoomBy(ZOOM_STEP);
+        break;
+      case "-":
+      case "_":
+        this.zoomBy(1 / ZOOM_STEP);
+        break;
+      case "0":
+        this.fitToContent();
+        break;
+      default:
+        break;
+    }
+  };
+
+  private onKeyUp = (event: KeyboardEvent): void => {
+    if (event.code === "Space") this.releaseSpace();
+  };
+
+  private releaseSpace = (): void => {
+    this.spaceHeld = false;
+    this.pan = null;
+    this.panning = false;
+  };
+
+  private get floorId(): string {
+    if (this.activeFloorId && this.doc.floors.some((floor) => floor.id === this.activeFloorId)) {
+      return this.activeFloorId;
+    }
+    const first = this.doc.floors[0];
+    this.activeFloorId = first ? first.id : null;
+    return this.activeFloorId || "";
+  }
+
+  private get floorDoc() {
+    return this.doc.floors.find((floor) => floor.id === this.floorId) || null;
+  }
+
+  // ---------- 画布坐标 ----------
+
+  /** 屏幕坐标 → 画布米坐标（SVG getScreenCTM 标准逆变换）。 */
+  private pointerToMeter(event: PointerEvent): FloorplanPoint | null {
+    const svg = this.renderRoot.querySelector("svg.floorplan-canvas") as SVGSVGElement | null;
+    if (!svg) return null;
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return null;
+    const local = point.matrixTransform(ctm.inverse());
+    return [local.x, local.y];
+  }
+
+  // ---------- 底图 ----------
+
+  /**
+   * 引导清单第①步：优先打开「AI 识别」的文件选择——一张图直接出房间，是小白最省力的路径；
+   * 没有识图服务时退回「上传底图」。
+   */
+  private openBaseImagePicker(prefer?: "analyze" | "upload"): void {
+    const inputs = this.renderRoot?.querySelectorAll<HTMLInputElement>(".file-label input[type=file]");
+    const analyzeInput = inputs?.[1];
+    const baseInput = inputs?.[0];
+    const ready = missingAnalyzeFields(this.analyzeCfg) === null;
+    const wantAnalyze = prefer === "analyze" || (prefer !== "upload" && ready);
+    (wantAnalyze && analyzeInput ? analyzeInput : baseInput)?.click();
+  }
+
+  private async onImageChosen(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const original = await fileToDataUrl(file);
+      const size = await imageNaturalSize(original);
+      const shrunk =
+        needsResize(size.width, size.height)
+          ? await shrinkDataUrl(original, size)
+          : original;
+      const finalSize = shrunk === original ? size : await imageNaturalSize(shrunk);
+      if (shrunk !== original) {
+        this.say(
+          `原图 ${size.width}×${size.height} 已压缩到 ${finalSize.width}×${finalSize.height}（识别/上传更省流量）。`
+        );
+      }
+      // 初始比例假设图宽 15 米（常见户型图打印宽度），由「校准」修正。
+      this.image = { dataUrl: shrunk, widthPx: finalSize.width, heightPx: finalSize.height, ppm: finalSize.width / 15 };
+      this.calibrationPts = null;
+      if (shrunk === original) {
+        this.say("底图已加载。点「校准比例」，在图上先点已知线段一端、再点另一端，然后填真实米数。");
+      }
+    } catch (_error) {
+      this.say("图片解析失败。");
+    }
+    input.value = "";
+  }
+
+  private onCanvasPointerDown(event: PointerEvent): void {
+    this.lastClickShift = event.shiftKey;
+    // 先给平移接管机会（空格 / 中键 / 右键 / 第二指）。接管后 this.pan / this.pinch 已置好，
+    // 下面那行守卫会让绘制逻辑直接返回——同一元素上 stopPropagation 拦不住自己，只能靠状态。
+    this.onCanvasPointerDownCapture(event);
+    if (this.pan || this.pinch || this.spaceHeld || event.button !== 0) return;
+    const raw = this.pointerToMeter(event);
+    if (!raw) return;
+    const pt = this.snapped(raw);
+    if (this.calibrationPts) {
+      this.calibrationPts = [...this.calibrationPts, pt];
+      this.say(
+        this.calibrationPts.length === 1
+          ? "已记录第一端，再点另一端。"
+          : "已记录两端，请在下方输入线段真实长度后确认。"
+      );
+      return;
+    }
+    if (this.tool === "room") {
+      this.drawingPoints = [...this.drawingPoints, pt];
+      return;
+    }
+    if (this.tool === "door" || this.tool === "window") {
+      const floorId = this.floorId;
+      if (!floorId) {
+        this.say("请先添加楼层。");
+        return;
+      }
+      this.commit(this.tool === "door" ? addDoor(this.doc, floorId, pt) : addWindow(this.doc, floorId, pt));
+      return;
+    }
+    if (this.tool === "furniture") {
+      const floorId = this.floorId;
+      if (!floorId) {
+        this.say("请先添加楼层。");
+        return;
+      }
+      this.commit(addFixtureFurniture(this.doc, floorId, this.furnitureType, pt));
+      return;
+    }
+    // select 工具：按在房间上 = 拖动（Shift 拖 = 复制一份）；按在空白处 = 框选
+    const target = event.target as SVGElement;
+    const roomId = target.classList?.contains("room-poly") ? this.roomIdFromElement(target) : null;
+    if (roomId) {
+      const inMulti = this.multiSelection.some((item) => item.kind === "room" && item.id === roomId);
+      const targets = inMulti ? this.multiSelection : [{ kind: "room" as const, id: roomId }];
+      this.dragCtx = {
+        start: pt,
+        base: this.doc,
+        targets,
+        mode: event.shiftKey ? "copy" : "move",
+        copyOf: event.shiftKey ? roomId : null,
+        moved: false
+      };
+      this.undoStack.push(this.doc);
+      this.canUndo = true;
+      return;
+    }
+    if (target.closest?.("svg")) {
+      this.dragCtx = { start: pt, base: this.doc, targets: [], mode: "marquee", copyOf: null, moved: false };
+      this.marquee = { a: pt, b: pt };
+    }
+  }
+
+  /** 从房间多边形元素反查房间 id（polygon 上记了 data-room）。 */
+  private roomIdFromElement(_el: SVGElement): string | null {
+    const layer = this.geometryLayer();
+    if (!layer) return null;
+    // polygon 没有自带 id：按 points 字符串比对
+    const points = (_el.getAttribute("points") || "").trim();
+    const room = layer.rooms.find((candidate) => candidate.polygon.map((point) => `${point[0]},${point[1]}`).join(" ") === points);
+    return room ? room.roomId : null;
+  }
+
+  private confirmCalibration(): void {
+    const input = this.renderRoot.querySelector<HTMLInputElement>(".calibration-meters");
+    const meters = Number(input?.value || 0);
+    if (!this.image || !this.calibrationPts || this.calibrationPts.length < 2 || meters <= 0) {
+      this.calibrationPts = null;
+      this.say("校准取消。");
+      return;
+    }
+    const [a, b] = this.calibrationPts;
+    const pxPerMeter = Math.hypot(b[0] - a[0], b[1] - a[1]) / meters;
+    this.image = { ...this.image, ppm: pxPerMeter > 0 ? pxPerMeter : this.image.ppm };
+    this.calibrationPts = null;
+    this.say(`校准完成：1 米 ≈ ${pxPerMeter.toFixed(1)} px。`);
+  }
+
+  // ---------- AI 识别 ----------
+
+  private async onAnalyzeChosen(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const missing = missingAnalyzeFields(this.analyzeCfg);
+    if (missing) {
+      this.say(`AI 识别未配置完整：${missing}（展开「AI 识别设置」填写）`);
+      input.value = "";
+      return;
+    }
+    this.busy = this.analyzeCfg.mode === "ha_query_image" || this.analyzeCfg.mode === "ai_task" ? "上传图片到 HA…" : "识别中…";
+    try {
+      const draft = await analyzeFloorplanImage(this.hass as HomeAssistant, file, this.analyzeCfg);
+      const [linked, report] = autoLinkRooms(draft, this.areas, (name) => this.matchAreaByName(name));
+      this.commit(linked);
+      this.busy = "";
+      // 识别完直接把视口飞到户型上，并选中第一间房：下一步（检查/关联）不用用户再找
+      this.activeFloorId = linked.floors[0]?.id ?? null;
+      this.selection = linked.floors[0]?.rooms[0] ? { kind: "room", floorId: linked.floors[0].id, id: linked.floors[0].rooms[0].id } : null;
+      this.tool = "select";
+      this.fitToContent();
+      const parts = [`识别出 ${linked.floors.reduce((n, floor) => n + floor.rooms.length, 0)} 个房间`];
+      if (report.areaMatches > 0) parts.push(`${report.areaMatches} 间已按名字对上 HA 区域`);
+      if (report.outdoorMarks > 0) parts.push(`${report.outdoorMarks} 间标为户外`);
+      this.say(`${parts.join("，")}。右侧检查每间的名字与关联，拖角点修边界。`);
+    } catch (error) {
+      this.busy = "";
+      this.say(error instanceof Error ? error.message : "识别失败，请改用底图描摹。");
+    }
+    input.value = "";
+  }
+
+  /** 更新识别配置的一个字段并落 localStorage。 */
+  private patchAnalyze(patch: Record<string, string>): void {
+    this.analyzeCfg = { ...this.analyzeCfg, ...patch } as AnalyzeConfig;
+    saveAnalyzeConfig(this.analyzeCfg);
+  }
+
+  /** 切换通道时给一份干净的默认值，避免残留其他通道的字段。 */
+  private switchAnalyzeMode(mode: string): void {
+    const base: Record<string, Record<string, string>> = {
+      ha_query_image: { mode: "ha_query_image", entryId: this.haAiEntries[0]?.entry_id ?? "", model: "gpt-5.6-luna" },
+      ai_task: { mode: "ai_task", taskName: "户型图识别" }
+    };
+    this.analyzeCfg = { ...(base[mode] ?? base.ha_query_image) } as AnalyzeConfig;
+    saveAnalyzeConfig(this.analyzeCfg);
+  }
+
+  // ---------- 导入导出 ----------
+
+  private async onJsonChosen(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const raw: unknown = JSON.parse(await file.text());
+      const parsed = parseFloorplanDocument(raw);
+      if (!parsed.doc) {
+        this.say(`导入失败：${parsed.warnings[0] || "不是有效的户型文档"}`);
+        return;
+      }
+      const [linked, report] = autoLinkRooms(parsed.doc, this.areas, (name) => this.matchAreaByName(name));
+      this.commit(linked);
+      this.floorId;
+      this.fitToContent();
+      const note = report.areaMatches > 0 ? `，${report.areaMatches} 间已按名字对上 HA 区域` : "";
+      this.say(
+        parsed.warnings.length > 0
+          ? `已导入，${parsed.warnings.length} 条警告：${parsed.warnings[0]}`
+          : `已导入${note}。`
+      );
+    } catch (_error) {
+      this.say("导入失败：不是合法的 JSON 文件。");
+    }
+    input.value = "";
+  }
+
+  /** 保存前检查：一个区域都没关联就拦下，否则仪表盘上的户型图全是 0，等于白画。 */
+  private blockedReason(): string | null {
+    const unassigned = findRoomsWithoutArea(this.doc);
+    if (unassigned.length > 0 && !hasAnyAreaAssignment(this.doc)) {
+      return `还没有任何房间关联 HA 区域。请先在「房间属性 → 关联区域」里选好（${unassigned
+        .map((room) => room.roomName)
+        .join("、")}），否则户型图上的灯光统计会全部显示 0。`;
+    }
+    return null;
+  }
+
+  /** 保存到仪表盘：走 lucore_floorplan.save_floorplan 服务写 www/floorplan.json，不下载文件。 */
+  private async saveToDashboard(): Promise<void> {
+    const blocked = this.blockedReason();
+    if (blocked) {
+      this.say(`保存已取消：${blocked}`);
+      return;
+    }
+    if (!this.hass) return;
+    this.busy = "保存中…";
+    try {
+      const result = await this.hass.callWS?.<{ path?: string }>({
+        type: "call_service",
+        domain: "lucore_floorplan",
+        service: "save_floorplan",
+        service_data: { document: JSON.parse(JSON.stringify(this.doc)) },
+        return_response: true
+      });
+      this.busy = "";
+      // 同一个 SPA 里 loader 的 30s 文档缓存是模块级共享的：不清掉，切回仪表盘还是旧户型
+      resetFloorplanDocumentCache();
+      this.setDirty(false);
+      this.say(`已保存到仪表盘${result?.path ? `（${result.path}）` : ""}。打开「易来家庭中枢 → 户型图」即可看到。`);
+    } catch (error) {
+      this.busy = "";
+      const detail = error instanceof Error ? error.message : String(error);
+      this.say(
+        /not found|unable to find|服务|service/i.test(detail)
+          ? "保存失败：HA 里没有 lucore_floorplan 集成（服务 save_floorplan 不存在）。已改为下载 JSON，请手动上传到 /local/floorplan.json。"
+          : `保存失败：${detail || "未知错误"}`
+      );
+      this.exportJson();
+    }
+  }
+
+  private exportJson(): void {
+    const blocked = this.blockedReason();
+    if (blocked) {
+      this.say(`导出已取消：${blocked}`);
+      return;
+    }
+    const unassigned = findRoomsWithoutArea(this.doc);
+    const blob = new Blob([JSON.stringify(this.doc, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "floorplan.json";
+    link.click();
+    URL.revokeObjectURL(url);
+    this.say(
+      unassigned.length > 0
+        ? `已导出 floorplan.json，但 ${unassigned
+            .map((room) => room.roomName)
+            .join("、")} 没关联区域，这些房间的灯光统计会是 0。请上传到 HA 的 /local/ 目录（设置 → 文件管理）。`
+        : "已导出 floorplan.json。请上传到 HA 的 /local/ 目录（设置 → 文件管理）让平面卡生效。"
+    );
+  }
+
+  // ---------- 顶点 / 家具拖拽 ----------
+
+  private onVertexDown(event: PointerEvent, roomId: string, index: number): void {
+    if (this.pan || this.pinch || this.spaceHeld || event.button !== 0) return;
+    event.stopPropagation();
+    const vertex = event.target as SVGElement;
+    // 合成事件 / 指针已释放时 setPointerCapture 会抛，不能让后续的拖动监听挂不上
+    try {
+      vertex.setPointerCapture(event.pointerId);
+    } catch (_error) {
+      /* 非真实指针：靠元素自己的 move/up 监听也能完成拖动 */
+    }
+    this.undoStack.push(this.doc);
+    this.canUndo = true;
+    const move = (moveEvent: PointerEvent) => {
+      const pt = this.pointerToMeter(moveEvent);
+      if (!pt) return;
+      this.doc = moveVertex(this.doc, this.floorId, roomId, index, pt)[0];
+    };
+    const up = () => {
+      vertex.removeEventListener("pointermove", move);
+      vertex.removeEventListener("pointerup", up);
+    };
+    vertex.addEventListener("pointermove", move);
+    vertex.addEventListener("pointerup", up);
+  }
+
+  private onFixtureDown(event: PointerEvent, kind: "door" | "window" | "furniture", id: string): void {
+    if (this.pan || this.pinch || this.spaceHeld || event.button !== 0) return;
+    event.stopPropagation();
+    const el = event.target as SVGElement;
+    try {
+      el.setPointerCapture(event.pointerId);
+    } catch (_error) {
+      /* 同上：捕获失败不影响元素级监听 */
+    }
+    this.undoStack.push(this.doc);
+    this.canUndo = true;
+    const floorId = this.floorId;
+    const base = this.doc;
+    const inMulti = this.multiSelection.some((item) => item.kind === kind && item.id === id);
+    const targets = inMulti ? this.multiSelection : [{ kind, id }];
+    const start = this.pointerToMeter(event);
+    this.alignGuide = null;
+    const move = (moveEvent: PointerEvent) => {
+      const pt = this.pointerToMeter(moveEvent);
+      if (!pt) return;
+      if (kind === "door" || kind === "window") {
+        // 门窗贴着墙滑：投影到最近的墙边；鼠标离墙太远就保持原位，不会拖出"悬空"的孤件
+        const onWall = slideFixtureOnWall(this.doc, floorId, kind, id, pt);
+        if (onWall) this.doc = moveFixture(this.doc, floorId, kind, id, onWall)[0];
+        return;
+      }
+      if (!start) return;
+      let offset: FloorplanPoint = [pt[0] - start[0], pt[1] - start[1]];
+      if (targets.length === 1) {
+        const item = base.floors.find((floor) => floor.id === floorId)?.furniture?.find((candidate) => candidate.id === id);
+        if (item) {
+          const size = item.size ?? [0.8, 0.8];
+          const half = size[0] / 2;
+          const moving = { minX: item.at[0] - half + offset[0], maxX: item.at[0] + half + offset[0], minY: item.at[1] - size[1] / 2 + offset[1], maxY: item.at[1] + size[1] / 2 + offset[1] };
+          const others = (base.floors.find((floor) => floor.id === floorId)?.furniture ?? [])
+            .filter((candidate) => candidate.id !== id)
+            .map((candidate) => {
+              const s = candidate.size ?? [0.8, 0.8];
+              return { minX: candidate.at[0] - s[0] / 2, maxX: candidate.at[0] + s[0] / 2, minY: candidate.at[1] - s[1] / 2, maxY: candidate.at[1] + s[1] / 2 };
+            });
+          const guide = findAlignGuide(moving, others, 10 / (this.pxPerMeter || 60));
+          if (guide) {
+            offset = guide.axis === "x" ? [offset[0] + guide.offset, offset[1]] : [offset[0], offset[1] + guide.offset];
+            this.alignGuide = { axis: guide.axis, pos: guide.pos };
+          } else this.alignGuide = null;
+        }
+      }
+      this.doc = translateSelection(base, floorId, targets, offset);
+      this.setDirty(true);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      this.alignGuide = null;
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    this.selection = { kind, floorId, id };
+    if (inMulti) this.multiSelection = targets;
+  }
+
+  private deleteSelection(): void {
+    if (!this.selection) return;
+    const floorId = this.selection.floorId;
+    if (this.multiSelection.length > 1) {
+      // 先删构件再删房间：房间删掉后其墙上的门窗本来就不再吸附，顺序无所谓，但一次 commit 一次撤销
+      let next = this.doc;
+      for (const item of this.multiSelection) {
+        if (item.kind === "room") next = deleteRoom(next, floorId, item.id)[0];
+        else next = deleteFixture(next, floorId, item.kind, item.id)[0];
+      }
+      this.commit(next);
+      this.multiSelection = [];
+      this.selection = null;
+      return;
+    }
+    const { kind, id } = this.selection;
+    this.commit(kind === "room" ? deleteRoom(this.doc, floorId, id)[0] : deleteFixture(this.doc, floorId, kind, id)[0]);
+    this.selection = null;
+  }
+
+  // ---------- 渲染 ----------
+
+  private geometryLayer(): FloorplanGeometryLayer | null {
+    if (!this.floorDoc) return null;
+    const areas = this.areas.map((area) => ({ area_id: area.id, name: area.name }));
+    const layers = buildFloorplanGeometry(this.doc, areas, this.haFloors);
+    return layers.find((layer) => layer.docFloorId === this.floorId) || null;
+  }
+
+  private applyPreviewPreset(preset: IsoViewPreset): void {
+    const next = applyViewPreset(preset, this.previewYaw, this.previewPitch);
+    this.previewYaw = next.yaw;
+    this.previewPitch = next.pitch;
+    saveIsoViewConfig(next);
+  }
+
+  /** 3D 预览：视图部分交给 preview-3d-render，这里只备料与回写状态。 */
+  private renderPreview3d(): TemplateResult {
+    return renderPreview3d(
+      { enabled: this.preview3d, yaw: this.previewYaw, pitch: this.previewPitch, layer: this.geometryLayer() },
+      {
+        onToggle: (enabled) => {
+          this.preview3d = enabled;
+        },
+        onYaw: (yaw) => {
+          this.previewYaw = yaw;
+          saveIsoViewConfig({ yaw, pitch: this.previewPitch });
+        },
+        onPitch: (pitch) => {
+          this.previewPitch = pitch;
+          saveIsoViewConfig({ yaw: this.previewYaw, pitch });
+        },
+        onPreset: (preset) => this.applyPreviewPreset(preset)
+      }
+    );
+  }
+
+  private canvasHint(): string | null {
+    if (this.calibrationPts) return this.calibrationPts.length === 1 ? "校准：再点同一面墙的另一端" : "校准：在图上点一面已知长度的墙的两端";
+    if (this.spaceHeld || this.panning) return "拖动平移 · 松开后继续";
+    switch (this.tool) {
+      case "room":
+        if (this.drawingPoints.length === 0) return "沿着墙角点一圈 · 滚轮缩放，空格+拖动平移";
+        return this.drawingPoints.length >= 3 ? "点回起点或按 Enter 闭合 · Esc 取消" : "继续点下一个墙角 · 至少 3 个点";
+      case "door":
+        return "在哪面墙上开门，就点哪里";
+      case "window":
+        return "在哪面墙上开窗，就点哪里";
+      case "furniture":
+        return "点一下放置家具，拖动可以挪位置";
+      default:
+        return this.selection ? "拖动角点改形状 · Delete 删除 · Esc 取消选择" : "点房间改名关联 · 滚轮缩放 · 空格+拖动平移";
+    }
+  }
+
+  private renderCanvas(): TemplateResult {
+    this.updatePxPerMeter();
+    const floorRooms = this.floorDoc?.rooms ?? [];
+    const empty = !this.image && floorRooms.length === 0;
+    return renderEditorCanvas(
+      {
+        layer: this.geometryLayer(),
+        image: this.image,
+        imageOpacity: this.imageOpacity,
+        drawingPoints: this.drawingPoints,
+        calibrationPts: this.calibrationPts,
+        selectedRoomId: this.selection?.kind === "room" ? this.selection.id : null,
+        labelScale: this.doc.labelScale ?? 1,
+        view: this.view,
+        zoomPercent: this.zoomPercent,
+        panning: this.panning,
+        spaceHeld: this.spaceHeld,
+        pxPerMeter: this.pxPerMeter,
+        snapPoint: this.snapPoint,
+        hint: this.canvasHint(),
+        empty,
+        analyzeReady: missingAnalyzeFields(this.analyzeCfg) === null,
+        tool: this.tool,
+        multiSelection: this.multiSelection,
+        marquee: this.marquee,
+        alignGuide: this.alignGuide,
+        sceneBounds: this.sceneBounds()
+      },
+      {
+        onSelectRoom: (roomId) => {
+          if (this.dragCtx?.moved) return; // 拖完房间冒出来的 click 不再改选择
+          const exists = this.multiSelection.some((item) => item.kind === "room" && item.id === roomId);
+          if (this.lastClickShift && !exists) {
+            this.commitMulti([...this.multiSelection, { kind: "room", id: roomId }]);
+            this.say("已加入多选：再 Shift+点继续加，拖任意一项一起移动。");
+          } else if (this.lastClickShift && exists) {
+            this.commitMulti(this.multiSelection.filter((item) => !(item.kind === "room" && item.id === roomId)));
+          } else if (this.multiSelection.length <= 1) {
+            this.selection = { kind: "room", floorId: this.floorId, id: roomId };
+            this.multiSelection = [];
+          }
+        },
+        onVertexDown: (event, roomId, index) => this.onVertexDown(event, roomId, index),
+        onFixtureDown: (event, kind, id) => this.onFixtureDown(event, kind, id),
+        onPointerDown: (event) => this.onCanvasPointerDown(event),
+        onPointerMove: (event) => this.onCanvasPointerMove(event),
+        onPointerUp: (event) => this.onCanvasPointerUp(event),
+        onWheel: (event) => this.onCanvasWheel(event),
+        onContextMenu: (event) => this.onCanvasContextMenu(event),
+        onZoom: (factor) => this.zoomBy(factor),
+        onFitView: () => this.fitToContent(),
+        onEmptyPick: (choice) => this.onEmptyPick(choice)
+      }
+    );
+  }
+
+  /** 主选中房间（或选中家具所在房间）的名字，给家具下拉置顶"适合这个房间"。 */
+  private selectedRoomName(): string | null {
+    if (this.selection?.kind === "room") {
+      return this.floorDoc?.rooms.find((room) => room.id === this.selection!.id)?.name ?? null;
+    }
+    const areaId = this.selectedRoomAreaId();
+    if (areaId) return this.areas.find((area) => area.id === areaId)?.name ?? null;
+    return null;
+  }
+
+  /** 当前楼层所有房间的包围盒并集（参考线画满整个户型用）。 */
+  private sceneBounds(): { minX: number; minY: number; maxX: number; maxY: number } | null {
+    const rooms = this.floorDoc?.rooms ?? [];
+    if (rooms.length === 0) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const room of rooms) {
+      const b = roomBounds(room);
+      minX = Math.min(minX, b.minX);
+      minY = Math.min(minY, b.minY);
+      maxX = Math.max(maxX, b.maxX);
+      maxY = Math.max(maxY, b.maxY);
+    }
+    return { minX, minY, maxX, maxY };
+  }
+
+  /** 空画布三选一：识图 / 上传底图 / 自己画（自己画 = 直接给一间可拖角点的默认房间，比空白强）。 */
+  private onEmptyPick(choice: "analyze" | "upload" | "draw"): void {
+    if (choice === "analyze" || choice === "upload") {
+      this.openBaseImagePicker(choice);
+      return;
+    }
+    if (!this.floorId) {
+      const level = this.doc.floors.length;
+      const id = `f${level + 1}`;
+      this.commit(addFloor(this.doc, { id, level })[0]);
+      this.activeFloorId = id;
+    }
+    const floorId = this.floorId;
+    const [next, error] = closeRoom(this.doc, floorId, [
+      [1, 1],
+      [4, 1],
+      [4, 4],
+      [1, 4]
+    ]);
+    if (error) return;
+    this.commit(next);
+    const roomId = next.floors.find((floor) => floor.id === floorId)?.rooms.slice(-1)[0]?.id;
+    if (roomId) this.selection = { kind: "room", floorId, id: roomId };
+    this.tool = "select";
+    this.say("已放好一间 3×3 米的房间：拖角点改大小，右侧改名并关联 HA 区域。要更多房间按 R 画。");
+  }
+
+  private renderToolbar(): TemplateResult {
+    return renderToolbar(
+      {
+        tool: this.tool,
+        furnitureType: this.furnitureType,
+        canUndo: this.canUndo,
+        hasFurnitureSelection: this.selection?.kind === "furniture",
+        roomName: this.selectedRoomName()
+      },
+      {
+        onPickTool: (tool) => {
+          this.tool = tool;
+          this.drawingPoints = [];
+        },
+        onFinishRoom: () => this.finishDrawing(),
+        onPickFurnitureType: (type) => {
+          this.furnitureType = type;
+        },
+        onRotateFurniture: () => {
+          if (this.selection?.kind === "furniture") {
+            this.commit(rotateFurniture(this.doc, this.selection.floorId, this.selection.id, 15)[0]);
+          }
+        },
+        onUndo: () => this.undo()
+      }
+    );
+  }
+
+  private finishDrawing(): void {
+    const floorId = this.floorId;
+    if (!floorId) {
+      this.say("请先添加楼层。");
+      return;
+    }
+    const [next, error] = closeRoom(this.doc, floorId, this.drawingPoints);
+    if (error) {
+      this.say(error.code === "too_few_points" ? `至少 3 个点（当前 ${this.drawingPoints.length}）。` : "楼层不存在。");
+      return;
+    }
+    this.drawingPoints = [];
+    const roomId = next.floors.find((floor) => floor.id === floorId)?.rooms.slice(-1)[0]?.id;
+    if (!roomId) return;
+    this.commit(next);
+    this.selection = { kind: "room", floorId, id: roomId };
+    // 新房间没有名字：右侧名字框已聚焦，起名时若与 HA 区域同名会自动关联（见 onRenameRoom）
+    this.say("房间已闭合。在右侧给它起个名字，与 HA 区域同名会自动关联。");
+  }
+
+  /**
+   * 按房间名匹配 HA 区域（去空白、忽略大小写）。
+   * 返回匹配到的 area_id；没有房间名或对不上返回 null。
+   * 只做精确匹配：模糊匹配"主卧"↔"卧室"这类判断在真实家庭里经常出错，
+   * 错绑区域会让灯具统计与推荐全部跑偏，宁可让用户手选。
+   */
+  private matchAreaByName(roomName: string, excludeAreaId?: string): string | null {
+    const key = roomName.trim().toLowerCase();
+    if (!key) return null;
+    const hit = this.areas.find((area) => area.name.trim().toLowerCase() === key && area.id !== excludeAreaId);
+    return hit ? hit.id : null;
+  }
+
+  /**
+   * 给家具绑定/解绑 HA 实体。
+   *
+   * 走不可变文档操作（commit）：绑定关系要进撤销栈，
+   * 用户选错了能 Ctrl+Z 退回去，而不是被逼重新放一遍家具。
+   */
+  private bindEntity(furnitureId: string, entityId: string): void {
+    const floorId = this.floorId;
+    if (!floorId) return;
+    const floor = this.doc.floors.find((candidate) => candidate.id === floorId);
+    if (!floor) return;
+    const next = {
+      ...this.doc,
+      floors: this.doc.floors.map((candidate) =>
+        candidate.id !== floorId
+          ? candidate
+          : {
+              ...candidate,
+              furniture: (candidate.furniture ?? []).map((item) => {
+                if (item.id !== furnitureId) return item;
+                // entityId 为空 = 解绑：删掉字段而不是写空串，保持文档干净
+                const { entity: _drop, ...rest } = item;
+                return entityId ? { ...rest, entity: entityId } : rest;
+              })
+            }
+      )
+    };
+    this.commit(next);
+    this.say(entityId ? `已绑定 ${entityId}，可在户型图上直接控制。` : "已解除绑定。");
+  }
+
+  /**
+   * 设置家具的灯具类型。
+   *
+   * 空值表示"不是灯具"：这时候同时清掉 light 与 mountHeight，
+   * 否则残留的 light 会让它在 3D 里继续发光。
+   */
+  private pickLightKind(furnitureId: string, lightKind: string): void {
+    const floorId = this.floorId;
+    if (!floorId) return;
+    const next = {
+      ...this.doc,
+      floors: this.doc.floors.map((candidate) =>
+        candidate.id !== floorId
+          ? candidate
+          : {
+              ...candidate,
+              furniture: (candidate.furniture ?? []).map((item) => {
+                if (item.id !== furnitureId) return item;
+                const { light: _dropLight, mountHeight: _dropMount, ...rest } = item;
+                return lightKind ? { ...rest, light: lightKind } : rest;
+              })
+            }
+      )
+    };
+    this.commit(next);
+  }
+
+  /** 文档里已被家具绑定的实体 → 家具 id。用于阻止同一盏灯绑到两件家具上。 */
+  private selectedRoomAreaId(): string | null {
+    const selection = this.selection;
+    if (!selection || selection.kind !== "furniture") return null;
+    const floor = this.doc.floors.find((candidate) => candidate.id === selection.floorId) ?? this.floorDoc;
+    const furniture = (floor?.furniture ?? []).find((item) => item.id === selection.id);
+    if (!furniture) return null;
+    // 找到包含这件家具的房间：按 at 点做多边形包含判定
+    const room = (floor?.rooms ?? []).find((candidate) => pointInPolygon(furniture.at, candidate.points));
+    if (!room?.area) return null;
+    return this.areas.some((area) => area.id === room.area) ? room.area : null;
+  }
+
+  /**
+   * 一键匹配：给当前楼层所有未绑定的设备/灯具建议实体。
+   *
+   * 匹配规则在 domain/floorplan/matching.ts，偏严：同一房间有两盏同品类灯、
+   * 又没有名称线索时不猜。能自动绑的绑上，拿不准的留给用户手选。
+   */
+  private autoMatch(): void {
+    const floorId = this.activeFloorId;
+    const floor = this.floorDoc;
+    if (!floorId || !floor) return;
+    const entities = collectEntityOptions(
+      this.hass as unknown as { states?: Record<string, { attributes?: Record<string, unknown> }> } | undefined,
+      this.registry ?? undefined,
+      boundEntityMap(this.doc)
+    );
+    const taken = new Set(boundEntityMap(this.doc).keys());
+    const suggestions = suggestBindings(
+      floor.furniture ?? [],
+      (item) => {
+        const room = floor.rooms.find((candidate) => pointInPolygon(item.at, candidate.points));
+        return room?.area && this.areas.some((area) => area.id === room.area) ? room.area : null;
+      },
+      entities.map((entity) => ({ entityId: entity.entityId, name: entity.name, domain: entity.domain, areaId: entity.areaId })),
+      taken
+    );
+    if (suggestions.length === 0) {
+      // 把"为什么没匹配上"说清楚，否则用户会以为按钮坏了
+      const unbound = (floor.furniture ?? []).filter((item) => !item.entity && item.id);
+      const roomsWithoutArea = floor.rooms.filter((room) => !room.area || !this.areas.some((area) => area.id === room.area));
+      const parts: string[] = [];
+      if (unbound.length === 0) parts.push("当前楼层的设备都已绑定。");
+      else {
+        if (roomsWithoutArea.length > 0) parts.push(`${roomsWithoutArea.length} 个房间还没关联 HA 区域（先给房间起个与区域同名的名字即可自动关联）`);
+        const withArea = entities.filter((entity) => entity.areaId).length;
+        if (withArea === 0) parts.push("HA 里还没有分配到区域的实体");
+        else parts.push(`${unbound.length} 台未绑定设备与候选实体对不上：同一房间有多盏同类灯时不自动猜，请选中设备后手动选`);
+      }
+      this.say(`没有能自动匹配的设备。${parts.join("；")}。`);
+      return;
+    }
+    // 一次性写入所有建议，进一次撤销栈（用户不满意可以一键全部撤回）
+    let doc = this.doc;
+    for (const suggestion of suggestions) {
+      doc = {
+        ...doc,
+        floors: doc.floors.map((candidate) =>
+          candidate.id !== floorId
+            ? candidate
+            : {
+                ...candidate,
+                furniture: (candidate.furniture ?? []).map((item) =>
+                  item.id === suggestion.furnitureId ? { ...item, entity: suggestion.entityId } : item
+                )
+              }
+        )
+      };
+    }
+    this.commit(doc);
+    this.say(`已自动匹配 ${suggestions.length} 台设备。不确定的请在选中设备后手动选择。`);
+  }
+
+  private renderSide(): TemplateResult {
+    const floorId = this.floorId;
+    const floor = this.floorDoc;
+    return renderSidePanel(
+      {
+        doc: this.doc,
+        activeFloorId: this.activeFloorId,
+        floorRooms: floor?.rooms ?? [],
+        selection: this.selection,
+        image: this.image,
+        imageOpacity: this.imageOpacity,
+        calibrationPts: this.calibrationPts,
+        areas: this.areas,
+        analyzeCfg: this.analyzeCfg,
+        // ai_task.generate_data 是核心 helper 集成注册的服务，装没装提供者它都在；
+        // 真正能不能用看有没有 task.* 实体（Extended OpenAI Conversation / llama_cpp 只注册 conversation 实体）。
+        ...(() => {
+          const states = this.hass?.states ?? {};
+          const taskEntities = Object.keys(states)
+            .filter((entityId) => entityId.startsWith("task."))
+            .map((entityId) => ({
+              entityId,
+              name: String((states[entityId]?.attributes as Record<string, unknown> | undefined)?.friendly_name || entityId)
+            }));
+          return { hasAiTaskService: taskEntities.length > 0, taskEntities };
+        })(),
+        hasQueryImageService: Boolean(this.hass?.services?.extended_openai_conversation?.query_image),
+        haAiEntries: this.haAiEntries,
+        analyzeReady: missingAnalyzeFields(this.analyzeCfg) === null,
+        // 每次渲染重算实体列表：用户可能刚在别处建了实体，
+        // 一次性缓存住会让编辑器停在上次的状态。
+        // 带上 registry 与"已被别的家具绑走的实体"，推荐才能按房间分层、才能防止一灯多绑。
+        entities: collectEntityOptions(
+          this.hass as unknown as { states?: Record<string, { attributes?: Record<string, unknown> }> } | undefined,
+          this.registry ?? undefined,
+          boundEntityMap(this.doc)
+        ),
+        // 选中家具所在房间对应的 HA 区域：推荐"本房间的设备"靠它
+        roomAreaId: this.selectedRoomAreaId(),
+        areaNames: new Map(this.areas.map((area) => [area.id, area.name])),
+        message: this.message,
+        busy: this.busy
+      },
+      {
+        onBindEntity: (furnitureId, entityId) => this.bindEntity(furnitureId, entityId),
+        onPickLightKind: (furnitureId, lightKind) => this.pickLightKind(furnitureId, lightKind),
+        onImageChosen: (event) => void this.onImageChosen(event),
+        onAnalyzeChosen: (event) => void this.onAnalyzeChosen(event),
+        onAnalyzeMode: (mode) => this.switchAnalyzeMode(mode),
+        onAnalyzeField: (patch) => this.patchAnalyze(patch),
+        onImageOpacity: (value) => {
+          this.imageOpacity = value;
+        },
+        onStartCalibration: () => {
+          this.calibrationPts = [];
+          this.say("在图上点已知线段的两端。");
+        },
+        onConfirmCalibration: () => this.confirmCalibration(),
+        onJsonChosen: (event) => void this.onJsonChosen(event),
+        onSave: () => void this.saveToDashboard(),
+        onExportJson: () => this.exportJson(),
+        onGuideTool: (tool) => {
+          this.tool = tool;
+          this.drawingPoints = [];
+        },
+        onGuidePickBase: () => this.openBaseImagePicker(),
+        onGuidePickRoom: () => {
+          // 优先选第一个没关联区域的房间；都关联了就选第一个房间
+          const floor = this.floorDoc;
+          const target =
+            floor?.rooms.find((room) => !room.area) ?? floor?.rooms[0] ?? null;
+          if (target) {
+            this.selection = { kind: "room", floorId: this.floorId, id: target.id };
+            this.tool = "select";
+          }
+        },
+        onAutoMatch: () => this.autoMatch(),
+        onPickFloor: (id) => {
+          this.activeFloorId = id;
+          this.selection = null;
+        },
+        onAddFloor: () => {
+          const id = `f${this.doc.floors.length + 1}`;
+          this.commit(addFloor(this.doc, { id })[0]);
+          this.activeFloorId = id;
+        },
+        onDeleteFloor: () => {
+          if (!this.activeFloorId) return;
+          this.commit(deleteFloor(this.doc, this.activeFloorId)[0]);
+        },
+        onRenameRoom: (roomId, name) => {
+          // 改名时顺手按名字对一下区域：对上了就自动关联，省掉"改完名再去下拉里选一次"
+          const matched = this.matchAreaByName(name);
+          const current = (this.floorDoc?.rooms ?? []).find((room) => room.id === roomId);
+          const alreadyBound = Boolean(current?.area) && this.areas.some((area) => area.id === current?.area);
+          const patch: RoomPatch = matched && !alreadyBound ? { name, area: matched } : { name };
+          // 名字本身就是"阳台/露台/花园"的，顺手标成户外：立体图直接画栏杆。
+          // 只在名字命中时置 true、不反向清除——用户手动勾过的标记不能被改名抹掉。
+          const markedOutdoor = !current?.outdoor && /阳台|露台|天台|庭院|花园|院子|车库|门廊|檐廊|balcony|terrace|patio|garden|yard|garage|porch|deck/i.test(name.trim());
+          if (markedOutdoor) patch.outdoor = true;
+          this.commit(assignRoom(this.doc, floorId, roomId, patch)[0]);
+          if (matched && !alreadyBound) this.say(`已按名称关联到 HA 区域「${this.areas.find((area) => area.id === matched)?.name}」。`);
+          if (markedOutdoor) this.say(`「${name.trim()}」已标记为户外区域，立体图里画成栏杆。`);
+        },
+        onAssignArea: (roomId, area) => {
+          this.commit(assignRoom(this.doc, floorId, roomId, { area })[0]);
+        },
+        onLabelScale: (value) => {
+          // 1 是默认值：不落键，导出的 JSON 保持干净。
+          this.commit(value === 1 ? { ...this.doc, labelScale: undefined } : { ...this.doc, labelScale: value });
+        },
+        onLabelMode: (mode) => {
+          this.commit(
+            mode === "full"
+              ? { ...this.doc, labelMode: undefined }
+              : { ...this.doc, labelMode: mode === "name" ? "name" : "hidden" }
+          );
+        },
+        onSetRoomOutdoor: (roomId, outdoor) => {
+          this.commit(assignRoom(this.doc, floorId, roomId, { outdoor })[0]);
+        },
+        onDeleteSelection: () => this.deleteSelection()
+      }
+    );
+  }
+
+  override render(): TemplateResult {
+    return html`
+      <div class="editor-shell">
+        <div class="topbar">
+          <span class="title">户型编辑器${this.dirty ? html`<span class="dirty" title="有改动还没保存到仪表盘">● 未保存</span>` : nothing}</span>
+          ${this.renderToolbar()}
+        </div>
+        <div class="workspace">${this.renderCanvas()}${this.renderPreview3d()}${this.renderSide()}</div>
+      </div>
+    `;
+  }
+
+}
+
+/** 底图最长边上限：超过则压缩（AI 识别 dataURL 与存储体积都受益）。 */
+customElements.define(EDITOR_PANEL_TAG, LucoreFloorplanEditor);

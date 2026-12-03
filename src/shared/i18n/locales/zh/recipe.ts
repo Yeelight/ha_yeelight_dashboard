@@ -1,0 +1,28 @@
+import type { EN_RECIPE } from "../en/recipe";
+
+export const ZH_RECIPE: Record<keyof typeof EN_RECIPE, string> = {
+  "recipe.environment.air.subtitle":                                         "展示风扇、加湿器和空气质量读数。",
+  "recipe.environment.air.title":                                         "空气与风扇",
+  "recipe.environment.climate.subtitle":                                         "温控器和温湿度读数，可直达 HA 原生详情。",
+  "recipe.environment.climate.title":                                         "温控舒适",
+  "recipe.environment.energy.subtitle":                                         "突出电量、电网和能耗传感器。",
+  "recipe.environment.energy.title":                                         "能源汇总",
+  "recipe.environment.illuminance.subtitle":                                         "用于灯光自动化判断的光照强度。",
+  "recipe.environment.illuminance.title":                                         "照度读数",
+  "recipe.environment.power.subtitle":                                         "智能插座和电气读数，保留安全控制。",
+  "recipe.environment.power.title":                                         "电源负载",
+  "recipe.environment.summary.subtitle":                                         "按语义汇总天气、温控和传感器读数。",
+  "recipe.environment.summary.title":                                         "全屋环境",
+  "recipe.lighting.devices.subtitle":                                         "更密集的设备清单，保留安全操作和原生详情。",
+  "recipe.lighting.devices.title":                                         "灯光设备",
+  "recipe.lighting.overview.subtitle":                                         "优先展示当前最值得操作的灯光。",
+  "recipe.lighting.overview.title":                                         "活跃灯光",
+  "recipe.lighting.rooms.subtitle":                                         "按 HA Area 汇总房间灯光覆盖与异常。",
+  "recipe.lighting.rooms.title":                                         "按房间看灯光",
+  "recipe.lighting.status.subtitle":                                         "用紧凑列表快速查看状态并打开 HA 详情。",
+  "recipe.lighting.status.title":                                         "灯光状态",
+  "recipe.routines.panel_actions.subtitle":                                         "把常用动作放到一处，支持时可直接执行。",
+  "recipe.routines.panel_actions.title":                                         "快捷操作",
+  "recipe.routines.summary.subtitle":                                         "可打开原生详情，也可执行 HA 支持的场景、脚本和按钮。",
+  "recipe.routines.summary.title":                                         "场景与例程",
+} as const;

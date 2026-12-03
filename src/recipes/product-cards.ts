@@ -1,9 +1,9 @@
-import type { DashboardContext } from "../model/context";
-import type { DashboardCardKind } from "../cards/types";
+import type { DashboardContext } from "../domain/home/context";
+import type { DashboardCardKind } from "../features/cards/types";
 import type { LovelaceCardConfig } from "../types";
-import { gridOptionsForKind } from "../cards/grid-options";
-import { localize, type TranslationKey } from "../i18n";
-import { EN } from "../i18n/translations-en";
+import { gridOptionsForKind } from "../features/cards/grid-options";
+import { localize, type TranslationKey } from "../shared/i18n/index";
+import { EN } from "../shared/i18n/en";
 import { areaSummaries, cameraEntities, deviceEntities, domainEntities, mediaEntities, noteEntities, presenceEntities, routineEntities, securityEntities } from "./entity-groups";
 import {
   airSubtypeEntities,

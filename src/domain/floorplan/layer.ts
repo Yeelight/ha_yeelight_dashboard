@@ -1,0 +1,151 @@
+import type { AreaRegistryEntry } from "../../types";
+import type {
+  FloorplanDocFloor,
+  FloorplanDocument,
+  FloorplanFurnitureGeometry,
+  FloorplanGeometryLayer,
+  FloorplanPoint,
+  FloorplanRoomGeometry,
+  FloorplanWallFixture
+} from "./types";
+import { asFinite } from "./parse";
+import { furnitureCategory, isLightKey, lightCategory } from "./catalog";
+
+/** 门窗吸附到墙段的容差（米）：超过这个距离视为「没贴到墙上」。 */
+export const SNAP_TOLERANCE_M = 0.3;
+
+/**
+ * 户型文档 → 按层的几何模型：房间多边形与 bounds、门窗吸附到墙、家具透传。
+ *
+ * 吸附只在这里做一次，渲染卡与编辑器都消费同一份结果，
+ * 「编辑时看到的门位置」与「仪表盘画出来的门」因此永远一致。
+ */
+
+/** 点到线段最近距离与参数位置 t */
+function pointToSegment(p: FloorplanPoint, a: FloorplanPoint, b: FloorplanPoint): { dist: number; t: number } {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const lengthSq = dx * dx + dy * dy;
+  const t = lengthSq === 0 ? 0 : Math.min(Math.max(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lengthSq, 0), 1);
+  const cx = a[0] + t * dx;
+  const cy = a[1] + t * dy;
+  return { dist: Math.hypot(p[0] - cx, p[1] - cy), t };
+}
+
+type WallCandidate = { roomId: string; edgeIndex: number; dist: number; t: number };
+
+function snapToWall(
+  at: FloorplanPoint,
+  rooms: FloorplanRoomGeometry[]
+): { roomId: string; edgeIndex: number; offsetRatio: number } | null {
+  let best: WallCandidate | null = null;
+  for (const room of rooms) {
+    const { polygon } = room;
+    for (let edgeIndex = 0; edgeIndex < polygon.length; edgeIndex++) {
+      const a = polygon[edgeIndex];
+      const b = polygon[(edgeIndex + 1) % polygon.length];
+      const { dist, t } = pointToSegment(at, a, b);
+      if (dist > SNAP_TOLERANCE_M) continue;
+      if (!best || dist < best.dist) best = { roomId: room.roomId, edgeIndex, dist, t };
+    }
+  }
+  return best ? { roomId: best.roomId, edgeIndex: best.edgeIndex, offsetRatio: best.t } : null;
+}
+
+function matchHaFloor(
+  floor: FloorplanDocFloor,
+  haFloors: Array<Record<string, unknown>>
+): { id: string | null; name: string | null } {
+  const floorIdOf = (candidate: Record<string, unknown>): string | null =>
+    typeof candidate.floor_id === "string" && candidate.floor_id.length > 0 ? candidate.floor_id : null;
+  const levelOf = (candidate: Record<string, unknown>): number | null =>
+    asFinite(candidate.level) ? candidate.level : null;
+
+  const byId = haFloors.find((candidate) => floorIdOf(candidate) === floor.id);
+  if (byId) return { id: floor.id, name: typeof byId.name === "string" ? byId.name : null };
+  if (floor.level !== undefined) {
+    const byLevel = haFloors.find((candidate) => levelOf(candidate) === floor.level);
+    if (byLevel) {
+      const id = floorIdOf(byLevel);
+      return { id, name: typeof byLevel.name === "string" ? byLevel.name : null };
+    }
+  }
+  return { id: null, name: null };
+}
+
+/**
+ * 家具尺寸缺省值：优先取灯具目录（灯具的尺寸和家具不一样），
+ * 其次取家具目录，都没有就按 0.8×0.8 兜底。
+ */
+function defaultSizeFor(type: string): [number, number] {
+  const light = lightCategory(type);
+  if (light) return light.size;
+  return furnitureCategory(type).size;
+}
+
+/**
+ * 把 户型文档折成按层的几何模型：房间多边形/bounds、门窗墙吸附、家具透传。
+ * 楼层按 id → HA floor_id 优先、level 兜底匹配；都不匹配 haFloorId=null（纯几何层不丢弃）。
+ */
+export function buildFloorplanGeometry(
+  doc: FloorplanDocument | null,
+  areas: AreaRegistryEntry[],
+  haFloors: Array<Record<string, unknown>>
+): FloorplanGeometryLayer[] {
+  if (!doc) return [];
+  const areaIds = new Set(areas.map((area) => area.area_id));
+
+  return doc.floors.map((floor) => {
+    const ha = matchHaFloor(floor, haFloors);
+    const rooms: FloorplanRoomGeometry[] = floor.rooms.map((room) => {
+      const xs = room.points.map((p) => p[0]);
+      const ys = room.points.map((p) => p[1]);
+      return {
+        roomId: room.id,
+        name: room.name ?? null,
+        areaId: room.area !== undefined && areaIds.has(room.area) ? room.area : null,
+        outdoor: room.outdoor === true,
+        polygon: room.points,
+        bounds: { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) }
+      };
+    });
+    const doors: FloorplanWallFixture[] = (floor.doors ?? []).map((door) => ({
+      id: door.id ?? `door-${door.at[0]}-${door.at[1]}`,
+      at: door.at,
+      width: door.width,
+      ...(snapToWall(door.at, rooms) ?? { roomId: null, edgeIndex: null, offsetRatio: null })
+    }));
+    const windows = (floor.windows ?? []).map((win) => ({
+      id: win.id ?? `window-${win.at[0]}-${win.at[1]}`,
+      at: win.at,
+      width: win.width,
+      height: win.height ?? null,
+      sill: win.sill ?? null,
+      ...(snapToWall(win.at, rooms) ?? { roomId: null, edgeIndex: null, offsetRatio: null })
+    }));
+    const furniture: FloorplanFurnitureGeometry[] = (floor.furniture ?? []).map((item) => ({
+      id: item.id ?? `furniture-${item.at[0]}-${item.at[1]}`,
+      type: item.type,
+      name: item.name ?? null,
+      at: item.at,
+      rotation: item.rotation ?? 0,
+      // 尺寸缺省时用目录里的默认值：没有默认尺寸的话 3D 里就没法建模，
+      // 用户放了个沙发不填尺寸，整件家具直接消失，比尺寸不准更糟。
+      size: item.size ?? defaultSizeFor(item.type),
+      entityId: item.entity ?? null,
+      // 灯具子类型：显式写了 light 就用它，否则看 type 本身是不是灯具键
+      lightKind: item.light ?? (isLightKey(item.type) ? item.type : null),
+      mountHeight: item.mountHeight ?? null
+    }));
+    return {
+      docFloorId: floor.id,
+      haFloorId: ha.id,
+      haFloorName: ha.name,
+      rooms,
+      doors,
+      windows,
+      furniture
+    };
+  });
+}
+

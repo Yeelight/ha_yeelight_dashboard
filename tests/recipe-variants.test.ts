@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { YeelightDashboardStrategy } from "../src/strategy/dashboard-strategy";
+import { YeelightDashboardStrategy } from "../src/features/dashboard/strategy";
 import type { LovelaceCardConfig, LovelaceDashboardConfig } from "../src/types";
 import { entity, hass } from "./fixtures";
 

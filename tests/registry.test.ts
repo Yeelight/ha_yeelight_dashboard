@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildRegistryIndex } from "../src/model/registry";
+import { buildRegistryIndex } from "../src/domain/home/registry";
 import { entity, hass } from "./fixtures";
 
 describe("registry index", () => {

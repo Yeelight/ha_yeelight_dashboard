@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { entitySuggestion, stubConfig } from "../src/cards/card-defaults";
-import { DASHBOARD_CARD_DEFINITIONS } from "../src/cards/card-definitions";
-import { buildEntityOptions, defaultDomainForCard, isRecommendedEntityForCard, recommendedDomainsForCard } from "../src/cards/entity-picker";
+import { entitySuggestion, stubConfig } from "../src/features/cards/defaults";
+import { DASHBOARD_CARD_DEFINITIONS } from "../src/features/cards/definitions";
+import { buildEntityOptions, defaultDomainForCard, isRecommendedEntityForCard, recommendedDomainsForCard } from "../src/shared/ui/entity-picker";
 import { entity, hass } from "./fixtures";
 
 describe("subtype-aware entity recommendations", () => {

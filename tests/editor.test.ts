@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { EDITOR_TAG } from "../src/strategy/config";
+import { EDITOR_TAG } from "../src/features/dashboard/config";
 import { hass } from "./fixtures";
 import "../src/index";
 

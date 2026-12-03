@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CANVAS_VIEW_TAG } from "../src/views/canvas-view";
+import { CANVAS_VIEW_TAG } from "../src/features/dashboard/views/canvas-view";
 import { hass } from "./fixtures";
 import "../src/index";
 

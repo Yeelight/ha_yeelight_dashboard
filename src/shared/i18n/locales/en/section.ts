@@ -1,0 +1,16 @@
+export const EN_SECTION = {
+  "section.cameras":                           "Cameras & care",
+  "section.control":                           "Control",
+  "section.devices":                           "Devices & Rooms",
+  "section.environment":                           "Environment",
+  "section.health":                           "Health",
+  "section.home":                           "Home",
+  "section.lighting":                           "Lighting",
+  "section.media":                           "Media",
+  "section.native_controls":                           "Native controls",
+  "section.notes":                           "Notes & reminders",
+  "section.operations":                           "Operations",
+  "section.quick_actions":                           "Quick actions",
+  "section.routines":                           "Scenes & Routines",
+  "section.security_presence":                           "Security & presence",
+} as const;

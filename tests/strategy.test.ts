@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { YeelightDashboardStrategy } from "../src/strategy/dashboard-strategy";
+import { YeelightDashboardStrategy } from "../src/features/dashboard/strategy";
 import type { LovelaceCardConfig } from "../src/types";
 import { hass, entity } from "./fixtures";
 
@@ -8,6 +8,7 @@ describe("dashboard strategy", () => {
   it("generates HA sections from registry and hass states", async () => {
     const ha = hass(
       {
+        "input_boolean.yl_setup_done": entity("input_boolean.yl_setup_done", "on"),
         "light.ceiling": entity("light.ceiling", "on"),
         "cover.curtain": entity("cover.curtain", "open"),
         "vacuum.cleaner": entity("vacuum.cleaner", "docked"),
@@ -27,15 +28,18 @@ describe("dashboard strategy", () => {
       }
     );
     const dashboard = await YeelightDashboardStrategy.generate({}, ha);
-    expect(dashboard.views.map((view) => view.title)).toEqual(["总览", "灯光", "设备", "场景", "健康"]);
+    expect(dashboard.views.map((view) => view.title)).toEqual(["总览", "灯光", "设备", "场景", "健康", "户型图"]);
     expect(dashboard.views.map((view) => view.path)).toEqual([
       "overview",
       "lighting",
       "areas",
       "scenes",
-      "health"
+      "health",
+      "floorplan"
     ]);
-    expect(dashboard.views.every((view) => view.type === "sections")).toBe(true);
+    // 户型图走 panel 视图：sections 的单列被 HA 锁在约 500px，整块画布撑不开。
+    expect(dashboard.views.filter((view) => view.type === "sections")).toHaveLength(5);
+    expect(dashboard.views.find((view) => view.path === "floorplan")?.type).toBe("panel");
     const overviewSections = dashboard.views[0].sections || [];
     const overviewCards = overviewSections.flatMap((section) => section.cards);
     expect(overviewSections.map((section) => section.title)).toEqual(["家庭", "控制", "运营"]);
@@ -75,8 +79,13 @@ describe("dashboard strategy", () => {
     expect(JSON.stringify(dashboard)).not.toContain("config/www/yeelight");
   });
 
-  it("shows actionable setup guidance when no scoped entities exist", async () => {
-    const ha = hass({}, { areas: [], devices: [], entities: [] });
+  it("shows actionable setup guidance when setup is done but no scoped entities exist", async () => {
+    // 向导已完成（yl_setup_done=on）却仍没有实体：回落到 markdown 空态说明。
+    // 向导未完成时由 onboarding recipe 承担引导，见 tests/onboarding.test.ts。
+    const ha = hass(
+      { "input_boolean.yl_setup_done": entity("input_boolean.yl_setup_done", "on") },
+      { areas: [], devices: [], entities: [] }
+    );
     const dashboard = await YeelightDashboardStrategy.generate({}, ha);
     const overview = dashboard.views.find((view) => view.path === "overview")!;
     expect(overview.sections).toHaveLength(1);
@@ -92,6 +101,7 @@ describe("dashboard strategy", () => {
   it("generates HA custom canvas views with card view_layout when requested", async () => {
     const ha = hass(
       {
+        "input_boolean.yl_setup_done": entity("input_boolean.yl_setup_done", "on"),
         "light.ceiling": entity("light.ceiling", "on"),
         "scene.movie": entity("scene.movie")
       },

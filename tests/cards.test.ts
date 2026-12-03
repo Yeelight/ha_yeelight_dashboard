@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
 import "../src/index";
-import { buildEntityOptions, filterEntityOptions } from "../src/cards/entity-picker";
+import { buildEntityOptions, filterEntityOptions } from "../src/shared/ui/entity-picker";
 import { entity, hass, type ServiceCall } from "./fixtures";
 
 describe("internal cards", () => {
