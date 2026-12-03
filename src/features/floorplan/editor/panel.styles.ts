@@ -7,7 +7,7 @@ export const floorplanEditorStyles = css`
 .topbar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--divider-color, #e0e0e0); flex-wrap: wrap; }
 .title { font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
 .dirty { font-size: 11px; font-weight: 500; color: var(--accent-color, #ff9800); }
-.topbar button, .side button { padding: 4px 12px; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 6px; background: var(--card-background-color, #fff); color: inherit; cursor: pointer; font-size: 13px; }
+.topbar button, .side button { min-height: 32px; padding: 6px 14px; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 6px; background: var(--card-background-color, #fff); color: inherit; cursor: pointer; font-size: 13px; }
 /* 选中态只描边 + 2px 底条：填充色留给唯一的 CTA（AI 识别 / 一键匹配），不然页面上全是实心按钮分不清主次 */
 .topbar button.active { border-color: var(--primary-color, #03a9f4); color: var(--primary-color, #03a9f4); box-shadow: inset 0 -2px 0 var(--primary-color, #03a9f4); background: color-mix(in srgb, var(--primary-color, #03a9f4) 8%, var(--card-background-color, #fff)); font-weight: 600; }
 .topbar button kbd { margin-left: 6px; padding: 0 5px; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 4px; font-size: 10px; line-height: 16px; color: var(--secondary-text-color, #5f6368); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -25,7 +25,7 @@ export const floorplanEditorStyles = css`
 .canvas-wrap.is-drawing .floorplan-canvas { cursor: crosshair; }
 /* 画布左下缩放胶囊：和 Figma / excalidraw 一个位置，手不用离开画布 */
 .zoom-pill { position: absolute; left: 12px; bottom: 12px; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 999px; background: var(--card-background-color, #fff); box-shadow: 0 2px 10px rgb(0 0 0 / 0.08); font-size: 12px; }
-.zoom-pill button { min-width: 26px; height: 24px; padding: 0 8px; border: none; border-radius: 999px; background: transparent; color: var(--primary-text-color, #212121); cursor: pointer; font-size: 12px; font-variant-numeric: tabular-nums; }
+.zoom-pill button { min-width: 32px; height: 28px; padding: 0 9px; border: none; border-radius: 999px; background: transparent; color: var(--primary-text-color, #212121); cursor: pointer; font-size: 12px; font-variant-numeric: tabular-nums; }
 .zoom-pill button:hover { background: var(--secondary-background-color, #f2f3f4); }
 .zoom-pill .zoom-value { min-width: 48px; font-weight: 600; }
 /* 画布左上：当前工具的一句话提示 */
