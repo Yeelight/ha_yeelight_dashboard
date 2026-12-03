@@ -54,6 +54,7 @@ import { loadFloorplanDocument, resetFloorplanDocumentCache } from "../../../dom
 import { pointInPolygon } from "../../../domain/floorplan/geometry";
 import { nameSimilarity, suggestBindings } from "../../../domain/floorplan/matching";
 import { buildRegistryIndex, loadRegistry } from "../../../domain/home/registry";
+import { resolveBoundEntity, type BoundEntityState, type HassLike } from "../../../domain/floorplan/entities";
 import { floorplanEditorStyles } from "./panel.styles";
 import { fileToDataUrl, imageNaturalSize, needsResize, shrinkDataUrl } from "./image-import";
 import { renderEditorCanvas, type FixtureHandle, type LabelScales, type PlacePreview } from "./canvas-render";
@@ -81,7 +82,7 @@ import {
   type CanvasView,
   type PixelSize
 } from "./view";
-import { renderPreview3dModal, type Preview3dModalState } from "./preview-3d-modal";
+import { renderPreview3dModal, type Preview3dModalState, type Preview3dRoomLight } from "./preview-3d-modal";
 import { guideProgress, renderSidePanel, type SheetTab } from "./side-render";
 import { collectEntityOptions } from "./fixture-group";
 import { renderToolbar } from "./toolbar-render";
@@ -1943,10 +1944,13 @@ export class LucoreFloorplanEditor extends LitElement {
 
   /** 3D 预览弹窗：真实 WebGL 场景，拖拽旋转 / 滚轮缩放 / 点击拾取选中家具。 */
   private renderPreview3dModal(): TemplateResult {
+    const layer = this.geometryLayer() ?? null;
     const state: Preview3dModalState = {
       open: this.preview3d,
-      layer: this.geometryLayer() ?? null,
+      layer,
       litRoomIds: this.litRoomIds(),
+      boundStates: layer ? this.boundStatesFor(layer) : null,
+      roomLights: layer ? this.roomLightsFor(layer) : null,
       yaw: this.previewYaw,
       pitch: this.previewPitch,
       zoom: this.previewZoom,
@@ -1975,6 +1979,10 @@ export class LucoreFloorplanEditor extends LitElement {
         this.previewLabels = true;
         this.applyPreviewPreset("iso");
       },
+      onPreset: (preset) => {
+        // 预设只改朝向：缩放是用户自己滚出来的，切个视角不该顺手把它清掉
+        this.applyPreviewPreset(preset);
+      },
       onPickFurniture: (id) => {
         const floorId = this.floorId;
         if (!floorId) return;
@@ -1992,16 +2000,64 @@ export class LucoreFloorplanEditor extends LitElement {
     const layer = this.geometryLayer();
     if (!layer) return lit;
     for (const room of layer.rooms) {
-      const furnitures = layer.furniture.filter(
-        (item) => item.entityId && room.areaId && this.selectedRoomAreaIdOf(room.roomId) === room.areaId
-      );
-      if (furnitures.some((item) => this.hass?.states?.[item.entityId!]?.state === "on")) lit.add(room.roomId);
+      if (this.roomLightsOf(layer, room).on > 0) lit.add(room.roomId);
     }
     return lit;
   }
 
-  private selectedRoomAreaIdOf(roomId: string): string | null {
-    return (this.floorDoc?.rooms ?? []).find((room) => room.id === roomId)?.area ?? null;
+  /**
+   * 房间里的灯：按"家具位置落在房间多边形内"归属。
+   *
+   * 这里原先的判断是 `selectedRoomAreaIdOf(room.roomId) === room.areaId`，
+   * 两个值来自同一个房间对象，恒等 —— 等于没过滤，任何一盏灯开着就会
+   * 把所有关联了区域房间都点成"亮灯"。改成按几何归属。
+   */
+  private roomLightsOf(
+    layer: FloorplanGeometryLayer,
+    room: FloorplanGeometryLayer["rooms"][number]
+  ): Preview3dRoomLight {
+    const hass = this.hass as unknown as HassLike | undefined;
+    const states: BoundEntityState[] = [];
+    for (const item of layer.furniture) {
+      if (!item.entityId || !pointInPolygon(item.at, room.polygon)) continue;
+      const state = resolveBoundEntity(hass, item.entityId);
+      if (state && state.domain === "light" && state.available) states.push(state);
+    }
+    if (states.length === 0) return { on: 0, brightness: 0, colorTempKelvin: null };
+    const onStates = states.filter((state) => state.on);
+    const brightness =
+      onStates.length === 0
+        ? 0
+        : onStates.reduce((sum, state) => sum + (state.brightness ?? 255), 0) / onStates.length;
+    // 色温取亮着的灯的中位数：混色温房间里单取第一盏会很偏
+    const kelvins = onStates
+      .map((state) => state.colorTempKelvin)
+      .filter((value): value is number => typeof value === "number" && Number.isFinite(value))
+      .sort((left, right) => left - right);
+    return {
+      on: onStates.length,
+      brightness,
+      colorTempKelvin: kelvins.length > 0 ? kelvins[Math.floor(kelvins.length / 2)] : null
+    };
+  }
+
+  /** 家具 id → 绑定实体实时状态；与仪表盘户型卡同口径（只收有绑定的家具）。 */
+  private boundStatesFor(layer: FloorplanGeometryLayer): Map<string, BoundEntityState> {
+    const result = new Map<string, BoundEntityState>();
+    const hass = this.hass as unknown as HassLike | undefined;
+    for (const item of layer.furniture) {
+      if (!item.entityId) continue;
+      const state = resolveBoundEntity(hass, item.entityId);
+      if (state) result.set(item.id, state);
+    }
+    return result;
+  }
+
+  /** 房间 id → 照明参数，供 3D 弹窗打点光源。 */
+  private roomLightsFor(layer: FloorplanGeometryLayer): Map<string, Preview3dRoomLight> {
+    const result = new Map<string, Preview3dRoomLight>();
+    for (const room of layer.rooms) result.set(room.roomId, this.roomLightsOf(layer, room));
+    return result;
   }
 
   private canvasHint(): string | null {

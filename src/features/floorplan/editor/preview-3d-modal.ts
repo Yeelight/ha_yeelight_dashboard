@@ -4,9 +4,18 @@
 // 为什么不再用原来的 SVG 等轴测：那个只有两个滑块（视角/俯仰），
 // 鼠标在图上怎么拖都没反应，观感也是"灰盒子"——和仪表盘 3D 卡完全两套东西。
 // 这里直接复用 scene-3d 的材质、光照、程序化家具模型，编辑器里看到的就是仪表盘效果。
+//
+// 与仪表盘户型卡的差距只剩"喂什么数据"这一层（都在 draw() 里对齐）：
+// 绑定实体状态 boundStates、房间照明 roomLights、以及立挺/实体签名进缓存键。
+// 以前这四样都没传，同一份 scene-3d 在这里渲出来就是无灯无暖光的灰模。
 import { css, html, LitElement, type PropertyValues, type TemplateResult } from "lit";
 
+import type { BoundEntityState } from "../../../domain/floorplan/entities";
+import type { IsoViewPreset } from "../../../domain/floorplan/projection";
 import type { FloorplanGeometryLayer } from "../../../domain/floorplan/types";
+
+/** 一个房间在 3D 里的照明参数：由 panel 按绑定灯的真实状态聚合，渲染层只管打光。 */
+export type Preview3dRoomLight = { on: number; brightness: number; colorTempKelvin: number | null };
 
 /** 弹窗对外状态：由 panel 持有，避免每次开关都重建场景。 */
 export type Preview3dModalState = {
@@ -22,6 +31,15 @@ export type Preview3dModalState = {
   cutaway: boolean;
   /** 显示房名 */
   labels: boolean;
+  /**
+   * 家具 id → 绑定实体实时状态。
+   *
+   * 仪表盘户型卡一直传它，预览弹窗以前传 null，结果同一盏灯在仪表盘里
+   * 灯罩是暖亮的、在预览里始终是块灰模——用户会以为预览坏了。
+   */
+  boundStates: Map<string, BoundEntityState> | null;
+  /** 房间 id → 照明参数；和 boundStates 一样，来自真实实体状态而不是估算。 */
+  roomLights: Map<string, Preview3dRoomLight> | null;
 };
 
 export type Preview3dModalHandlers = {
@@ -30,6 +48,8 @@ export type Preview3dModalHandlers = {
   onToggleCutaway: () => void;
   onToggleLabels: () => void;
   onReset: () => void;
+  /** 视角预设：与仪表盘户型卡同一套 iso / top / elevation */
+  onPreset: (preset: IsoViewPreset) => void;
   /** 在 3D 里点中家具：回传给编辑器选中它 */
   onPickFurniture: (id: string) => void;
 };
@@ -86,6 +106,11 @@ export class LucoreFloorplanPreview3d extends LitElement {
     header button:hover { border-color: var(--primary-color, #ffc56d); color: var(--primary-color, #ffc56d); }
     header button.on { border-color: var(--primary-color, #ffc56d); color: var(--primary-color, #ffc56d); background: color-mix(in srgb, var(--primary-color, #ffc56d) 12%, transparent); }
     header button:focus-visible { outline: 2px solid var(--accent-color, #4da3ff); outline-offset: 2px; }
+    /* 视角预设并成一组：三个按钮描边相接，读作"一个控件的三个档"而不是三个独立开关 */
+    .presets { display: flex; }
+    .presets button { border-radius: 0; margin-left: -1px; padding: 0 10px; }
+    .presets button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+    .presets button:last-child { border-radius: 0 8px 8px 0; }
     .body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
     canvas { flex: 1 1 auto; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
     canvas.dragging { cursor: grabbing; }
@@ -118,6 +143,7 @@ export class LucoreFloorplanPreview3d extends LitElement {
   private canvas: HTMLCanvasElement | null = null;
   private context: import("../components/scene-3d").Scene3dContext | null = null;
   private group: { key: string; group: import("three").Group; dispose: () => void } | null = null;
+  private lightsKey = "";
   private module: typeof import("../components/scene-3d") | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private frame = 0;
@@ -138,6 +164,11 @@ export class LucoreFloorplanPreview3d extends LitElement {
           <header>
             <h2>3D 预览</h2>
             <span class="spacer"></span>
+            <div class="presets">
+              <button @click=${() => this.handlers?.onPreset("iso")}>立体</button>
+              <button @click=${() => this.handlers?.onPreset("top")}>俯视</button>
+              <button @click=${() => this.handlers?.onPreset("elevation")}>平视</button>
+            </div>
             <button class=${state?.cutaway ? "on" : ""} @click=${() => this.handlers?.onToggleCutaway()}>
               <ha-icon icon="mdi:wall"></ha-icon>矮墙
             </button>
@@ -145,7 +176,7 @@ export class LucoreFloorplanPreview3d extends LitElement {
               <ha-icon icon="mdi:label-outline"></ha-icon>房名
             </button>
             <button @click=${() => this.handlers?.onReset()}>
-              <ha-icon icon="mdi:image-filter-center-focus"></ha-icon>复位视角
+              <ha-icon icon="mdi:image-filter-center-focus"></ha-icon>复位
             </button>
             <button @click=${() => this.handlers?.onClose()}>
               <ha-icon icon="mdi:close"></ha-icon>关闭
@@ -238,10 +269,20 @@ export class LucoreFloorplanPreview3d extends LitElement {
       }
     }
     const context = this.context;
-    // 矮墙开关直接改剖切高度语义：buildFloorGroup 内部按 CUT_WALL_HEIGHT_M 建墙，
-    // 这里用"要不要高墙"换个说法——关了矮墙就按全高 2.6m 的俯视看，
-    // 用 pitch 高于 55° 的形态表达（此时不画立挺，视觉上就是无墙平面）。
-    const height = state.cutaway ? mod.CUT_WALL_HEIGHT_M : 2.6;
+    // 矮墙 / 全高是"墙建多高"的差别，不是"把建好的墙拉高"。
+    // 以前用 mesh.scale.y 整体拉伸，墙变高的同时家具门窗灯具一起被拉长，
+    // 椅子变凳子、门变竖条；改成把高度传进 buildFloorGroup 参与建几何。
+    const wallHeight = state.cutaway ? mod.CUT_WALL_HEIGHT_M : mod.FULL_WALL_HEIGHT_M;
+    // 立挺只在低角度画（<55°），跨过阈值时 group 必须重建，否则拖俯仰时门窗包边不出现
+    const jambMode = state.pitch < 55 ? "jamb" : "flat";
+    // 绑定实体的状态进 key：灯从关到开，灯罩要变亮，不重建就只剩地面变色
+    const boundStates = state.boundStates;
+    const entitySig = boundStates
+      ? [...boundStates.values()]
+          .map((entry) => `${entry.entityId}:${entry.on ? 1 : 0}:${entry.brightness ?? -1}:${entry.hex}`)
+          .sort()
+          .join(",")
+      : "";
     const key = [
       layer.docFloorId,
       layer.rooms.length,
@@ -252,6 +293,8 @@ export class LucoreFloorplanPreview3d extends LitElement {
       Math.round(state.pitch),
       state.cutaway ? 1 : 0,
       state.labels ? 1 : 0,
+      jambMode,
+      entitySig,
       [...state.litRoomIds].sort().join(",")
     ].join("|");
     if (!this.group || this.group.key !== key) {
@@ -268,28 +311,34 @@ export class LucoreFloorplanPreview3d extends LitElement {
         state.litRoomIds,
         labels,
         state.yaw,
-        null,
-        state.pitch
+        boundStates,
+        state.pitch,
+        wallHeight
       );
-      // 矮墙：把墙体的高度统一压到目标值（全高模式下不需要处理）
-      if (!state.cutaway) {
-        group.traverse((child) => {
-          const mesh = child as unknown as { scale?: { y: number } };
-          if (mesh.scale) mesh.scale.y = Math.max(1, height / mod.CUT_WALL_HEIGHT_M);
-        });
-      }
       context.scene.add(group);
       this.group = { key, group, dispose: () => mod.disposeObject3D(group) };
     }
+
+    // 房间点光源：和仪表盘户型卡一样按真实灯态打光。
+    // lightKey 带上 group 的 key（视距/墙高变了光源高度也得跟着变）。
+    const lightInfo = state.roomLights;
+    const lightKey = `${key}|${wallHeight}`;
+    if (this.lightsKey !== lightKey) {
+      context.lights.clear();
+      if (lightInfo) context.lights.add(mod.buildRoomLights(layer, lightInfo, wallHeight));
+      this.lightsKey = lightKey;
+    }
+
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(1, Math.round(rect.width));
     const heightPx = Math.max(1, Math.round(rect.height));
     context.renderer.setSize(width, heightPx, false);
-    mod.positionCamera(context.camera, layer, state.yaw, state.pitch, width / heightPx);
-    // 滚轮缩放：把相机沿视线推到目标点的远近，不改朝向
+    mod.positionCamera(context.camera, layer, state.yaw, state.pitch, width / heightPx, wallHeight);
+    // 滚轮缩放：把相机沿视线推到目标点的远近，不改朝向。
+    // 目标高度跟着墙高走，否则全高模式下镜头对着墙根推拉，画面会飘出画外。
     if (state.zoom !== 1) {
       const camera = context.camera;
-      const target = { x: 0, y: mod.CUT_WALL_HEIGHT_M * 0.35, z: 0 };
+      const target = { x: 0, y: wallHeight * 0.35, z: 0 };
       camera.position.set(
         target.x + (camera.position.x - target.x) * state.zoom,
         target.y + (camera.position.y - target.y) * state.zoom,

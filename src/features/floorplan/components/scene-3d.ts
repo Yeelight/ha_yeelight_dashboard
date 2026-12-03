@@ -9,6 +9,7 @@
 // 宿主组件（geometry-card）管 canvas 创建、resize、动画帧。
 import {
   AmbientLight,
+  HemisphereLight,
   CylinderGeometry,
   CircleGeometry,
   BoxGeometry,
@@ -63,9 +64,31 @@ import { buildModel } from "./model-registry";
  * 抬到 1.6m 能包住绝大多数家具，同时留着 45° 俯视时仍能看进去。
  */
 export const CUT_WALL_HEIGHT_M = 1.6;
+/**
+ * 不剖切时的整层墙高（米）。
+ *
+ * 2.7m 是住宅净高的常见值。这个模式存在的意义是"站在屋外看这栋房子"，
+ * 墙顶要盖过门洞（2.05m）和窗顶，否则看起来还是被削平的一圈矮栏。
+ */
+export const FULL_WALL_HEIGHT_M = 2.7;
+/** 房名牌浮在剖切墙顶之上的高度（米）。相机取景要把这段算进画面。 */
+const LABEL_LIFT_M = 0.16;
 /** 近墙剖切到最透时的墙面 / 端面不透明度。 */
-const NEAR_WALL_FACE_OPACITY = 0.22;
-const NEAR_WALL_END_OPACITY = 0.55;
+/**
+ * 近墙剖切的不透明度：按舞台底色分两套。
+ *
+ * 半透明墙的最终颜色是 `墙色 × opacity + 背景 × (1-opacity)`。
+ * 浅色舞台（仪表盘卡片，背景接近白）上 0.22 足够——透出来的仍是浅色，
+ * 墙读作"玻璃"；同样的 0.22 放到深色舞台（编辑器 3D 弹窗，#262a32）
+ * 上，透出来的是深灰，四面近墙变成一圈发黑的玻璃板，整个户型像被烟熏过。
+ *
+ * 所以深底要把不透明度提到 0.72：既能让视线看进屋里（0.28 的透光仍然够读
+ * 家具轮廓），墙本身又保留实体感。这是"同一份几何喂两种舞台"必须付的账。
+ */
+const NEAR_WALL_FACE_OPACITY_LIGHT = 0.22;
+const NEAR_WALL_FACE_OPACITY_DARK = 0.72;
+const NEAR_WALL_END_OPACITY_LIGHT = 0.55;
+const NEAR_WALL_END_OPACITY_DARK = 0.82;
 
 /**
  * 家具高度（米）的兜底表。
@@ -463,10 +486,26 @@ export function buildFloorGroup(
    * 俯仰角（度）。90 = 正俯视。低角度时看得到门洞/窗洞的侧壁，
    * 需要立挺包边；俯视时立挺只会在浅色墙上留一条条短竖线。按角度决定画不画。
    */
-  pitchDeg = 45
+  pitchDeg = 45,
+  /**
+   * 墙画多高（米）。默认剖切高度；传整层全高就得到"没有剖切"的完整房间。
+   *
+   * 为什么作为参数而不是事后缩放：3D 预览里曾用 `mesh.scale.y = 2.6/1.6`
+   * 把整组拉伸，墙变高的同时把家具、门窗、灯具一起拉长了 1.6 倍——
+   * 椅子变凳子、门变竖条。墙高必须参与建几何，不能事后缩放。
+   * 门洞 2.05m / 窗台高这些绝对尺寸也跟着走：墙不低于洞口时洞口才成立。
+   */
+  wallHeightM: number = CUT_WALL_HEIGHT_M
 ): Group {
   const group = new Group();
+  // 全高模式下不能用"墙顶"当地板/贴图的参考平面，统一走这个局部量
+  const wallH = Math.max(0.4, wallHeightM);
   const center = layerCenter(layer);
+  const extent = layerSize(layer);
+  // 近墙剖切强度按舞台明暗二选一（见 NEAR_WALL_FACE_OPACITY_* 的注释）
+  const darkStage = relativeLuminance(palette.background) < 0.4;
+  const nearFaceOpacity = darkStage ? NEAR_WALL_FACE_OPACITY_DARK : NEAR_WALL_FACE_OPACITY_LIGHT;
+  const nearEndOpacity = darkStage ? NEAR_WALL_END_OPACITY_DARK : NEAR_WALL_END_OPACITY_LIGHT;
   // 低于 55° 时视角已经"进到屋里"，立挺是门/窗的语言；高于 55° 是看平面，立挺只剩干扰
   const showJambs = pitchDeg < 55;
 
@@ -539,6 +578,16 @@ export function buildFloorGroup(
     normalScale: new Vector2(0.35, 0.35),
     color: new Color("#b6b2a8").clone().lerp(new Color(palette.floor).clone(), 0.18),
     roughness: 0.92,
+    metalness: 0
+  });
+  // 楼板：比室内地板暗、比舞台亮，读作"地板下面那层结构板"。
+  // 不用纯色深灰——那会在木地板缝隙里露出黑缝，像砖墙倒了。
+  const siteSlabMaterial = new MeshStandardMaterial({
+    map: floorTexture,
+    normalMap: floorNormalMap(),
+    normalScale: new Vector2(0.35, 0.35),
+    color: new Color(floorTint.getHexString()).multiplyScalar(0.62),
+    roughness: 0.96,
     metalness: 0
   });
   // 户外栏杆：深色金属扶手与立柱 + 透明玻璃栏板
@@ -745,7 +794,7 @@ export function buildFloorGroup(
           at: atPoint(door.offsetRatio ?? 0.5),
           width: door.width,
           sill: 0,
-          top: Math.min(CUT_WALL_HEIGHT_M, 2.05)
+          top: Math.min(wallH, 2.05)
         });
       }
       for (const win of layer.windows) {
@@ -755,7 +804,7 @@ export function buildFloorGroup(
           at: atPoint(win.offsetRatio ?? 0.5),
           width: win.width,
           sill,
-          top: Math.min(CUT_WALL_HEIGHT_M, sill + (win.height ?? 1.4))
+          top: Math.min(wallH, sill + (win.height ?? 1.4))
         });
       }
     }
@@ -800,6 +849,20 @@ export function buildFloorGroup(
       place(post, point[0], RAILING_HEIGHT_M / 2, point[1]);
     }
   };
+
+  // 楼板：房间多边形之外、外轮廓之内的区域（过道、门厅、以及户型本身
+  // 没有画成房间的连通段）此前是完全露底的——从斜上方看就是一块块黑窟窿。
+  // 铺一张比外轮廓各大 2% 的薄板，压在房间地面之下 1cm，
+  // 让"没画房间的地方"读作地板延伸，而不是缺了一块。
+  {
+    const site = new Mesh(
+      new BoxGeometry(extent.width * 1.04, 0.04, extent.depth * 1.04),
+      siteSlabMaterial
+    );
+    site.position.set(0, -0.021, 0);
+    site.receiveShadow = true;
+    group.add(site);
+  }
 
   for (const room of layer.rooms) {
     // 房间中心的世界坐标：判断外法向时用，必须与 midX/midY 同一坐标系
@@ -864,17 +927,17 @@ export function buildFloorGroup(
         const from = Math.max(0, Math.min(length, opening.start));
         const to = Math.max(0, Math.min(length, opening.end));
         if (to <= cursor) continue;
-        if (from > cursor) segments.push({ from: cursor, to: from, bottom: 0, top: CUT_WALL_HEIGHT_M });
+        if (from > cursor) segments.push({ from: cursor, to: from, bottom: 0, top: wallH });
         // 洞口范围内只保留窗台（下）与过梁（上）两段墙，中间必须真的空出来。
         if (opening.sill > 0.001) {
-          segments.push({ from: Math.max(from, cursor), to, bottom: 0, top: Math.min(CUT_WALL_HEIGHT_M, opening.sill) });
+          segments.push({ from: Math.max(from, cursor), to, bottom: 0, top: Math.min(wallH, opening.sill) });
         }
-        if (opening.top < CUT_WALL_HEIGHT_M - 0.001) {
-          segments.push({ from: Math.max(from, cursor), to, bottom: opening.top, top: CUT_WALL_HEIGHT_M });
+        if (opening.top < wallH - 0.001) {
+          segments.push({ from: Math.max(from, cursor), to, bottom: opening.top, top: wallH });
         }
         cursor = to;
       }
-      if (cursor < length) segments.push({ from: cursor, to: length, bottom: 0, top: CUT_WALL_HEIGHT_M });
+      if (cursor < length) segments.push({ from: cursor, to: length, bottom: 0, top: wallH });
 
       // 判断这面墙是不是"挡在相机和房间之间"。
       //
@@ -913,9 +976,9 @@ export function buildFloorGroup(
       const cut = Math.min(1, Math.max(0, (facing - 0.05) / 0.6));
       const fade = cut * cut * (3 - 2 * cut);
       const faceMaterial =
-        fade > 0.01 ? cutawayVariant(wallMaterial, 1 - (1 - NEAR_WALL_FACE_OPACITY) * fade) : wallMaterial;
+        fade > 0.01 ? cutawayVariant(wallMaterial, 1 - (1 - nearFaceOpacity) * fade) : wallMaterial;
       const endMaterial =
-        fade > 0.01 ? cutawayVariant(wallEndMaterial, 1 - (1 - NEAR_WALL_END_OPACITY) * fade) : wallEndMaterial;
+        fade > 0.01 ? cutawayVariant(wallEndMaterial, 1 - (1 - nearEndOpacity) * fade) : wallEndMaterial;
 
       for (const segment of segments) {
         // 段与段之间让出 1mm 重叠。
@@ -997,7 +1060,7 @@ export function buildFloorGroup(
         new BoxGeometry(edgeLength + WALL_THICKNESS_M, 0.02, WALL_THICKNESS_M * 1.1),
         wallCapMaterial
       );
-      cap.position.set((ax + bx) / 2, CUT_WALL_HEIGHT_M + 0.01, (az + bz) / 2);
+      cap.position.set((ax + bx) / 2, wallH + 0.01, (az + bz) / 2);
       cap.rotation.y = -Math.atan2(bz - az, bx - ax);
       cap.castShadow = false;
       cap.receiveShadow = false;
@@ -1028,7 +1091,7 @@ export function buildFloorGroup(
       const edge = edgePlacement(poly, win.edgeIndex ?? 0, win.offsetRatio ?? 0.5, center);
       if (!edge) continue;
       const sill = win.sill ?? 0.9;
-      const top = Math.min(CUT_WALL_HEIGHT_M, sill + (win.height ?? 1.4));
+      const top = Math.min(wallH, sill + (win.height ?? 1.4));
       const glassHeight = Math.max(0.2, top - sill);
       if (glassHeight <= 0.05) continue;
       const glass = new Mesh(new BoxGeometry(win.width, glassHeight, 0.02), windowMaterial);
@@ -1064,7 +1127,7 @@ export function buildFloorGroup(
       if (door.roomId !== room.roomId) continue;
       const edge = edgePlacement(poly, door.edgeIndex ?? 0, door.offsetRatio ?? 0.5, center);
       if (!edge) continue;
-      const doorHeight = Math.min(CUT_WALL_HEIGHT_M, 2.05);
+      const doorHeight = Math.min(wallH, 2.05);
       // 开 55°：全关看不出是门，全开只剩一个洞，半开最有"门"的语言
       const leaf = new Mesh(new BoxGeometry(door.width, doorHeight, 0.045), doorMaterial);
       const openRad = (55 * Math.PI) / 180;
@@ -1096,10 +1159,15 @@ export function buildFloorGroup(
     // 房间名牌：浮在房间中心、略高于剖切墙顶
     const label = labels.get(room.roomId);
     if (label) {
-      const sprite = buildLabelSprite(label, palette, lit);
+      // 名牌宽度跟着户型走：13m 宽的大平层用 1.2m 名牌只占屏宽 9%，
+      // 字糊成一团；按户型宽度的 9% 给（下限 1.2m、上限 2.6m）最稳。
+      // 字号按户型尺度给：大平层里 0.34m 的字在屏幕上约 30px，
+      // 小户型自动缩小一点，避免名牌互相重叠。
+      const labelHeight = Math.min(0.46, Math.max(0.3, extent.width * 0.035));
+      const sprite = buildLabelSprite(label, palette, lit, labelHeight);
       sprite.position.set(
         r7((room.bounds.minX + room.bounds.maxX) / 2) - center[0],
-        CUT_WALL_HEIGHT_M + 0.16,
+        wallH + LABEL_LIFT_M,
         r7((room.bounds.minY + room.bounds.maxY) / 2) - center[1]
       );
       group.add(sprite);
@@ -1122,13 +1190,13 @@ export function buildFloorGroup(
       // 直接放原位会变成悬在户型上方的一个孤零零的球。
       // 这里把灯罩压到剖切面下方一点，视觉上"从顶上挂下来"，
       // 与 2D 平面图里"灯具就该在天花板"的认知一致，又不会跑到画外。
-      const mountY = Math.min(item.mountHeight ?? lightKind.mountHeight, CUT_WALL_HEIGHT_M - 0.08);
+      const mountY = Math.min(item.mountHeight ?? lightKind.mountHeight, wallH - 0.08);
       const on = bound?.on ?? false;
       const lit = on && lightKind.key !== "light-strip" ? true : on;
 
       // 吊线/支臂：没有它，吊灯就是悬在空中的球
-      if (lightKind.pendant && mountY < CUT_WALL_HEIGHT_M - 0.2) {
-        const cord = pendantCord(CUT_WALL_HEIGHT_M - mountY);
+      if (lightKind.pendant && mountY < wallH - 0.2) {
+        const cord = pendantCord(wallH - mountY);
         const cordMesh = new Mesh(cord.geometry, furnitureMaterial);
         cordMesh.position.set(x, mountY, z);
         group.add(cordMesh);
@@ -1149,8 +1217,8 @@ export function buildFloorGroup(
         : new MeshStandardMaterial({ color: shadeColor, roughness: 0.5, metalness: 0.05 });
       // 吸顶/筒灯/射灯没有吊线，只放一个圆盘会读成"悬空的盘子"。
       // 补一段向上的短柱通到剖切墙顶之外，观感上就是"装在天花板上"。
-      if (!lightKind.pendant && mountY <= CUT_WALL_HEIGHT_M - 0.2) {
-        const stubHeight = Math.max(0.06, CUT_WALL_HEIGHT_M - mountY + 0.12);
+      if (!lightKind.pendant && mountY <= wallH - 0.2) {
+        const stubHeight = Math.max(0.06, wallH - mountY + 0.12);
         const stub = new Mesh(new CylinderGeometry(0.018, 0.018, stubHeight, 8), furnitureMaterial);
         stub.position.set(x, mountY + stubHeight / 2, z);
         group.add(stub);
@@ -1226,12 +1294,12 @@ export function buildFloorGroup(
     const topAnchored = category.mount === "ceiling" || Boolean(category.hangs);
     let mountHeight = rawMount;
     if (topAnchored) {
-      const top = Math.min(rawMount, CUT_WALL_HEIGHT_M - 0.02);
+      const top = Math.min(rawMount, wallH - 0.02);
       const visible = Math.max(0.05, Math.min(itemHeight, top - 0.02));
       model.scale.y = itemHeight > 0 ? visible / itemHeight : 1;
       mountHeight = top - visible;
     } else if (category.mount === "wall") {
-      mountHeight = Math.min(rawMount, Math.max(CUT_WALL_HEIGHT_M - itemHeight, 0.05));
+      mountHeight = Math.min(rawMount, Math.max(wallH - itemHeight, 0.05));
     }
     model.position.set(x, mountHeight, z);
     model.rotation.y = rotation;
@@ -1262,12 +1330,27 @@ export function buildFloorGroup(
  * 用 Sprite 而不是贴在地面的 Mesh：贴地的字被墙一挡就看不见，
  * 而 Sprite 永远朝向相机，斜视、俯视、转视角都能读到房名。
  */
-function buildLabelSprite(text: string, palette: ScenePalette, lit: boolean): Sprite {
-  const width = 256;
-  const height = 96;
+function buildLabelSprite(text: string, palette: ScenePalette, lit: boolean, heightM: number): Sprite {
+  /**
+   * 画布尺寸按【文字本身】裁，不按固定 256×96。
+   *
+   * 之前固定画布 + 固定 1.2m 世界宽度，结果是：短房名（"次卧"两个字）
+   * 只占画布中间一小条，横向大片空白也算进世界宽度里，
+   * 于是"次卧"最终在屏幕上只有几个像素高——名牌等于没做。
+   * 现按 measureText 裁到文字外框 + padding，sprite 的宽高比就是文字的宽高比，
+   * 高度直接由调用方以米给出，房名再短也是同一字号。
+   */
+  const fontSize = 64;
+  const font = `600 ${fontSize}px system-ui, -apple-system, 'PingFang SC', sans-serif`;
+  const measure = document.createElement("canvas").getContext("2d");
+  measure!.font = font;
+  const textWidth = Math.max(fontSize * 0.8, measure!.measureText(text).width);
+  const pad = Math.round(fontSize * 0.26);
+  const width = Math.ceil(textWidth + pad * 2);
+  const height = Math.ceil(fontSize * 1.32);
   const canvas = document.createElement("canvas");
-  canvas.width = width * 2;
-  canvas.height = height * 2;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext("2d");
   // 描边色/文字色按舞台底色的明暗翻转。
   //
@@ -1277,18 +1360,20 @@ function buildLabelSprite(text: string, palette: ScenePalette, lit: boolean): Sp
   // 明暗两条支路各自成立，才能一套代码喂两个主题。
   const dark = relativeLuminance(palette.background) < 0.4;
   if (ctx) {
-    ctx.scale(2, 2);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = "600 32px system-ui, -apple-system, 'PingFang SC', sans-serif";
+    ctx.font = font;
     ctx.lineJoin = "round";
-    ctx.lineWidth = dark ? 7 : 8;
-    ctx.strokeStyle = dark ? "rgba(12,14,18,0.9)" : "rgba(255,255,255,0.92)";
+    ctx.lineWidth = Math.round(fontSize * 0.2);
+    ctx.strokeStyle = dark ? "rgba(12,14,18,0.92)" : "rgba(255,255,255,0.92)";
     ctx.strokeText(text, width / 2, height / 2);
     ctx.fillStyle = lit ? palette.floorLit : dark ? "#f2f0ec" : "#2f3338";
     ctx.fillText(text, width / 2, height / 2);
   }
   const texture = new CanvasTexture(canvas);
+  // 关掉 mipmap 各向异性之外的模糊：名牌在斜视时会被极度压扁，
+  // 默认的线性过滤会糊成一片灰。用各向异性过滤保住可读性。
+  texture.anisotropy = 8;
   // depthTest: false + 高 renderOrder：名牌是"标注"而不是场景里的物体，
   // 被电视、柜子挡住就完全失去作用（实测客厅名牌正好被电视屏压住）。
   // 关掉深度测试后它永远浮在最上层，像是贴在画面上的一层 UI 文字。
@@ -1296,8 +1381,8 @@ function buildLabelSprite(text: string, palette: ScenePalette, lit: boolean): Sp
     new SpriteMaterial({ map: texture, transparent: true, depthWrite: false, depthTest: false })
   );
   sprite.renderOrder = 20;
-  // 世界单位：名牌宽约 1.2m，与住宅尺度协调
-  sprite.scale.set(1.2, (1.2 * height) / width, 1);
+  // 世界单位：高 = heightM 米，宽按文字实际宽高比推出来
+  sprite.scale.set((heightM * width) / height, heightM, 1);
   return sprite;
 }
 
@@ -1326,10 +1411,13 @@ function kelvinToColor(kelvin: number | null): Color {
  */
 export function buildRoomLights(
   layer: FloorplanGeometryLayer,
-  roomLights: Map<string, RoomLightInfo>
+  roomLights: Map<string, RoomLightInfo>,
+  /** 墙高（米）：光源要抬到这面墙的 72% 高处，全高模式不能还按剖切高度挂 */
+  wallHeightM: number = CUT_WALL_HEIGHT_M
 ): Group {
   const group = new Group();
   const center = layerCenter(layer);
+  const lightY = Math.max(0.4, wallHeightM) * 0.72;
   for (const room of layer.rooms) {
     const info = roomLights.get(room.roomId);
     if (!info || info.on <= 0) continue;
@@ -1343,7 +1431,7 @@ export function buildRoomLights(
     );
     light.position.set(
       r7((bounds.minX + bounds.maxX) / 2) - center[0],
-      CUT_WALL_HEIGHT_M * 0.72,
+      lightY,
       r7((bounds.minY + bounds.maxY) / 2) - center[1]
     );
     light.castShadow = false;
@@ -1438,7 +1526,18 @@ export function createScene3d(canvas: HTMLCanvasElement, palette: ScenePalette):
   // 所有法线方向的明暗差都被冲平（等于白装环境贴图）。
   const ambient = new AmbientLight(0xffffff, 0.05);
   scene.add(ambient);
-  const sun = new DirectionalLight(0xfff4e6, 1.1);
+  /**
+   * 半球光：天空色在上、地面反射色在下。
+   *
+   * 只有太阳 + 一盏反向补光时，背光面（朝西南的墙面内侧）只能拿到
+   * `0.05 ambient + 0.12 fill`，实测像素落在 40 左右——深色舞台上
+   * 这些面直接糊成黑块，房间内部读不出墙面与地面的分界。
+   * 半球光按法线朝上/朝下插值，是给"朝上的地面更亮、朝下的檐口更暗"
+   * 这种自然关系，比再加一盏平行光更像天光。
+   */
+  const hemi = new HemisphereLight(0xdfe9ff, 0x6b6055, 0.5);
+  scene.add(hemi);
+  const sun = new DirectionalLight(0xfff4e6, 1.25);
   // 光压得低一点（y 相对小）：高角度光打出来的阴影短，房间立体感弱
   sun.position.set(-7, 9, 7);
   sun.castShadow = true;
@@ -1471,7 +1570,7 @@ export function createScene3d(canvas: HTMLCanvasElement, palette: ScenePalette):
   // 主体亮度仍交给方向光与房间灯。
   scene.environmentIntensity = 0.14;
   // 补光：从另一侧压深阴影面，避免背面全黑
-  const fill = new DirectionalLight(0xe8f0ff, 0.12);
+  const fill = new DirectionalLight(0xe8f0ff, 0.28);
   fill.position.set(8, 6, -6);
   scene.add(fill);
 
@@ -1499,31 +1598,118 @@ export function positionCamera(
   layer: FloorplanGeometryLayer,
   yawDeg: number,
   pitchDeg: number,
-  aspect: number
+  aspect: number,
+  /** 墙体高度（米），要和 buildFloorGroup 传的一致，否则取景盒子按剖切高度算会把全高墙切掉 */
+  wallHeightM: number = CUT_WALL_HEIGHT_M
 ): void {
   const size = layerSize(layer);
   const yaw = (yawDeg * Math.PI) / 180;
   const pitch = (Math.min(Math.max(pitchDeg, 4), 90) * Math.PI) / 180;
-  // 斜视时楼层在屏幕上的投影尺寸：
-  //   水平 = 平面宽度（yaw 只会让它在屏幕上变窄，按最坏情况取全宽）
-  //   竖直 = 进深 × sin(pitch) + 剖切墙高 × cos(pitch)
-  // 两个方向各按对应视场反推所需视距，取较大者。
-  // 之前用一个包围球统一算，宽扁户型在宽屏上只占中间一半，四周大片空白。
-  const halfWidth = size.width / 2;
-  const halfHeight = (size.depth / 2) * Math.sin(pitch) + (CUT_WALL_HEIGHT_M / 2) * Math.cos(pitch);
+
+  // 取景范围：楼层的外接盒，向上到房名牌顶。
+  const top = Math.max(0.4, wallHeightM) + LABEL_LIFT_M + 0.2;
+  const midY = top / 2;
+  const halfW = size.width / 2;
+  const halfD = size.depth / 2;
+  const corners: Vector3[] = [];
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      for (const y of [0, top]) corners.push(new Vector3(sx * halfW, y, sz * halfD));
+    }
+  }
+
+  /**
+   * 按"真实投影"求视距，而不是用 halfWidth/tan + halfDepth·sin 估算。
+   *
+   * 估算式隐含两个假设：楼层的水平投影恰好等于宽度、高度投影等于
+   * 进深·sin + 墙高·cos。两假设在斜视 + 宽扁户型同时成立时才准，
+   * 实际用 42° 俯仰看 13×10.6m 的户型时，远端的墙角会投影到估算范围之外，
+   * 画面下沿的墙带被切掉一截（改系数只是换成另一种户型再切一次）。
+   *
+   * 直接迭代：把 8 个角点投到 NDC，量出需要的放大倍数，
+   * 视距按倍数缩放后重算，两次就收敛（投影随视距近似线性）。
+   */
   const fovRad = (camera.fov * Math.PI) / 180;
   const tanV = Math.tan(fovRad / 2);
   const tanH = tanV * Math.max(0.35, aspect);
-  const distance = Math.max(halfWidth / tanH, halfHeight / tanV) * 1.14;
-  const horizontal = Math.cos(pitch) * distance;
-  camera.position.set(
-    Math.sin(yaw) * horizontal,
-    Math.sin(pitch) * distance,
-    Math.cos(yaw) * horizontal
-  );
-  camera.aspect = aspect;
-  camera.lookAt(0, CUT_WALL_HEIGHT_M * 0.35, 0);
-  camera.updateProjectionMatrix();
+  // 初值取"肯定偏近"的量级，再靠下面的投影迭代放大到刚好贴合：
+  // 反过来（初值偏远、只放大不收缩）会让户型缩在画面中间一小块，
+  // 四周大片空——第一版写成 top 参与估算就是这个结果。
+  let distance = Math.max(halfW / tanH, halfD / tanV) * 0.6;
+
+  // 取景目标点：最终会按投影结果平移，初始对准盒子中心
+  const target = new Vector3(0, midY, 0);
+
+  const placeAt = (d: number): void => {
+    const horizontal = Math.cos(pitch) * d;
+    camera.position.set(
+      Math.sin(yaw) * horizontal,
+      target.y + Math.sin(pitch) * d,
+      Math.cos(yaw) * horizontal
+    );
+    camera.aspect = aspect;
+    camera.lookAt(target);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+  };
+
+  const projected = new Vector3();
+  const right = new Vector3();
+  const up = new Vector3();
+  const forward = new Vector3();
+
+  /** 量投影包围盒；有角点跑到相机背后时返回 null。 */
+  const measure = (): { span: number; cx: number; cy: number } | null => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const corner of corners) {
+      projected.copy(corner).project(camera);
+      if (projected.z > 1) return null;
+      minX = Math.min(minX, projected.x);
+      maxX = Math.max(maxX, projected.x);
+      minY = Math.min(minY, projected.y);
+      maxY = Math.max(maxY, projected.y);
+    }
+    return {
+      span: Math.max(maxX - minX, maxY - minY) / 2,
+      cx: (minX + maxX) / 2,
+      cy: (minY + maxY) / 2
+    };
+  };
+
+  /**
+   * 两阶段取景，刻意不把"缩放"和"居中"耦合在一个循环里。
+   *
+   * 耦合版把每轮算出的平移直接累加进 target，而 target 又是相机位置的
+   * 基准——平移改变相机位置，相机位置又改变投影中心，两个反馈叠在一起
+   * 会来回振荡，实测最终视距被反复放大、户型缩到画面一半不到。
+   *
+   * 所以：阶段一只调视距（target 固定），阶段二按最终视距算一次平移。
+   * 单次平移是精确的（相机整体平移 = 画面整体平移），不需要迭代。
+   */
+  for (let pass = 0; pass < 6; pass += 1) {
+    placeAt(distance);
+    const box = measure();
+    if (!box) {
+      distance *= 1.8;
+      continue;
+    }
+    if (box.span <= 0.94 && box.span >= 0.88) break;
+    distance *= box.span / 0.94;
+  }
+
+  placeAt(distance);
+  const finalBox = measure();
+  if (finalBox) {
+    const halfH = Math.tan(((camera.fov / 2) * Math.PI) / 180) * distance;
+    const halfW = halfH * aspect;
+    camera.matrixWorld.extractBasis(right, up, forward);
+    target.addScaledVector(right, finalBox.cx * halfW).addScaledVector(up, finalBox.cy * halfH);
+  }
+
+  placeAt(distance);
 }
 
 /**
