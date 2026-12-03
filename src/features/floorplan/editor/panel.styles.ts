@@ -24,7 +24,7 @@ export const floorplanEditorStyles = css`
 .topbar button.active .filter-room { background: color-mix(in srgb, var(--primary-color, #03a9f4) 24%, transparent); }
 .topbar button ha-icon { --mdc-icon-size: 16px; margin-right: 4px; vertical-align: -3px; }
 .workspace { display: flex; flex: 1; min-height: 0; }
-.canvas-wrap { position: relative; flex: 1 1 auto; display: flex; min-width: 0; min-height: 0; background: var(--card-background-color, #fff); }
+.canvas-wrap { position: relative; flex: 1 1 auto; display: flex; min-width: 0; min-height: 0; background: var(--fp-canvas, #111318); }
 .floorplan-canvas { flex: 1 1 auto; min-width: 0; min-height: 0; touch-action: none; user-select: none; display: block; }
 .canvas-wrap.is-space .floorplan-canvas { cursor: grab; }
 .canvas-wrap.is-panning .floorplan-canvas { cursor: grabbing; }
@@ -46,16 +46,50 @@ export const floorplanEditorStyles = css`
 .canvas-empty .actions button { padding: 10px 18px; border-radius: 999px; font-size: 14px; cursor: pointer; border: 1px solid var(--divider-color, #e0e0e0); background: var(--card-background-color, #fff); color: inherit; }
 .canvas-empty .actions button.primary { background: var(--primary-color, #03a9f4); border-color: transparent; color: var(--text-primary-color, #fff); font-weight: 600; }
 .canvas-empty .foot { font-size: 12px; color: var(--secondary-text-color, #5f6368); }
-.room-poly { fill: var(--fp-cta, #ffc56d); fill-opacity: 0.05; stroke: var(--fp-muted, #9aa0a6); stroke-width: 1.5px; stroke-opacity: 0.7; vector-effect: non-scaling-stroke; cursor: pointer; }
-.room-poly:hover { fill-opacity: 0.1; stroke: var(--fp-select, #4da3ff); }
-.room-poly.selected { stroke: var(--fp-cta, #ffc56d); stroke-width: 2.5px; stroke-opacity: 1; fill-opacity: 0.13; }
-.room-poly.multi-selected { stroke: var(--fp-select, #4da3ff); stroke-width: 2px; stroke-opacity: 0.9; fill-opacity: 0.09; stroke-dasharray: 6px 4px; }
+/* 房间地面：比画布底亮一档、用中性色而不是强调色。
+   用琥珀 5% 时地面几乎透明，12cm 墙带看着像悬空的黑条——
+   平面图要先有"地"才有"墙"，这个层次不能省。 */
+/* 地面带一层极淡的下投影：画布被压深之后，光靠墙线还是会让地面像贴在纸上，
+   投影把主体托起来（与仪表盘 2D 同法）。 */
+/* 注意：CSS filter 的长度在 SVG 用户空间里就是米——drop-shadow(0 1px 3px) 会变成
+   3 米的糊边。仪表盘是浅色底、阴影几乎看不见所以没暴露；编辑器深色底上会直接糊。
+   这里改用与米制无关的极淡内描边来托底，效果等价且不会有量纲陷阱。 */
+.room-poly { fill: var(--fp-ground, #1d2129); fill-opacity: 1; stroke: var(--fp-muted, #9aa0a6); stroke-width: 1px; stroke-opacity: 0.35; vector-effect: non-scaling-stroke; cursor: pointer; transition: fill 120ms ease; }
+.room-poly:hover { fill: var(--fp-ground-hover, #242935); stroke: var(--fp-select, #4da3ff); stroke-opacity: 0.85; }
+.room-poly.selected { stroke: var(--fp-cta, #ffc56d); stroke-width: 2.5px; stroke-opacity: 1; fill: var(--fp-ground-selected, #2b3038); }
+.room-poly.multi-selected { stroke: var(--fp-select, #4da3ff); stroke-width: 2px; stroke-opacity: 0.9; fill: var(--fp-ground-selected, #2b3038); stroke-dasharray: 6px 4px; }
 .marquee { fill: var(--primary-color, #03a9f4); fill-opacity: 0.08; stroke: var(--primary-color, #03a9f4); stroke-width: 0.02px; stroke-dasharray: 0.1 0.06; pointer-events: none; }
 .align-guide { stroke: var(--fp-guide, #f44336); stroke-width: 1.5px; stroke-dasharray: 6px 4px; vector-effect: non-scaling-stroke; pointer-events: none; }
 /* 户外区域：绿灰底 + 虚线轮廓，和仪表盘 2D 一致 */
-.room-poly.outdoor { fill: #8fa58a; fill-opacity: 0.16; stroke-dasharray: 0.2px 0.12px; }
+.room-poly.outdoor { fill: #2a3229; stroke-dasharray: 6px 4px; }
 .room-vertex { fill: var(--accent-color, #ff9800); cursor: move; }
-.room-label { text-anchor: middle; fill: var(--primary-text-color, #212121); pointer-events: none; }
+/* 房名与面积/灯数：文字自带一圈与地面同色的描边当光晕。
+   吸顶灯几乎总装在房间正中，正好压在房名上；用 paint-order: stroke 给文字描边，
+   比估算一个底衬矩形可靠（文字宽度/行高估算必然偏，实测会飘到文字下面）。 */
+.room-label { text-anchor: middle; fill: var(--fp-on-surface, #e8eaed); pointer-events: none; paint-order: stroke; stroke: var(--fp-ground, #1d2129); stroke-width: var(--fp-label-halo, 0.03); stroke-linejoin: round; }
+/* 面积/灯数：比房名小一号、压一档亮度，读者先看房名再看数字 */
+.room-meta { text-anchor: middle; fill: var(--fp-muted, #9aa0a6); pointer-events: none; paint-order: stroke; stroke: var(--fp-ground, #1d2129); stroke-width: var(--fp-label-halo, 0.03); stroke-linejoin: round; font-variant-numeric: tabular-nums; }
+.room-meta.lit { fill: var(--fp-lit, #f6a400); }
+/* 亮灯房间：地面一层极淡暖色，光晕由 radialGradient 叠加，不做满屋渐变 */
+.room-poly.lit { fill: var(--fp-ground-lit, #2e2a22); }
+.room-glow { pointer-events: none; }
+/* 米制网格：垫在最底层，不能抢房间轮廓的注意力。
+   线宽由 svg 根下发的 --fp-w-* 决定，不在这里写死。 */
+.canvas-grid .grid-line { stroke: var(--fp-line, #2f333b); stroke-width: var(--fp-w-hair, 0.008); stroke-opacity: 0.5; }
+.canvas-grid .grid-line.major { stroke-width: var(--fp-w-thin, 0.012); stroke-opacity: 0.85; }
+/* 地面上那层网格：地面不透明，不补这一层就只剩房间外面一圈网格，
+   平面图失去"图纸"的连续感。压到一半浓度，够看出格距又不干扰家具与文字。 */
+.fp-grid-on-floor { opacity: 0.5; }
+/* 墙体带：12cm 真实墙厚填色，转角自然实心。
+   深色壳里不能用 3D 那档浅米白——它不透明铺在近黑画布上就是一圈发光边框。
+   这里用 --fp-wall-2d（比地面亮两档的石材灰）+ 更亮一档的截面描边，
+   既读得出"墙比地高"，又不会把房间里的家具和文字压掉。 */
+.wall-band { fill: var(--fp-wall-2d, #4b515b); stroke: var(--fp-wall-edge, #757d88); stroke-width: var(--fp-w-edge, 0.008); stroke-linejoin: round; }
+.wall-band.is-outdoor { fill: var(--fp-muted, #9aa0a6); }
+.wall-rail { stroke: var(--fp-muted, #9aa0a6); stroke-width: var(--fp-w-mid, 0.015); stroke-opacity: 0.7; stroke-linecap: round; }
+/* 外框尺寸标注：建筑图那种细线 + 小字，弱于房间轮廓 */
+.canvas-dims .dim-line { stroke: var(--fp-muted, #9aa0a6); stroke-opacity: 0.75; stroke-width: var(--fp-w-hair, 0.008); }
+.canvas-dims .dim-text { text-anchor: middle; fill: var(--fp-muted, #9aa0a6); font-variant-numeric: tabular-nums; }
 .drawing-line { stroke: var(--primary-color, #03a9f4); stroke-dasharray: 0.2px 0.15px; fill: none; vector-effect: non-scaling-stroke; stroke-width: 2px; }
 .edge-length { text-anchor: middle; fill: var(--primary-color, #03a9f4); font-weight: 600; paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 3px; pointer-events: none; }
 .drawing-start { fill: none; stroke: var(--accent-color, #ff9800); stroke-width: 2px; vector-effect: non-scaling-stroke; }
@@ -81,8 +115,27 @@ export const floorplanEditorStyles = css`
      这里给一组显式值：米白墙、暖木地板、深色舞台背景，暗色壳里也读得出材质。 */
   --fp-room: #e6dfd2;
   --fp-wall-solid: #dbd5c9;
+  /* 2D 墙带专用色：不能直接用 --fp-wall-solid。
+     那一档是给 3D 光照准备的浅米白（亮度 0.85），不透明铺在深色画布（亮度 0.07）上
+     会变成一圈发光的边框，把房间轮廓和家具全压住。
+     深色图纸里墙要比地面亮两档、但停在"石材灰"上：够读出墙厚于地面，又不抢文字。 */
+  --fp-wall-2d: #5c6470;
+  /* 墙体截面描边：比墙带**暗**一档，勾出边界。
+     方向必须和填充相反——亮填充 + 暗描边读作"一块实体石头"；
+     反过来（暗填充 + 亮描边）在深色底上就是一圈发光框，墙会飘起来。
+     仪表盘 2D 的 .fp-wall 正是这个关系（fill 取 wall-solid，stroke 混深色）。 */
+  --fp-wall-edge: #363c46;
   --fp-fill: #a49b8e;
+  --fp-canvas: #111318;
   --fp-stage: #262a32;
+  /* 地面层次：画布底最暗 → 房间地面 → 悬停/选中更亮，墙带再压在最上面。
+     三档必须拉开：原先地面 #1d2129 与画布 #111318 差不到一档明度，
+     截图上房间和画布外的空白分不出来，整张图只剩一圈墙框、没有"地"。
+     现在的差值与仪表盘 2D 的 room/canvas 关系一致（约 8% 明度差）。 */
+  --fp-ground: #242932;
+  --fp-ground-hover: #2c323c;
+  --fp-ground-selected: #333a45;
+  --fp-ground-lit: #322b21;
   --fp-window: #9fc4d8;
   --fp-lit: var(--yl-warm, #f6a400);
 }
@@ -99,13 +152,17 @@ export const floorplanEditorStyles = css`
 .fixture.multi-selected .win-frame, .fixture.multi-selected .win-leaf,
 .fixture.multi-selected .fp-furniture-line { stroke: var(--fp-select); stroke-opacity: 0.85; }
 .door-hit, .win-hit { stroke: transparent; stroke-width: 14px; vector-effect: non-scaling-stroke; }
-.door-cut, .win-cut { stroke: var(--fp-surface); stroke-width: 0.1px; stroke-linecap: butt; }
+/* 门洞/窗洞是把墙体抹掉，抹掉的区域露出的是房间地面，不是卡片底色。
+   用 --fp-surface 会在墙上留下一条比地面暗的缺口，看着像墙被抠掉一块。 */
+.door-cut, .win-cut { stroke: var(--fp-ground); stroke-width: 0.1px; stroke-linecap: butt; }
 .door-leaf { stroke: var(--fp-on-surface); stroke-opacity: 0.72; stroke-width: 0.035px; }
 .door-arc { fill: none; stroke: var(--fp-on-surface); stroke-opacity: 0.45; stroke-width: 0.02px; stroke-dasharray: 0.06 0.05; }
-.win-frame { stroke: var(--fp-select); stroke-width: 0.05px; stroke-linecap: round; }
-.win-leaf { stroke: var(--fp-select); stroke-width: 0.03px; stroke-opacity: 0.85; }
-.win-arc { fill: none; stroke: var(--fp-select); stroke-opacity: 0.4; stroke-width: 0.02px; stroke-dasharray: 0.05 0.05; }
-.fixture-label { text-anchor: middle; fill: var(--fp-on-surface); fill-opacity: 0.8; paint-order: stroke; stroke: var(--fp-surface); stroke-width: 2px; stroke-opacity: 0.85; pointer-events: none; }
+/* 窗不用饱和蓝——那是 UI 强调色，画在平面图上像贴了一条蓝色胶带。
+   改成与墙同色系的细线，靠"墙体被挖开"的留白表达窗（与仪表盘 2D 一致）。 */
+.win-frame { stroke: var(--fp-window, #9fc4d8); stroke-width: 0.05px; stroke-linecap: round; stroke-opacity: 0.92; }
+.win-leaf { stroke: var(--fp-window, #9fc4d8); stroke-width: 0.03px; stroke-opacity: 0.7; }
+.win-arc { fill: none; stroke: var(--fp-window, #9fc4d8); stroke-opacity: 0.4; stroke-width: 0.02px; stroke-dasharray: 0.05 0.05; }
+.fixture-label { text-anchor: middle; fill: var(--fp-on-surface); fill-opacity: 0.8; paint-order: stroke; stroke: var(--fp-surface); stroke-width: 2px; stroke-opacity: 0.85; pointer-events: none; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 /* 家具缩放手柄：四角等比、四边单轴、正上方旋转。屏幕恒定半径，任何缩放下都好抓。 */
 .furniture-handle { fill: var(--fp-surface); stroke: var(--fp-select); stroke-width: 2px; vector-effect: non-scaling-stroke; cursor: pointer; }
 .furniture-handle:hover { fill: var(--fp-select); }

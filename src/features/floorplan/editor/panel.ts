@@ -2040,6 +2040,8 @@ export class LucoreFloorplanEditor extends LitElement {
             : null,
         labelScale: this.doc.labelScale ?? 1,
         labelScales: this.labelScales(),
+        labelMode: this.doc.labelMode ?? "full",
+        litRooms: this.litRoomIds(),
         view: this.view,
         zoomPercent: this.zoomPercent,
         panning: this.panning,

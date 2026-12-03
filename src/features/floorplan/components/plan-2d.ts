@@ -36,30 +36,20 @@ import {
 import type { HomeAssistant } from "../../../types";
 
 import type { Renderable, RoomStatsFn } from "./types";
+import {
+  edgeKey,
+  planStrokeVars,
+  planStrokeVarsCss,
+  pxToUserUnits,
+  roomCenter,
+  roomGlowRadiusM,
+  roomShortSide
+} from "./plan-2d-common";
 
-/** 房间短边（米），标签排版用。 */
-function roomShortSide(room: FloorplanRoomGeometry): number {
-  const w = room.bounds.maxX - room.bounds.minX;
-  const h = room.bounds.maxY - room.bounds.minY;
-  return Math.min(w, h);
-}
-
-/** 房间中心（米）。 */
-function roomCenter(room: FloorplanRoomGeometry): [number, number] {
-  return [r7((room.bounds.minX + room.bounds.maxX) / 2), r7((room.bounds.minY + room.bounds.maxY) / 2)];
-}
-
-/**
- * 把「想要的屏幕像素字号」换算成 viewBox 用户单位。
- *
- * 为什么需要：viewBox 是米制坐标，画布越宽，1 米对应的像素越多。
- * 早先按米定字号（如 0.3 米）在 498px 窄栏里恰好合适，铺满到 1184px 后
- * 同一个 0.3 放大到 46px，房间名比墙还粗。屏幕像素才是真正的可读性单位。
- */
-export function pxToUserUnits(px: number, viewBoxWidthMeters: number, renderWidthPx: number): number {
-  if (!(viewBoxWidthMeters > 0) || !(renderWidthPx > 0)) return px;
-  return r7((px * viewBoxWidthMeters) / renderWidthPx);
-}
+// 换算与尺寸计算的实现在 plan-2d-common：编辑器画布要用同一份，
+// 两边各写一份的话，迟早出现编辑器里墙厚 12cm、仪表盘里 9cm 这种查不出原因的不一致。
+// 这里保留同名导出，调用方（plan-3d.ts、编辑器的对照测试）不需要改 import。
+export { pxToUserUnits };
 
 /** 米制网格：细网格 + 每 5 格加粗，给平面图一个"图纸"的底子。 */
 function renderGrid(
@@ -107,9 +97,7 @@ function renderRoomBody(room: FloorplanRoomGeometry, stats: RoomStatsFn): Render
 function renderRoomGlow(room: FloorplanRoomGeometry, glowId: string, stats: RoomStatsFn): Renderable {
   if (stats(room.areaId).on <= 0) return nothing;
   const [cx, cy] = roomCenter(room);
-  // 半径收到短边 30%：0.42 时光晕能铺满大半个房间，
-  // 看起来不像"灯在发光"而像"房间地面被染黄了"。
-  const radius = r7(roomShortSide(room) * 0.3);
+  const radius = roomGlowRadiusM(room);
   return svg`<circle class="fp-room-glow lit" cx=${cx} cy=${cy} r=${radius} fill="url(#${glowId})"></circle>`;
 }
 
@@ -181,14 +169,6 @@ function renderRoomLabel(
  * 原来是「一条粗线 + 一条亮线」的双层描边，观感是一条线而不是一堵墙；
  * 矩形填充在转角处是实心的，而且能承载门窗洞口的挖空。
  */
-/** 端点顺序无关的边 key：同一堵墙从哪头数都是同一堵。 */
-function edgeKey(a: FloorplanPoint, b: FloorplanPoint): string {
-  const round = (v: number): number => Math.round(v * 1000) / 1000;
-  const left = `${round(a[0])},${round(a[1])}`;
-  const right = `${round(b[0])},${round(b[1])}`;
-  return left < right ? `${left}|${right}` : `${right}|${left}`;
-}
-
 /**
  * 墙体：按真实墙厚画成矩形带。
  *
@@ -788,20 +768,10 @@ export function renderFloorplan2d(input: Plan2dInput): Renderable {
   const unit = (px: number) => pxToUserUnits(px, viewBox.width, renderWidthPx);
   const hair = unit(1);
   // 线宽按"屏幕像素"标称，再折回米制用户单位；画布变宽时线宽保持恒定观感。
-  // 洞口必须挖穿墙体：墙厚 0.12m，缺口只需比它略宽一点。
-  // 早先按固定 5px 给，墙有 16px 厚时缺口根本穿不过去，
+  // 洞口宽度必须挖穿墙体：早先按固定 5px 给，墙有 16px 厚时缺口根本穿不过去，
   // 观感是"墙上贴了一张白纸"而不是"墙被挖开一个洞"。
-  const gapWidth = r7(WALL_THICKNESS_M * 1.15);
-  const strokeVars = [
-    // 文字光晕宽度：跟字号同一量纲（用户单位），随画布缩放一起缩放
-    `--fp-label-halo:${r7(unit(3.2))}`,
-    `--fp-w-gap:${gapWidth}`,
-    `--fp-w-thin:${unit(1.2)}`,
-    `--fp-w-mid:${unit(2)}`,
-    `--fp-w-hair:${hair}`,
-    `--fp-w-edge:${unit(0.8)}`,
-    `--fp-dash:${unit(4)} ${unit(3)}`
-  ].join(";");
+  // 换算与变量名和编辑器画布共用（plan-2d-common），两处观感才可能一致。
+  const strokeVars = planStrokeVarsCss(planStrokeVars(unit));
   return svg`<svg
     class="fp-svg"
     part="canvas"

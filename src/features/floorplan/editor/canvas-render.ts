@@ -6,7 +6,22 @@
 // 属性赋值会静默失效。
 import { html, nothing, svg, type TemplateResult } from "lit";
 
-import { doorSymbol, windowSymbol } from "../../../domain/floorplan/geometry";
+/** 渲染结果：要么是一段模板，要么空（`nothing` 让 Lit 一个节点都不建）。 */
+type Renderable = TemplateResult | typeof nothing;
+
+import {
+  WALL_THICKNESS_M,
+  doorSymbol,
+  formatArea,
+  formatMeters,
+  gridLines,
+  gridStep,
+  layerExtent,
+  r7,
+  roomArea,
+  wallRect,
+  windowSymbol
+} from "../../../domain/floorplan/geometry";
 import type {
   FloorplanDoorGeometry,
   FloorplanGeometryLayer,
@@ -17,6 +32,15 @@ import type {
 
 import { viewBoxFromImage } from "./drawing";
 import { furnitureSymbol } from "../components/plan-2d";
+import {
+  edgeKey,
+  planStrokeVars,
+  planStrokeVarsCss,
+  roomCenter,
+  roomGlowRadiusM,
+  roomShortSide,
+  unitsFromPxPerMeter
+} from "../components/plan-2d-common";
 import type { CanvasView } from "./view";
 
 export type EditorImage = { dataUrl: string; widthPx: number; heightPx: number; ppm: number } | null;
@@ -62,6 +86,10 @@ export type CanvasState = {
   selectedFixture: { kind: FixtureKind; id: string } | null;
   /** 房间名字号倍率（文档 labelScale，缺省 1）。 */
   labelScale: number;
+  /** 标注内容：房名 / 房名+面积+灯数 / 不显示。 */
+  labelMode: "full" | "name" | "hidden";
+  /** 有灯亮着的房间（房间 id）：画地面光晕、灯数用暖色。 */
+  litRooms: ReadonlySet<string>;
   /** 分类标注倍率。 */
   labelScales: LabelScales;
   /** 当前视口（null = 尚未测量容器，退回底图/默认 viewBox）。 */
@@ -129,24 +157,26 @@ export function handleRadiusM(pxPerMeter: number): number {
   return Math.max(0.06, Math.min(0.5, 7 / pxPerMeter));
 }
 
-function renderRoom(
+/**
+ * 房间地面（含选中描边与顶点手柄）。
+ *
+ * 只画地面，不画光晕与标注：三者要分别落在不同图层——
+ * 地面 → 地面网格 → 光晕 → 标注，挤在同一个函数里就没法插入中间那一层。
+ */
+function renderRoomBody(
   room: FloorplanRoomGeometry,
-  selectedRoomId: string | null,
-  scales: LabelScales,
+  state: CanvasState,
   handleRadius: number,
   handlers: CanvasHandlers,
   multiIds: ReadonlySet<string>
 ): TemplateResult {
-  const selected = room.roomId === selectedRoomId;
+  const selected = room.roomId === state.selectedRoomId;
   const multi = multiIds.has(room.roomId);
+  const lit = state.litRooms.has(room.roomId);
   const points = room.polygon.map((point) => `${point[0]},${point[1]}`).join(" ");
-  const cx = (room.bounds.minX + room.bounds.maxX) / 2;
-  const cy = (room.bounds.minY + room.bounds.maxY) / 2;
-  // 物件级倍率优先，其次类别，最后文档全局；不相乘，避免用户在两处都设了值后心算
-  const scale = room.labelScale ?? scales.room;
   return svg`
     <polygon
-      class=${["room-poly", selected ? "selected" : "", multi ? "multi-selected" : "", room.outdoor ? "outdoor" : ""].filter(Boolean).join(" ")}
+      class=${["room-poly", selected ? "selected" : "", multi ? "multi-selected" : "", room.outdoor ? "outdoor" : "", lit ? "lit" : ""].filter(Boolean).join(" ")}
       points=${points}
       data-room-id=${room.roomId}
       @click=${() => handlers.onSelectRoom(room.roomId)}
@@ -166,10 +196,196 @@ function renderRoom(
           `
         )
       : nothing}
-    ${room.name
-      ? svg`<text class="room-label" x=${cx} y=${cy} style=${`font-size:${roomLabelSizeM(room, scale)}px`}>${room.name}</text>`
-      : nothing}
   `;
+}
+
+function renderRoomLabelFor(room: FloorplanRoomGeometry, state: CanvasState): Renderable {
+  // 物件级倍率优先，其次类别，最后文档全局；不相乘，避免用户在两处都设了值后心算
+  const scale = room.labelScale ?? state.labelScales.room;
+  const [cx, cy] = roomCenter(room);
+  return renderRoomLabel(room, state, scale, cx, cy);
+}
+
+/**
+ * 房间标注：房名 + 面积（+ 亮灯提示），两行排版。
+ *
+ * 参考建筑平面图习惯——房名最大最沉、面积次之偏灰、运行态信息最小放最后。
+ * 编辑器只需要"我画的是哪间、有多大"，所以灯数只在与 HA 区域关联后才出现，
+ * 且只写"亮着"（没绑实体时写总数会让人以为灯被删了）。
+ * labelMode 为 name 时只留房名，hidden 时全不画（用户可能要用底图自己的标注）。
+ */
+function renderRoomLabel(
+  room: FloorplanRoomGeometry,
+  state: CanvasState,
+  scale: number,
+  cx: number,
+  cy: number
+): Renderable {
+  if (state.labelMode === "hidden") return nothing;
+  if (!room.name && state.labelMode === "name") return nothing;
+  const nameSize = roomLabelSizeM(room, scale);
+  const metaSize = Math.round(nameSize * 0.52 * 1000) / 1000;
+  const name = room.name ?? "未命名";
+  // 标签整体上移，把房间中心让给吸顶灯与用户摆的家具。
+  //
+  // 吸顶灯永远在房间几何中心附近，标签压在上面就互相打架；
+  // 上移到短边 22% 处，中心留给灯，标签落在靠墙一侧的空白区（与仪表盘 2D 同法）。
+  const labelShift = -roomShortSide(room) * 0.22;
+  if (state.labelMode === "name") {
+    return svg`<text class="room-label" x=${cx} y=${r7(cy + labelShift + nameSize * 0.34)} style=${`font-size:${nameSize}px`}>${name}</text>`;
+  }
+  // 两行整体垂直居中：房名在上，面积/灯数在下
+  const nameY = r7(cy + labelShift - metaSize * 0.35);
+  const metaY = r7(nameY + nameSize * 0.62 + metaSize * 0.5);
+  const area = roomArea(room);
+  const meta = room.outdoor
+    ? `户外 · ${formatArea(area)}`
+    : state.litRooms.has(room.roomId)
+      ? `${formatArea(area)} · 亮着`
+      : formatArea(area);
+  return svg`<g class="room-label-group" pointer-events="none">
+    <text class="room-label" x=${cx} y=${nameY} style=${`font-size:${nameSize}px`}>${name}</text>
+    <text class=${state.litRooms.has(room.roomId) ? "room-meta lit" : "room-meta"} x=${cx} y=${metaY} style=${`font-size:${metaSize}px`}>${meta}</text>
+  </g>`;
+}
+
+/**
+ * 屏幕像素 → 米制用户单位。
+ *
+ * viewBox 是米制坐标：放大后 1 米对应更多像素，任何按米写死的线宽/字号都会
+ * 跟着缩放变粗变糊。标称像素再折回米制，缩放时观感恒定。
+ * 换算本身与仪表盘共用（plan-2d-common），此处只固定「每米多少像素」这个入参。
+ */
+function screenUnits(px: number, pxPerMeter: number): number {
+  return unitsFromPxPerMeter(px, pxPerMeter);
+}
+
+/**
+ * 米制网格：给画房间一个尺度参照。
+ *
+ * 没有网格时用户无法判断自己点的两个墙角是 2 米还是 3 米，只能先画完再看边长。
+ * 网格步长按当前视口跨度反算（约 8~12 格），缩放时不会密成一片或稀到没有。
+ *
+ * 线宽走 svg 根下发的 --fp-w-hair / --fp-w-thin，不在每条线上内联：
+ * 编辑器一次可能铺上百条线，逐条算并写 style 会在缩放时产生整屏重排。
+ */
+function renderGrid(state: CanvasState, onFloor = false): Renderable {
+  const { layer, pxPerMeter } = state;
+  if (!layer || layer.rooms.length === 0) return nothing;
+  const extent = layerExtent(layer);
+  if (!extent) return nothing;
+  const pad = Math.max(1, (extent.maxX - extent.minX) * 0.08);
+  const view = state.view;
+  const minX = view ? view.x : extent.minX - pad;
+  const minY = view ? view.y : extent.minY - pad;
+  const maxX = view ? view.x + view.w : extent.maxX + pad;
+  const maxY = view ? view.y + view.h : extent.maxY + pad;
+  const step = gridStep(Math.max(maxX - minX, maxY - minY), 10);
+  if (!(step > 0)) return nothing;
+  const xs = gridLines(minX, maxX, step);
+  const ys = gridLines(minY, maxY, step);
+  // 直接用 value/step 判断主次：之前的 isMajor 也做了同一件事，
+  // 但多套了一层浮点比较；gridLines 生成的必然是 step 的整数倍。
+  const isMajor = (value: number): boolean => Math.round(value / step) % 5 === 0;
+  const cls = onFloor ? "canvas-grid fp-grid-on-floor" : "canvas-grid";
+  return svg`<g class=${cls} pointer-events="none">
+    ${xs.map(
+      (x) => svg`<line class=${isMajor(x) ? "grid-line major" : "grid-line"} x1=${x} y1=${minY} x2=${x} y2=${maxY}></line>`
+    )}
+    ${ys.map(
+      (y) => svg`<line class=${isMajor(y) ? "grid-line major" : "grid-line"} x1=${minX} y1=${y} x2=${maxX} y2=${y}></line>`
+    )}
+  </g>`;
+}
+
+/**
+ * 墙体：按 12cm 真实墙厚画成矩形带。
+ *
+ * 原来房间只有一圈 1.5px 描边，放大后是一条线而不是一堵墙——
+ * 门窗从墙上"长出来"就显得没有依托。填色矩形在转角处是实心的，
+ * 也让门窗洞口（构件自己用画布底色抹一段）有了被切开的效果。
+ * 户外房间只在与室内共用边之外画细栏杆，与 12cm 实墙在图上明确区分。
+ */
+function renderWalls(state: CanvasState): Renderable {
+  const { layer } = state;
+  if (!layer || layer.rooms.length === 0) return nothing;
+  const indoorEdges = new Set<string>();
+  for (const room of layer.rooms) {
+    if (room.outdoor) continue;
+    room.polygon.forEach((point, index) => {
+      const next = room.polygon[(index + 1) % room.polygon.length];
+      if (next) indoorEdges.add(edgeKey(point, next));
+    });
+  }
+  const rects: TemplateResult[] = [];
+  const rails: TemplateResult[] = [];
+  const drawnRails = new Set<string>();
+  for (const room of layer.rooms) {
+    room.polygon.forEach((point, index) => {
+      const next = room.polygon[(index + 1) % room.polygon.length];
+      if (!next) return;
+      const key = edgeKey(point, next);
+      const shared = indoorEdges.has(key);
+      if (room.outdoor) {
+        // 户外与室内共用的边由室内那侧画墙；其余外边是栏杆，且相邻户外房间只画一次
+        if (shared || drawnRails.has(key)) return;
+        drawnRails.add(key);
+        rails.push(
+          svg`<line class="wall-rail" x1=${point[0]} y1=${point[1]} x2=${next[0]} y2=${next[1]}></line>`
+        );
+        return;
+      }
+      const rect = wallRect(point, next, WALL_THICKNESS_M);
+      if (!rect) return;
+      rects.push(
+        svg`<rect class="wall-band" x=${r7(rect.x)} y=${r7(rect.y)} width=${r7(rect.width)} height=${r7(rect.height)} transform=${`rotate(${r7(rect.rotation)} ${r7(rect.x + rect.width / 2)} ${r7(rect.y + rect.height / 2)})`}></rect>`
+      );
+    });
+  }
+  return svg`<g class="canvas-walls" pointer-events="none">${rects}${rails}</g>`;
+}
+
+/**
+ * 外框尺寸标注：总宽贴在上边、总高贴在左边。
+ *
+ * 只有能读到"这间房 3.2 × 4.1 m"这种数字，画户型才不是摸黑作业。
+ * 单位与字号都按屏幕恒定给，缩放到 40% 仍能读。
+ */
+function renderDimensions(state: CanvasState): Renderable {
+  const { layer, pxPerMeter } = state;
+  if (!layer || layer.rooms.length === 0) return nothing;
+  const extent = layerExtent(layer);
+  if (!extent) return nothing;
+  const width = extent.maxX - extent.minX;
+  const height = extent.maxY - extent.minY;
+  if (!(width > 0) || !(height > 0)) return nothing;
+  const gap = Math.max(screenUnits(20, pxPerMeter), height * 0.04);
+  const tick = Math.max(screenUnits(5, pxPerMeter), 0.03);
+  const fontSize = Math.max(screenUnits(11, pxPerMeter), 0.06);
+  const midX = r7((extent.minX + extent.maxX) / 2);
+  const midY = r7((extent.minY + extent.maxY) / 2);
+  const topY = r7(extent.minY - gap);
+  const leftX = r7(extent.minX - gap);
+  const leftLabel = formatMeters(height);
+  return svg`<g class="canvas-dims" pointer-events="none">
+    <line class="dim-line" x1=${r7(extent.minX)} y1=${topY} x2=${r7(extent.maxX)} y2=${topY}></line>
+    <line class="dim-line" x1=${r7(extent.minX)} y1=${r7(topY - tick)} x2=${r7(extent.minX)} y2=${r7(topY + tick)}></line>
+    <line class="dim-line" x1=${r7(extent.maxX)} y1=${r7(topY - tick)} x2=${r7(extent.maxX)} y2=${r7(topY + tick)}></line>
+    <text class="dim-text" x=${midX} y=${r7(topY - tick * 1.6)} style=${`font-size:${fontSize}px`}>${formatMeters(width)}</text>
+    <line class="dim-line" x1=${leftX} y1=${r7(extent.minY)} x2=${leftX} y2=${r7(extent.maxY)}></line>
+    <line class="dim-line" x1=${r7(leftX - tick)} y1=${r7(extent.minY)} x2=${r7(leftX + tick)} y2=${r7(extent.minY)}></line>
+    <line class="dim-line" x1=${r7(leftX - tick)} y1=${r7(extent.maxY)} x2=${r7(leftX + tick)} y2=${r7(extent.maxY)}></line>
+    <text class="dim-text" x=${leftX} y=${midY} transform=${`rotate(-90 ${leftX} ${midY})`} style=${`font-size:${fontSize}px`}>${leftLabel}</text>
+  </g>`;
+}
+
+/** 亮灯房间中心的一团柔光：半径收到短边 30%，看起来是"灯在发光"而不是"地面被染黄"。 */
+function renderRoomGlow(room: FloorplanRoomGeometry, lit: boolean): Renderable {
+  if (!lit) return nothing;
+  const radius = roomGlowRadiusM(room);
+  if (!(radius > 0)) return nothing;
+  const [cx, cy] = roomCenter(room);
+  return svg`<circle class="room-glow lit" cx=${cx} cy=${cy} r=${radius} fill="url(#room-glow-gradient)"></circle>`;
 }
 
 /** 吸附失败的构件（离墙太远）：渲染卡会直接丢弃，编辑器必须亮出来让用户修。 */
@@ -455,7 +671,7 @@ function renderCalibration(points: FloorplanPoint[]): TemplateResult {
  * 状态与事件都由调用方传入，这里只管把几何画出来。
  */
 export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers): TemplateResult {
-  const { layer, image, imageOpacity, drawingPoints, calibrationPts, selectedRoomId } = state;
+  const { layer, image, imageOpacity, drawingPoints, calibrationPts } = state;
   const box = viewBoxFromImage(image);
   const viewBox = state.view
     ? `${state.view.x} ${state.view.y} ${state.view.w} ${state.view.h}`
@@ -463,6 +679,9 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
   const handleRadius = handleRadiusM(state.pxPerMeter);
   const multiRooms = new Set(state.multiSelection.filter((item) => item.kind === "room").map((item) => item.id));
   const multiKeys = new Set(state.multiSelection.map((item) => `${item.kind}:${item.id}`));
+  // 线宽按「屏幕像素标称」换算成米制后下发到 svg 根，样式表只引用变量。
+  // 与仪表盘 plan-2d 共用同一套换算与变量名，两处观感才可能一致。
+  const strokeVars = planStrokeVarsCss(planStrokeVars((px) => screenUnits(px, state.pxPerMeter)));
   return html`
     <div
       class="canvas-wrap${state.panning ? " is-panning" : ""}${state.spaceHeld ? " is-space" : ""}${state.tool === "room" ? " is-drawing" : ""}"
@@ -471,6 +690,7 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
         class="floorplan-canvas"
         viewBox=${viewBox}
         preserveAspectRatio="xMidYMid meet"
+        style=${strokeVars}
         @pointerdown=${(event: PointerEvent) => handlers.onPointerDown(event)}
         @pointermove=${(event: PointerEvent) => handlers.onPointerMove(event)}
         @pointerup=${(event: PointerEvent) => handlers.onPointerUp(event)}
@@ -479,11 +699,29 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
         @wheel=${(event: WheelEvent) => handlers.onWheel(event)}
         @contextmenu=${(event: MouseEvent) => handlers.onContextMenu(event)}
       >
+        <defs>
+          <!-- stop-color 必须走 style：作为 SVG 展示属性时 var() 不参与渲染，
+               会退化成默认黑色，在半透明下就成了压在房间上的暗斑。 -->
+          <radialGradient id="room-glow-gradient" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" style="stop-color:var(--fp-lit);stop-opacity:0.30"></stop>
+            <stop offset="55%" style="stop-color:var(--fp-lit);stop-opacity:0.055"></stop>
+            <stop offset="100%" style="stop-color:var(--fp-lit);stop-opacity:0"></stop>
+          </radialGradient>
+        </defs>
         ${image && box
           ? svg`<image href=${image.dataUrl} x="0" y="0" width=${box.width} height=${box.height} opacity=${imageOpacity}></image>`
           : nothing}
+        ${layer ? renderGrid(state) : nothing}
         ${layer
-          ? svg`${layer.rooms.map((room) => renderRoom(room, selectedRoomId, state.labelScales, handleRadius, handlers, multiRooms))}${renderFixtures(layer, handlers, multiKeys, state.selectedFixture, handleRadius, state.labelScales)}`
+          ? svg`${layer.rooms.map((room) => renderRoomBody(room, state, handleRadius, handlers, multiRooms))}
+            <!-- 房间地面上再压一层同样的网格：地面是不透明填充，会把底层网格整个盖掉，
+                 只留下房间外面那一圈，平面图就失去了「图纸」的连续感。 -->
+            <g class="fp-grid-on-floor" pointer-events="none">${renderGrid(state, true)}</g>
+            ${layer.rooms.map((room) => renderRoomGlow(room, state.litRooms.has(room.roomId)))}
+            ${renderWalls(state)}
+            ${renderFixtures(layer, handlers, multiKeys, state.selectedFixture, handleRadius, state.labelScales)}
+            ${renderDimensions(state)}
+            ${layer.rooms.map((room) => renderRoomLabelFor(room, state))}`
           : nothing}
         ${state.placePreview ? renderPlacePreview(state.placePreview) : nothing}
         ${drawingPoints.length > 0 ? renderDrawing(drawingPoints, state.snapPoint, state.pxPerMeter) : nothing}
