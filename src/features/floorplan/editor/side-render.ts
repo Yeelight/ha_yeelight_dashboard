@@ -89,6 +89,10 @@ export type SideState = {
   entities: EntityOption[];
   /** 选中家具所在房间对应的 区域 id；推荐"本房间的设备"靠它 */
   roomAreaId: string | null;
+  /** 选中的门窗是否已经离开墙（房间被拖走 / 改形之后）：画布上只剩警示十字，面板要说明原因 */
+  orphaned: boolean;
+  /** 保存前的硬条件没满足时的原因（没有任何房间关联区域）；null = 可以保存。 */
+  saveBlocked: string | null;
   /** 区域名映射，用于候选前缀"客厅 · " */
   areaNames: Map<string, string>;
   /**
@@ -433,6 +437,12 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
   const win = !isDoor ? (item as FloorplanDocWindow) : null;
   const patch = (values: Record<string, unknown>) => handlers.onPatchFixture(selection.kind as "door" | "window", selection.id, values);
   const labelScale = item.labelScale ?? state.labelScales.fixture;
+  // 离墙的门窗：画布上只有一个橙色十字，仪表盘上干脆不画——在这里说清楚为什么、怎么办
+  const offWall = state.orphaned
+    ? html`<p class="warn" role="status">
+        这${isDoor ? "扇门" : "扇窗"}不在任何墙上，仪表盘上不会显示。把它拖到墙边会自动吸附回去；不需要了就删除。
+      </p>`
+    : nothing;
   const slider = (
     caption: string,
     value: number,
@@ -482,6 +492,7 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
           </section>
         `;
   return html`
+    ${offWall}
     ${appearance}
     <div class="group">
       <div class="group-title">
@@ -1011,6 +1022,10 @@ export function renderSidePanel(state: SideState, handlers: SideHandlers): Templ
 
       ${state.message ? html`<div class="message">${state.message}</div>` : nothing}
       ${state.busy ? html`<div class="message busy">${state.busy}</div>` : nothing}
+      <!-- 保存被拦的原因要一直摆着：原来只在点了保存之后才说，右下角那个按钮看上去一直是能点的 -->
+      ${state.saveBlocked
+        ? html`<div class="message warn" role="status">${state.saveBlocked}</div>`
+        : nothing}
 
       <div class="side-foot">
         ${state.dirty ? html`<span class="dirty-dot" title="有改动还没保存到仪表盘">未保存</span>` : nothing}

@@ -606,6 +606,13 @@ export const floorplanDeviceSheetStyles = css`
       outline-offset: 2px;
     }
 
+    /* 未绑定物件的浮层里它是唯一的出路：做成实心主按钮，别让用户找不到下一步 */
+    .fp-pop-more.is-primary,
+    .fp-pop-more.is-primary:hover {
+      background: var(--fp-accent, #ffa811);
+      color: var(--yd-on-accent, #1b1e25);
+    }
+
     /* 与挂件抽屉的错误条同一种样子：图标 + 文字，淡红底、细红边 */
     .fp-pop-error {
       display: flex;

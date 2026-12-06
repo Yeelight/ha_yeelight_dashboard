@@ -33,6 +33,11 @@ export const EN_CONTROL = {
   "control.snapshot": "Snapshot",
   "control.weather": "Weather",
   "control.state": "State",
+  "control.humidity": "Target humidity",
+  "control.valve": "Valve",
+  "control.vacuum": "Robot vacuum",
+  "control.start": "Start",
+  "control.return": "Return to dock",
   "control.more_info": "More settings",
   "control.unavailable": "This device is no longer available. Link it again to control it here.",
   "control.call_failed": "The action failed. Try again."

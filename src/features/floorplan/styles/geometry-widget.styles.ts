@@ -455,9 +455,11 @@ export const floorplanWidgetStyles = css`
       border-top: 1px dashed var(--yd-border);
     }
 
+    /* 顺序与 HA 原生天气预报卡一致：低温 → 范围条 → 高温（条左冷右暖，数值方向要跟得上）。
+       温度列按内容留宽：-30.6° 这种负两位数小数塞不进 26px，会和雨伞图标粘在一起 */
     .fp-forecast-day {
       display: grid;
-      grid-template-columns: 36px 18px 26px minmax(0, 1fr) 26px 34px;
+      grid-template-columns: 36px 18px minmax(max-content, auto) minmax(0, 1fr) minmax(max-content, auto) 34px;
       align-items: center;
       gap: 6px;
       padding: 5px 6px;

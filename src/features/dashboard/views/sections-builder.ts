@@ -15,7 +15,8 @@ import { buildOnboardingCard, onboardingPending } from "../../onboarding/onboard
 const VIEW_META: Record<RecipeTarget, { titleKey: TranslationKey; path: string; icon: string }> = {
   overview: { titleKey: "view.overview", path: "overview", icon: "mdi:view-dashboard" },
   lighting: { titleKey: "view.lighting", path: "lighting", icon: "mdi:lightbulb-group" },
-  areas: { titleKey: "view.areas", path: "areas", icon: "mdi:floor-plan" },
+  // 户型图 tab 用的也是 mdi:floor-plan：两个 tab 同一个图标，只能靠位置分辨
+  areas: { titleKey: "view.areas", path: "areas", icon: "mdi:home-variant-outline" },
   routines: { titleKey: "view.routines", path: "scenes", icon: "mdi:movie-open-play" },
   environment: { titleKey: "view.environment", path: "environment", icon: "mdi:thermometer" },
   media: { titleKey: "view.media", path: "media", icon: "mdi:play-network" },
@@ -54,7 +55,6 @@ export function buildSectionsViews(context: DashboardContext): LovelaceViewConfi
           icon: meta.icon,
           type: `custom:${CANVAS_VIEW_TAG}`,
           ...withTheme,
-          layout_studio: true,
           cards: buildCanvasCards(
             sections.map((section) => ({ ...section, cards: section.cards.map(withCanvasGridOptions) })),
             { overrides: readLayoutOverrides(context, target) }

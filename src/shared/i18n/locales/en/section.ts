@@ -7,7 +7,7 @@ export const EN_SECTION = {
   "section.home":              "Home",
   "section.lighting":          "Lights",
   "section.media":             "Media",
-  "section.native_controls":   "Home Assistant cards",
+  "section.native_controls":   "More",
   "section.notes":             "Notes",
   "section.operations":        "Scenes & alerts",
   "section.quick_actions":     "Quick actions",

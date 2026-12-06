@@ -30,7 +30,6 @@ export function renderMediaBoard(host: PhaseARenderHost, summary: DashboardCardS
         ${stats.map((item) => html`<span><ha-icon .icon=${item.icon}></ha-icon><strong>${item.value}</strong><small>${item.label}</small></span>`)}
       </div>
       <div class="media-list">${media.slice(1, limit).map((entity) => renderEntityTile(host, host.hass, entity, "", "entity-row"))}</div>
-      ${renderSubtypeChips(host, subtype, ["hub", "player", "max-player", "broadcast", "voice", "remote"])}
     </div>
   `;
 }
@@ -133,14 +132,6 @@ function renderPresencePerson(host: PhaseARenderHost, entity: NormalizedEntity):
         <small>${personStateText(host, entity)}</small>
       </span>
     </button>
-  `;
-}
-
-function renderSubtypeChips(host: PhaseARenderHost, subtype: string | undefined, values: string[]): TemplateResult {
-  return html`
-    <div class="subtype-chips">
-      ${values.map((value) => html`<span class=${subtype === value ? "active" : ""}>${localize(host.hass, `editor.subtype.${value}` as Parameters<typeof localize>[1])}</span>`)}
-    </div>
   `;
 }
 

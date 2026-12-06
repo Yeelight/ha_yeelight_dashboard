@@ -2396,6 +2396,8 @@ export class LucoreFloorplanEditor extends LitElement {
       doc: this.doc,
       activeFloorId: this.activeFloorId,
       floorRooms: this.floorDoc?.rooms ?? [],
+      orphaned: false,
+      saveBlocked: null,
       selection: this.selection,
       multiSelection: this.multiSelection,
       image: this.image,
@@ -2729,6 +2731,21 @@ export class LucoreFloorplanEditor extends LitElement {
    * 家具按 at 点做多边形包含判定；门窗贴在墙上、at 点可能正好落在房间外，
    * 所以改用"最近的墙属于哪间房"（与几何层同一套吸附逻辑）。
    */
+  /**
+   * 选中的门窗是否已经离开墙（房间被拖走、改形或缩小之后）：画布上只剩一个警示十字，
+   * 仪表盘上不画。判定与几何层同一套吸附容差，面板据此把原因和补救办法说清楚。
+   */
+  private selectedFixtureOffWall(): boolean {
+    const selection = this.selection;
+    if (!selection || (selection.kind !== "door" && selection.kind !== "window")) return false;
+    const floor = this.doc.floors.find((candidate) => candidate.id === selection.floorId) ?? this.floorDoc;
+    const list = selection.kind === "door" ? floor?.doors : floor?.windows;
+    const item = (list ?? []).find((candidate) => candidate.id === selection.id);
+    if (!item) return false;
+    const layer = this.geometryLayer();
+    return layer ? snapPointToWall(item.at, layer.rooms, SNAP_TOLERANCE_M) === null : false;
+  }
+
   private selectedRoomAreaId(): string | null {
     const selection = this.selection;
     if (!selection) return null;
@@ -2856,6 +2873,8 @@ export class LucoreFloorplanEditor extends LitElement {
         ),
         // 选中家具所在房间对应的 区域：推荐"本房间的设备"靠它
         roomAreaId: this.selectedRoomAreaId(),
+        orphaned: this.selectedFixtureOffWall(),
+        saveBlocked: this.blockedReason(),
         areaNames: new Map(this.areas.map((area) => [area.id, area.name])),
         entityFilters: this.entityFilters,
         message: this.message,

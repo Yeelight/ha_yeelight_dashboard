@@ -124,71 +124,31 @@ type DragState = { id: string; pointerId: number; startX: number; startY: number
  * 叠在户型图上不抢戏。挂件尺寸档只定宽度，高度随内容、上限到视口内。
  */
 export const widgetLayerStyles = css`
+  /* 宿主是卡片栅格里的一格，与画布同一行（geometry-card.styles 的 [plan]）：自己不占高度，挂件按它绝对定位 */
   :host {
-    position: absolute;
-    inset: 0;
+    position: relative;
     z-index: 2;
     pointer-events: none;
   }
-  :host,
-  :host *,
-  :host *::before,
-  :host *::after {
-    box-sizing: border-box;
-  }
-  .fw {
-    position: absolute;
-    left: 0;
-    top: 0;
-    display: flex;
-    flex-direction: column;
-    max-height: calc(100% - 24px);
-    pointer-events: auto;
-    visibility: hidden;
-    background: color-mix(in srgb, var(--fp-surface-raised, var(--card-background-color, #1b1e25)) 90%, transparent);
-    -webkit-backdrop-filter: blur(14px) saturate(1.15);
-    backdrop-filter: blur(14px) saturate(1.15);
-    border: 1px solid color-mix(in srgb, var(--primary-text-color, #fff) 9%, transparent);
-    border-radius: 14px;
-    box-shadow:
-      0 10px 28px rgba(0, 0, 0, 0.2),
-      0 1px 2px rgba(0, 0, 0, 0.16);
-    color: var(--fp-text, var(--primary-text-color, #fff));
-    transition:
-      box-shadow 0.15s ease,
-      border-color 0.15s ease;
-  }
-  .fw[data-placed] {
-    visibility: visible;
-  }
-  /* 手机竖屏：两列窄卡，每块最高占视口三分之一（内部滚动），上下两排正好放得下默认的四块 */
-  :host([data-compact]) .fw {
-    width: calc((100% - 36px) / 2);
-    max-height: 34%;
-    padding: 8px 10px 6px;
-  }
-  :host([data-compact]) .fw-head {
-    min-height: 40px;
-    gap: 6px;
-    padding: 0 2px 0 8px;
-  }
-  /* 行里只留「状态圆 + 两行字」：箭头和右侧计数让位给名字与状态 */
-  :host([data-compact]) .fw-row {
-    grid-template-columns: 24px minmax(0, 1fr);
-    gap: 8px;
-    min-height: 40px;
-    padding-right: 2px;
-  }
-  :host([data-compact]) .fw-dot {
-    width: 24px;
-    height: 24px;
-  }
-  :host([data-compact]) .fw-chevron {
-    display: none;
-  }
-  /* 窄卡里两列放不下场景名：场景按钮改单列，一行一个 */
-  :host([data-compact]) .fw-chips {
+  /* 手机竖屏：挂件排到画布下方，单列铺满、跟着内容走，不叠在户型图上。
+     卡内布局沿用桌面那套——358px 宽的一张卡放得下「图标 温度 天气 高/低」和两列场景按钮 */
+  :host([data-compact]) {
+    display: grid;
     grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    pointer-events: auto;
+  }
+  :host([data-compact]) .fw {
+    position: static;
+    width: auto;
+    max-height: none;
+  }
+  /* 编辑面板在窄屏里也跟着内容排，不压住挂件 */
+  :host([data-compact]) .fw-palette {
+    position: static;
+    width: auto;
+    max-width: none;
+    max-height: none;
   }
   .fw.size-s {
     width: 220px;
@@ -322,6 +282,25 @@ export const widgetLayerStyles = css`
     color: var(--fp-lit, #ffa811);
     --mdc-icon-size: 18px;
   }
+  /* 灯光行尾的电源钮：这一行点下去是整间房开 / 关灯，不是进详情——别用「›」冒充导航 */
+  .fw-power {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--primary-text-color, #fff) 12%, transparent);
+    color: var(--fp-text-muted, var(--secondary-text-color, #9aa0a6));
+  }
+  .fw-power.is-on {
+    border-color: transparent;
+    background: var(--fp-lit, #ffa811);
+    color: #1b1e25;
+  }
+  .fw-power ha-icon {
+    --mdc-icon-size: 16px;
+  }
   /* 只给内容区的按钮阵列用：外壳 section 也带着类型标记 fw-scenes，同名规则会让标题和内容并排成两列 */
   .fw-chips {
     display: grid;
@@ -351,10 +330,15 @@ export const widgetLayerStyles = css`
     background: color-mix(in srgb, var(--fp-accent, #ffa811) 16%, transparent);
     border-color: color-mix(in srgb, var(--fp-accent, #ffa811) 40%, transparent);
   }
+  /* 场景名最多两行：单行省略时四个里三个都读不全（「易来示例: …」），两行才看得出点的是什么 */
   .fw-chip > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+    padding-block: 6px;
   }
   .fw-chip > ha-icon {
     flex: none;
@@ -895,7 +879,9 @@ export class FloorplanWidgetLayer extends LitElement {
   layout(forceMeasure = false): void {
     const vw = this.clientWidth;
     const vh = this.clientHeight;
-    if (!(vw > 0) || !(vh > 0)) return;
+    // 只拿宽度当门槛：窄屏里宿主排在画布下方，高度全靠挂件撑出来——此刻还是 0，
+    // 连高度一起要求就永远进不了窄屏分支，挂件也就永远不会显示
+    if (!(vw > 0)) return;
     const root = this.renderRoot;
     // 手机竖屏：挂件改成两列窄卡，四块默认挂件正好排成上下两排
     const compact = vw < COMPACT_VIEWPORT_WIDTH;
@@ -903,6 +889,18 @@ export class FloorplanWidgetLayer extends LitElement {
       this.compact = compact;
       forceMeasure = true;
       this.toggleAttribute("data-compact", compact);
+    }
+    if (compact) {
+      // 窄屏：挂件排在画布下方（:host([data-compact]) 的两列栅格），没有摆位可算，
+      //      只要把上一轮留下的 left / top 清掉并标记为已就位（样式靠它才显示）
+      for (const widget of this.visibleWidgets()) {
+        const el = root.querySelector<HTMLElement>(`.fw[data-id="${cssEscape(widget.id)}"]`);
+        if (!el) continue;
+        el.style.left = "";
+        el.style.top = "";
+        el.dataset.placed = "1";
+      }
+      return;
     }
     const placements: Array<{ el: HTMLElement; rect: Box }> = [];
     const docks = new Map<WidgetDock, Array<{ widget: FloorplanWidget; size: Box }>>();
@@ -1147,13 +1145,30 @@ export class FloorplanWidgetLayer extends LitElement {
     return html`<div class="fw-rows">
       ${rooms.map((room) => {
         const on = room.on > 0;
-        return html`<div class="fw-row" role="button" tabindex="0" data-area-id=${room.areaId} @click=${() => this.toggleRoom(room.lights, on)}>
+        return html`<div
+          class="fw-row"
+          role="button"
+          tabindex="0"
+          aria-pressed=${on ? "true" : "false"}
+          data-area-id=${room.areaId}
+          @click=${() => this.toggleRoom(room.lights, on)}
+          @keydown=${(event: KeyboardEvent) => this.onRowKeydown(event, () => this.toggleRoom(room.lights, on))}
+        >
           <span class="fw-dot${on ? " is-on" : ""}"><ha-icon icon="mdi:lightbulb-outline"></ha-icon></span>
           <span class="fw-line"><b>${room.name}</b><small>${localize(this.hass, on ? "floorplan.room_lights_on" : "floorplan.room_lights_off", { count: room.on })}</small></span>
-          <ha-icon class="fw-chevron" icon="mdi:chevron-right"></ha-icon>
+          <span class="fw-power${on ? " is-on" : ""}" aria-hidden="true">
+            <ha-icon icon=${on ? "mdi:power" : "mdi:power-standby"}></ha-icon>
+          </span>
         </div>`;
       })}
     </div>`;
+  }
+
+  /** 行能聚焦就得能用键盘触发：回车 / 空格等同于点击（div 不会自己响应）。 */
+  private onRowKeydown(event: KeyboardEvent, run: () => void): void {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    run();
   }
 
   private mediaItem(widget: FloorplanWidget): MediaItem | null {
@@ -1618,7 +1633,8 @@ export class FloorplanWidgetLayer extends LitElement {
   // ---------------- 拖动 ----------------
 
   private dragStart(event: PointerEvent, widget: FloorplanWidget): void {
-    if (!this.edit || (event.pointerType === "mouse" && event.button !== 0)) return;
+    // 窄屏里挂件跟着内容排，没有摆位可拖：增删、恢复默认照常可用
+    if (this.compact || !this.edit || (event.pointerType === "mouse" && event.button !== 0)) return;
     const head = event.currentTarget as HTMLElement;
     const el = head.closest<HTMLElement>(".fw");
     if (!el) return;

@@ -216,6 +216,13 @@ export const dashboardCardControlStyles = css`
     min-height: 36px;
   }
 
+  /* 列表底部的「查看其余 N 条」：居中一整行，读起来是一个去向，不像又多了一条数据 */
+  .list-more {
+    display: flex;
+    justify-content: center;
+    margin-top: 8px;
+  }
+
   /* 主按钮实色琥珀底；次级按钮保持浅琥珀，不跟标题抢视线。 */
   .primary-action {
     color: var(--yd-on-accent);

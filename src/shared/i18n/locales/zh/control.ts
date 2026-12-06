@@ -29,6 +29,11 @@ export const ZH_CONTROL: Record<keyof typeof EN_CONTROL, string> = {
   "control.snapshot": "快照",
   "control.weather": "天气",
   "control.state": "状态",
+  "control.humidity": "目标湿度",
+  "control.valve": "阀门",
+  "control.vacuum": "扫地机",
+  "control.start": "开始",
+  "control.return": "回充",
   "control.more_info": "更多设置",
   "control.unavailable": "这个设备已不可用，重新绑定后才能在这里控制。",
   "control.call_failed": "操作没有成功，请再试一次。"

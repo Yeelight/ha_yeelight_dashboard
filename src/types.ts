@@ -161,7 +161,6 @@ export type LovelaceViewConfig = {
   cards?: LovelaceCardConfig[];
   style?: Record<string, string>;
   subview?: boolean;
-  layout_studio?: boolean;
 };
 export type LovelaceDashboardConfig = { views: LovelaceViewConfig[] };
 

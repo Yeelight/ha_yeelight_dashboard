@@ -119,7 +119,8 @@ function writeCollapsed(collapsed: boolean): void {
 
 export function buildOnboardingCard(): LovelaceCardConfig {
   // 不带 entities：通用卡片管线靠 entities 决定渲染/编辑，向导卡不走那套。
-  return { type: `custom:${ONBOARDING_TAG}`, view_layout: { key: "overview.onboarding" } };
+  // floating：向导卡悬浮在右下角，画布布局不为它留格子。
+  return { type: `custom:${ONBOARDING_TAG}`, view_layout: { key: "overview.onboarding", floating: true } };
 }
 
 export class YeelightDashboardOnboardingCard extends LitElement implements LovelaceCardElement {

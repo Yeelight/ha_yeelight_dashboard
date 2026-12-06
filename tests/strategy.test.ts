@@ -151,14 +151,58 @@ describe("dashboard strategy", () => {
 
     const overview = dashboard.views.find((view) => view.path === "overview")!;
     expect(overview.type).toBe("custom:yeelight-dashboard-canvas-view");
-    expect(overview.layout_studio).toBe(true);
     expect(overview.sections).toBeUndefined();
     expect(overview.cards?.[0].view_layout).toMatchObject({ key: "overview.hero", x: 0, y: 0, w: 12, h: 4 });
-    // 画布按槽位摆放，卡片在这里必须带上数字行数。
-    expect(overview.cards?.[0].grid_options).toEqual({ columns: 12, rows: 9 });
-    expect(overview.cards?.[1].grid_options).toEqual({ columns: 12, rows: 8 });
+    // 画布按槽位摆放，卡片在这里必须带上数字行数（默认表：主视觉满宽、其余半宽）。
+    expect(overview.cards?.[0].grid_options).toEqual({ columns: 12, rows: 5 });
+    expect(overview.cards?.[1].grid_options).toEqual({ columns: 6, rows: 5 });
     expect(overview.cards?.[1].view_layout).toMatchObject({ key: "overview.lights", x: 0, w: 6, h: 2 });
     expect(Number((overview.cards?.[1].view_layout as { y?: number } | undefined)?.y)).toBeGreaterThanOrEqual(4);
+  });
+
+  it("lays canvas cards out as a full-width hero over two half-width columns", async () => {
+    // 不带 input_boolean.yl_setup_done：向导还没做完，向导卡会出现在总览里。
+    const ha = hass(
+      {
+        "light.ceiling": entity("light.ceiling", "on"),
+        "scene.movie": entity("scene.movie")
+      },
+      {
+        areas: [{ area_id: "living", name: "Living Room" }],
+        devices: [{ id: "device-1", area_id: "living", manufacturer: "Yeelight" }],
+        entities: [
+          { entity_id: "light.ceiling", platform: "yeelight_pro", device_id: "device-1" },
+          { entity_id: "scene.movie", platform: "yeelight_pro", device_id: "device-1" }
+        ]
+      }
+    );
+
+    const dashboard = await YeelightDashboardStrategy.generate({ layout_mode: "canvas" }, ha);
+    const overview = dashboard.views.find((view) => view.path === "overview")!;
+    type Layout = { key: string; x: number; y: number; w: number; h: number; floating?: boolean };
+    const layouts = (overview.cards || []).map((card) => card.view_layout as Layout);
+    const layoutOf = (key: string) => layouts.find((layout) => layout.key === key);
+
+    // 向导卡悬浮在右下角：不占格子，也就不会把主视觉往下顶。
+    expect(layoutOf("overview.onboarding")).toMatchObject({ floating: true });
+    expect(layoutOf("overview.hero")).toMatchObject({ x: 0, y: 0, w: 12, h: 5 });
+    // 主视觉下面两列：灯在左、房间在右。
+    expect(layoutOf("overview.lights")).toMatchObject({ x: 0, y: 5, w: 6 });
+    expect(layoutOf("overview.rooms")).toMatchObject({ x: 6, y: 5, w: 6 });
+    // 再往下的卡回填到较矮一列的下方的空位，而不是另起一行留一个大洞。
+    for (const layout of layouts) {
+      if (layout.key === "overview.hero" || layout.floating) continue;
+      expect(layout.w).toBe(6);
+      expect(layout.y).toBeGreaterThanOrEqual(5);
+    }
+    // 没有任何两张卡重叠。
+    const placed = layouts.filter((layout) => !layout.floating);
+    for (const [index, a] of placed.entries()) {
+      for (const b of placed.slice(index + 1)) {
+        const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+        expect(apart, `${a.key} overlaps ${b.key}`).toBe(true);
+      }
+    }
   });
 
   it("applies profile defaults and selected area filtering", async () => {

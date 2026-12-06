@@ -18,17 +18,16 @@ const floorplanShellStyles = css`
        结构与其它卡一致：.card 四行栅格 = 标题 / 工具条 / 画布 / 说明
        ============================================================ */
     .card.floorplan-geometry {
-      grid-template-rows: auto auto minmax(0, 1fr) auto;
-      /* 视角控件展开时多占一行：否则它会挤进「画布」那一行，被压成 22px 并盖在画布上 */
-      &.has-viewbar {
-        grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-      }
-      /* 环境面板同理；两个面板同时展开就多占两行 */
+      /* [plan] 是画布那一行，挂件层与它叠在同一行（见下面的挂件层规则）。
+         视角控件 / 环境面板展开时各多占一行（否则会挤进画布行、被压成 22px 盖在画布上），
+         行数用变量拼：四种展开组合共用这一张行表，窄屏那版也只改最后几行。 */
+      grid-template-rows: auto auto var(--fp-bar-rows, ) [plan] minmax(0, 1fr) auto;
+      &.has-viewbar,
       &.has-envbar {
-        grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+        --fp-bar-rows: auto;
       }
       &.has-viewbar.has-envbar {
-        grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+        --fp-bar-rows: auto auto;
       }
       /* 高度跟着内容走，但不超过一屏：上限由卡片按它在页面上的起点写进 --fp-card-max-h。
          没有它时上游整条链都是内容撑高，svg 按 viewBox 固有比例把卡顶到 1100px。 */
@@ -127,6 +126,28 @@ const floorplanShellStyles = css`
     .fp-legend i.on {
       background: var(--fp-lit);
       box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-lit) 18%, transparent);
+    }
+
+    /* 画布和挂件层都显式放进 [plan] 那一格：只写挂件层的话，它先占了这一格，
+       自动排版的画布会被挤到下一行（画布行变成 0 高，挂件层跟着塌成一条线）。 */
+    .card.floorplan-geometry > .fp-viewport,
+    yeelight-dashboard-floorplan-widget-layer {
+      grid-row: plan;
+      grid-column: 1;
+    }
+
+    /* 手机竖屏：挂件挪到画布下方独占一行，不再盖住户型图（挂件层自己会切成两列窄卡） */
+    @container (max-width: 639px) {
+      .card.floorplan-geometry {
+        grid-template-rows: auto auto var(--fp-bar-rows, ) [plan] minmax(300px, 1fr) [widgets] auto auto;
+        /* 手机上页面本来就上下滚：挂件排在画布下方后整卡比一屏高，不再按一屏封顶
+           （封顶的话 1fr 的画布行会被挤成一条缝，户型图又没了） */
+        max-height: none;
+      }
+
+      yeelight-dashboard-floorplan-widget-layer {
+        grid-row: widgets;
+      }
     }
 
     /* ---------- 小屏 ---------- */

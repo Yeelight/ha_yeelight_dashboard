@@ -4,6 +4,7 @@ import {
   FURNITURE_HEIGHT_M,
   ISO_PRESET,
   applyViewPreset,
+  matchedViewPreset,
   buildIsoScene,
   furnitureFaces,
   isoSceneViewBox,
@@ -242,6 +243,21 @@ describe("applyViewPreset", () => {
 
   it("elevation preset keeps yaw and flattens to the slider minimum", () => {
     expect(applyViewPreset("elevation", 200, 60)).toEqual({ yaw: 200, pitch: ISO_PRESET.minPitch });
+  });
+});
+
+describe("matchedViewPreset", () => {
+  it("flags the preset the camera currently sits on", () => {
+    expect(matchedViewPreset(200, 90)).toBe("top");
+    expect(matchedViewPreset(200, ISO_PRESET.minPitch)).toBe("elevation");
+    expect(matchedViewPreset(45, 35.3)).toBe("iso");
+    expect(matchedViewPreset(405, ISO_PRESET.pitch)).toBe("iso");
+  });
+
+  it("returns null once the user has dragged away from every preset", () => {
+    expect(matchedViewPreset(30, 30)).toBeNull();
+    expect(matchedViewPreset(45, 50)).toBeNull();
+    expect(matchedViewPreset(135, ISO_PRESET.pitch)).toBeNull();
   });
 });
 

@@ -7,7 +7,7 @@ export type MetricAction = ({ type: "navigate" } & NavigationTarget) | { type: "
 /** key 是指标的稳定标识（metric.* 词条名），卡片配置的 metrics 白名单按它筛选。 */
 export type Metric = { key: string; value: number; label: string; tone: "neutral" | "hot" | "ok" | "warn"; entities?: string[]; action?: MetricAction };
 
-const NAVIGATE: Record<MetricViewPath, { type: "navigate" } & NavigationTarget> = {
+export const NAVIGATE: Record<MetricViewPath, { type: "navigate" } & NavigationTarget> = {
   lighting: { type: "navigate", viewPath: "lighting", nativePath: "/light?historyBack=1" },
   areas: { type: "navigate", viewPath: "areas", nativePath: "/config/areas/dashboard?historyBack=1" },
   scenes: { type: "navigate", viewPath: "scenes", nativePath: "/config/scene/dashboard?historyBack=1" },
@@ -70,7 +70,7 @@ export function metricsFor(hass: HomeAssistant | undefined, kind: DashboardCardK
     }
     return [
       { value: summary.issues.length, key: "metric.issues", label: localize(hass, "metric.issues"), tone: summary.issues.length ? "warn" : "ok", entities: ids(summary.issues), action: NAVIGATE.health },
-      { value: summary.unknown.length, key: "metric.unknown", label: localize(hass, "metric.unknown"), tone: "neutral", entities: ids(summary.unknown), action: NAVIGATE.health },
+      { value: summary.unavailable.length, key: "metric.unavailable", label: localize(hass, "metric.unavailable"), tone: summary.unavailable.length ? "warn" : "neutral", entities: ids(summary.unavailable), action: NAVIGATE.health },
       { value: summary.entities.length, key: "metric.entities", label: localize(hass, "metric.entities"), tone: "neutral", entities: ids(summary.entities), action: ENTITIES_NAVIGATE }
     ];
   }

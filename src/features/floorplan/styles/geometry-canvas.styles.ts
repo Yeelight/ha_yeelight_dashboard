@@ -6,7 +6,7 @@ import { css } from "lit";
  */
 export const floorplanCanvasStyles = css`
     /* ---------- 画布 ---------- */
-    /* 挂件层的挂载点：自己不占盒子，里面的挂件层按 .fp-viewport 定位 */
+    /* 挂件层的挂载点：自己不占盒子，里面的挂件层才是栅格子项 */
     .fp-board {
       display: contents;
     }

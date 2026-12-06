@@ -12,6 +12,9 @@ export function buildCanvasCards(sections: LovelaceSectionConfig[], options: Can
 
   return cards.map((card, index) => {
     const key = semanticKey(card, index);
+    if (isFloatingCard(card)) {
+      return { ...card, view_layout: { x: 0, y: 0, w: 0, h: 0, key, floating: true } };
+    }
     const size = sizeForCard(card, columns);
     const override = options.overrides?.[key];
     const box = override ? placeBox(occupied, mergeOverride(size, override), columns) : findOpenBox(occupied, size, columns);
@@ -20,6 +23,26 @@ export function buildCanvasCards(sections: LovelaceSectionConfig[], options: Can
       ...card,
       view_layout: { ...box, key }
     };
+  });
+}
+
+/**
+ * 这批卡片在「没有任何布局覆盖」时的摆位。
+ * 画布用它和当前摆位比对：只把与默认不同的卡存成覆盖（默认值以后再调整，没动过的卡能跟着变），
+ * 「恢复默认」也回到这里。
+ */
+export function defaultCanvasLayouts(
+  cards: LovelaceCardConfig[],
+  options: CanvasLayoutOptions = {}
+): CanvasCardConfig["view_layout"][] {
+  const columns = clampInt(options.columns, 4, 24, DEFAULT_COLUMNS);
+  const occupied: CanvasLayoutBox[] = [];
+  return cards.map((card, index) => {
+    const key = semanticKey(card, index);
+    if (isFloatingCard(card)) return { x: 0, y: 0, w: 0, h: 0, key, floating: true };
+    const box = findOpenBox(occupied, sizeForCard(card, columns), columns);
+    occupied.push(box);
+    return { ...box, key };
   });
 }
 
@@ -68,6 +91,12 @@ function sizeForCard(card: LovelaceCardConfig, columns: number): CanvasLayoutBox
     w: fullWidth ? columns : clampInt(options.columns, 2, columns, 6),
     h: clampInt(options.rows, 1, 12, fullWidth ? 3 : 2)
   };
+}
+
+/** 卡片是否悬浮在画布之上（自己定位、不占格子，例如新手向导）。 */
+export function isFloatingCard(card: LovelaceCardConfig): boolean {
+  const layout = card.view_layout as { floating?: unknown } | undefined;
+  return layout?.floating === true;
 }
 
 /** 卡片是否声明了整行宽度（canvas 与 sections 两种模式都按这个约定处理）。 */

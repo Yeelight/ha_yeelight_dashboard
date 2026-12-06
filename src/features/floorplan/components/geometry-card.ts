@@ -5,10 +5,12 @@ import { areaNativePath, fireMoreInfo, navigateToNativePath } from "../../../dom
 import { brightnessOf } from "./lights-card";
 import { floorplanCardStyles } from "../styles/floorplan";
 import { localize, stateText, type TranslationKey } from "../../../shared/i18n/index";
+import { StrategyConfigWriter } from "../../../shared/lovelace/strategy-config";
 import {
   DEFAULT_PITCH_DEG,
   ISO_PRESET,
   applyViewPreset,
+  matchedViewPreset,
   loadIsoViewConfig,
   saveIsoViewConfig,
   type IsoViewPreset
@@ -108,7 +110,7 @@ import {
   type ManualEnvironmentValues
 } from "../../../domain/floorplan/environment-config";
 import { environmentDraftFromPreset, resolveEnvironment } from "./environment-light";
-import { claimHandover, takeHandover } from "./view-handover";
+import { claimHandover, takeHandover } from "../../../shared/view-handover";
 import type { Renderable } from "./types";
 import {
   DEFAULT_VIEW,
@@ -330,7 +332,7 @@ export class FloorplanGeometryCard extends LitElement {
   /** 环境面板展开态：与视角控制一样默认收起 */
   private showEnvironment = false;
   /** 配置落盘串行队列：看板挂件与环境设置同时保存时，后一次要读到前一次写完的配置 */
-  private strategySaveChain: Promise<unknown> = Promise.resolve();
+  private strategyWriter = new StrategyConfigWriter(() => this.hass, () => this.touchView?.());
   /** 视图交接（见 view-handover.ts）：是否已登记为在屏卡片；续期函数，未登记时为 null */
   private viewClaimed = false;
   private touchView: (() => void) | null = null;
@@ -1347,10 +1349,21 @@ export class FloorplanGeometryCard extends LitElement {
   /** 未绑定物件的本地快捷浮层：控件按类型给，操作只落内存；底部固定「去绑定」。 */
   private renderFixturePopover(layer: FloorplanGeometryLayer, selection: Extract<Selection, { kind: "fixture" }>): Renderable {
     const found = this.findFixture(layer, selection.fixtureId);
-    const name =
-      found?.item.name ||
-      (found?.kind === "furniture" ? furnitureCategory(found.item.type).label : found?.item.name) ||
-      "";
+    // 标题不能是空的（门窗、帘轨常常没起名字，浮层第一行就成了「关闭」）：
+    // 门窗写「所在房间 · 门」，家具用类型名（「双人床」）
+    const typeName =
+      found?.kind === "furniture"
+        ? furnitureCategory(found.item.type).label
+        : found?.kind === "door"
+          ? localize(this.hass, "floorplan.fixture_door" as TranslationKey)
+          : found?.kind === "window"
+            ? localize(this.hass, "floorplan.fixture_window" as TranslationKey)
+            : "";
+    const roomName =
+      found && found.kind !== "furniture"
+        ? (layer.rooms.find((room) => room.roomId === found.item.roomId)?.name ?? "")
+        : "";
+    const name = found?.item.name || (roomName ? `${roomName} · ${typeName}` : typeName);
     const local = this.localFixtureStates[selection.fixtureId];
     return renderFixturePopover(
       this.hass,
@@ -1728,39 +1741,9 @@ export class FloorplanGeometryCard extends LitElement {
     }
   }
 
-  /**
-   * 把若干字段写回仪表盘配置的 strategy：读出当前 lovelace 配置，只改这几个字段再存回。
-   * 看板挂件（floorplan_widgets）与自然光设置（floorplan_environment）共用。
-   *
-   * 只认 {"strategy": {...}} 这种包裹形式。这张卡若是手工加在普通仪表盘里，没有 strategy 可写——
-   * 这时宁可提示保存失败，也不能拿一份 strategy 配置把人家整个仪表盘覆盖掉。
-   */
-  private async saveStrategyFields(fields: Record<string, unknown>): Promise<void> {
-    const hass = this.hass;
-    if (!hass?.callWS) return;
-    const urlPath = hass.panelUrl || "yeelight";
-    // 读—改—写必须串行：两次保存并发时，后一次会拿旧配置当底，把前一次刚写的字段盖掉
-    const run = this.strategySaveChain.then(async () => {
-      // 排到队首时卡可能已经没有 hass 了（被卸载又复用）
-      if (!hass?.callWS) return;
-      // 这条命令直接返回配置本体（{"strategy": {...}}）；兼容包了一层 config 的形态
-      const current = await hass.callWS<Record<string, unknown> | null | undefined>({
-        type: "lovelace/config",
-        url_path: urlPath
-      });
-      const config = (current?.config ?? current) as Record<string, unknown> | null | undefined;
-      const strategy = config?.strategy;
-      if (!strategy || typeof strategy !== "object" || Array.isArray(strategy)) throw new Error("no strategy config");
-      // 存盘会让 HA 重画整张仪表盘：先把视图交接记录续到最新，重建出来的那张卡才接得上现在的立体视图
-      this.touchView?.();
-      await hass.callWS({
-        type: "lovelace/config/save",
-        url_path: urlPath,
-        config: { strategy: { ...(strategy as Record<string, unknown>), ...fields } }
-      });
-    });
-    this.strategySaveChain = run.catch(() => undefined);
-    await run;
+  /** 把若干字段写回仪表盘配置的 strategy：看板挂件（floorplan_widgets）与自然光设置（floorplan_environment）共用。 */
+  private saveStrategyFields(fields: Record<string, unknown>): Promise<void> {
+    return this.strategyWriter.save(fields);
   }
 
   private showSaveError(key: TranslationKey, error: unknown): void {
@@ -3113,6 +3096,12 @@ export class FloorplanGeometryCard extends LitElement {
 
   private renderViewbar(): Renderable {
     if (this.viewMode !== "3d" || !this.showControls) return nothing;
+    const active = matchedViewPreset(this.yawDeg, this.pitchDeg);
+    const chip = (preset: IsoViewPreset, key: TranslationKey) => html`
+      <button class=${`fp-chip ${active === preset ? "on" : ""}`} aria-pressed=${active === preset ? "true" : "false"} @click=${() => this.applyPreset(preset)}>
+        ${localize(this.hass, key)}
+      </button>
+    `;
     return html`<div class="fp-viewbar">
       <label class="fp-slider">
         <span>${localize(this.hass, "floorplan.iso_view" as TranslationKey)}</span>
@@ -3141,12 +3130,9 @@ export class FloorplanGeometryCard extends LitElement {
         <output>${Math.round(this.pitchDeg)}°</output>
       </label>
       <div class="fp-presets">
-        <button class="fp-chip" @click=${() => this.applyPreset("iso")}
-          >${localize(this.hass, "floorplan.preset_iso" as TranslationKey)}</button>
-        <button class="fp-chip" @click=${() => this.applyPreset("top")}
-          >${localize(this.hass, "floorplan.preset_top" as TranslationKey)}</button>
-        <button class="fp-chip" @click=${() => this.applyPreset("elevation")}
-          >${localize(this.hass, "floorplan.preset_elevation" as TranslationKey)}</button>
+        ${chip("iso", "floorplan.preset_iso")}
+        ${chip("top", "floorplan.preset_top")}
+        ${chip("elevation", "floorplan.preset_elevation")}
       </div>
     </div>`;
   }
@@ -3414,13 +3400,13 @@ export class FloorplanGeometryCard extends LitElement {
             : is3d
               ? this.render3d(layer)
               : this.render2d(layer, glowId)}
-          ${layer ? this.renderBoard() : nothing}
           ${layer ? this.renderWidgetDrawer() : nothing}
           ${layer ? this.renderSelection(layer) : nothing}
           ${this.renderTip()}
           ${this.renderContextMenu()}
           ${this.showZoomHint && layer ? html`<div class="fp-zoom-pill">${zoomHint}</div>` : nothing}
         </div>
+        ${layer ? this.renderBoard() : nothing}
         ${layer
           ? this.renderFoot(layer)
           : html`<div class="fp-foot"><span> </span><span> </span></div>`}

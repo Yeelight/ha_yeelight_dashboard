@@ -6,6 +6,8 @@ export type CanvasLayoutBox = {
   w: number;
   h: number;
   z?: number;
+  /** 悬浮卡（如新手向导）自己定位，不占画布格子。 */
+  floating?: boolean;
 };
 
 export type CanvasLayoutOverride = Partial<CanvasLayoutBox>;

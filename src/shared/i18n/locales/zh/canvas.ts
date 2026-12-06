@@ -1,15 +1,20 @@
 import type { EN_CANVAS } from "../en/canvas";
 
 export const ZH_CANVAS: Record<keyof typeof EN_CANVAS, string> = {
-  "canvas.card":                        "卡片",
-  "canvas.copied_layout":                        "布局 JSON 已复制。请打开策略编辑器并导入已复制的画布布局。",
-  "canvas.copy_failed":                        "无法访问剪贴板。请展开覆盖 JSON 后手动复制。",
-  "canvas.copy_layout":                        "复制布局 JSON",
-  "canvas.empty":                        "暂未匹配到可展示的卡片。",
-  "canvas.layout_controls":                        "布局控制",
-  "canvas.move_card":                        "移动卡片",
-  "canvas.overrides":                        "覆盖 JSON",
-  "canvas.resize_card":                        "调整卡片尺寸",
-  "canvas.studio_help":                        "在这里拖拽或缩放卡片，复制布局后到仪表盘策略编辑器中导入。",
-  "canvas.studio_title":                        "布局工作台",
+  "canvas.card": "卡片",
+  "canvas.empty": "暂未匹配到可展示的卡片。",
+  "canvas.layout_controls": "布局控制",
+  "canvas.move_card": "移动卡片",
+  "canvas.resize_card": "调整卡片尺寸",
+  "canvas.studio_title": "布局工作台",
+  "canvas.studio_help": "拖动或缩放卡片，改动会保存到仪表盘。",
+  "canvas.studio_enter": "调整布局",
+  "canvas.studio_done": "完成",
+  "canvas.studio_reset": "恢复默认布局",
+  "canvas.studio_reset_confirm": "再点一次，确认恢复默认布局",
+  "canvas.studio_dirty": "有改动还没保存",
+  "canvas.studio_saving": "保存中…",
+  "canvas.studio_saved": "已保存到仪表盘",
+  "canvas.studio_save_failed": "保存失败：",
+  "canvas.studio_offline": "还没有连上 Home Assistant。"
 } as const;

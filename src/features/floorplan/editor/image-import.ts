@@ -24,6 +24,49 @@ export async function shrinkDataUrl(dataUrl: string, size: { width: number; heig
   return canvas.toDataURL("image/jpeg", 0.85);
 }
 
+/** 发给识别模型 / 上传到媒体库的图片体积上限：超过就重新编码（最长边 already 压到 MAX_IMAGE_EDGE_PX）。 */
+export const MAX_ANALYSIS_IMAGE_BYTES = 2 * 1024 * 1024;
+
+/** 纯函数：识别前是否需要压缩（边长超上限，或文件本身太大——手机原图常见 4000px、十几 MB）。 */
+export function needsShrink(width: number, height: number, bytes: number): boolean {
+  return needsResize(width, height) || bytes > MAX_ANALYSIS_IMAGE_BYTES;
+}
+
+/**
+ * 识别前把过大的图压到最长边 MAX_IMAGE_EDGE_PX（JPEG 0.85）。模型看 2048px 足够认墙线，
+ * 直连模型会撞请求体上限，走媒体库也白占板端空间。
+ * *
+ * 读不出尺寸（SVG / 损坏文件）或压完反而更大时原样返回，让后面的流程照常报错。
+ */
+export async function shrinkImageFile(file: File): Promise<File> {
+  try {
+    const dataUrl = await fileToDataUrl(file);
+    const size = await imageNaturalSize(dataUrl);
+    if (!needsShrink(size.width, size.height, file.size)) return file;
+    const scale = Math.min(1, MAX_IMAGE_EDGE_PX / Math.max(size.width, size.height));
+    const width = Math.max(1, Math.round(size.width * scale));
+    const height = Math.max(1, Math.round(size.height * scale));
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("decode failed"));
+      image.src = dataUrl;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) return file;
+    context.drawImage(image, 0, 0, width, height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    if (!blob || blob.size >= file.size) return file;
+    const base = (file.name || "floorplan").replace(/\.[^.]+$/, "");
+    return new File([blob], `${base}.jpg`, { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
+}
+
 export async function fileToDataUrl(file: File): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();

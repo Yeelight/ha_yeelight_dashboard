@@ -111,7 +111,9 @@ try {
           !lighting.some((card) => card.type === "tile") &&
           lightingSections.every((section) => (section.cards || []).length === 1) &&
           !scenes.some((card) => card.type === "button") &&
-          scenes.some((card) => card.type === "custom:yeelight-dashboard-routines-card" && card.subtype === "overview") &&
+          // 这套 HA 里没有可用的场景 / 例程时，场景页是空状态卡；有内容时是一张「场景」卡。
+          (scenes.some((card) => card.type === "custom:yeelight-dashboard-routines-card" && card.subtype === "overview") ||
+            scenes.some((card) => card.type === "custom:yeelight-dashboard-empty-state-card")) &&
           !scenes.some((card) => card.type === "custom:yeelight-dashboard-panel-actions-card") &&
           !environment.some((card) => card.type === "tile"),
         lightingTypes: lighting.map((card) => card.type),
@@ -260,7 +262,7 @@ try {
     }
 
     async function validateStrategyEditor(currentHass) {
-      const editor = strategy.getConfigElement?.();
+      const editor = await strategy.getConfigElement?.();
       if (!editor) return { ok: false, reason: "strategy editor missing" };
       editor.hass = currentHass;
       editor.setConfig?.({ layout_mode: "canvas" });
@@ -315,9 +317,18 @@ try {
       const viewPaths = [...new Set(summary.map((item) => item.viewPath).filter(Boolean))];
       const entityMetricCount = summary.filter((item) => item.kind === "metric" && item.entityId).length;
       return {
-        ok:
+        // 聚合入口的导航约定（src/domain/actions.ts）：在本仪表盘的别的视图上点，留在仪表盘里切视图；
+      // 已经在目标视图上再点，往下一层去 HA 原生页；卡片被放进别的仪表盘时视图路径不存在，只能去原生页。
+      ok:
           samples.length >= 3 &&
-          clicks.every((item) => item.locationChanged && item.nativePath && item.afterUrl === item.nativePath && !item.moreInfo) &&
+          clicks.every(
+            (item) =>
+              item.locationChanged &&
+              !item.moreInfo &&
+              // 切视图时地址栏上的查询串原样保留。
+              item.fromOtherView.split("?")[0] === `/yeelight-dashboard-live-smoke/${item.viewPath}` &&
+              (!item.nativePath || (item.fromTargetView === item.nativePath && item.outsideDashboard === item.nativePath))
+          ) &&
           entityMetricCount === 0,
         clicks,
         controlCount: controls.length,
@@ -339,10 +350,21 @@ try {
       };
       window.addEventListener("hass-more-info", onMoreInfo, { once: true });
       window.addEventListener("location-changed", onLocationChanged, { once: true });
-      try {
-        history.replaceState(null, "", "/yeelight-dashboard-live-smoke/overview?edit=1");
+      const click = async () => {
         control.element.click();
         await new Promise((resolve) => setTimeout(resolve, 50));
+        return `${location.pathname}${location.search}${location.hash}`;
+      };
+      let fromOtherView = "";
+      let fromTargetView = "";
+      let outsideDashboard = "";
+      try {
+        history.replaceState(null, "", "/yeelight-dashboard-live-smoke/overview?edit=1");
+        fromOtherView = await click();
+        history.replaceState(null, "", `/yeelight-dashboard-live-smoke/${control.viewPath}`);
+        fromTargetView = await click();
+        history.replaceState(null, "", "/some-other-dashboard/home");
+        outsideDashboard = await click();
       } finally {
         window.removeEventListener("hass-more-info", onMoreInfo);
         window.removeEventListener("location-changed", onLocationChanged);
@@ -352,8 +374,9 @@ try {
         text: control.text,
         viewPath: control.viewPath,
         nativePath: control.nativePath,
-        afterPath: location.pathname,
-        afterUrl: `${location.pathname}${location.search}${location.hash}`,
+        fromOtherView,
+        fromTargetView,
+        outsideDashboard,
         moreInfo,
         locationChanged
       };
@@ -649,5 +672,5 @@ async function injectBundle(page, source, resourceUrl) {
         host.append(viewEl);
       }
     };
-  }, source);
+  }, { bundle: source, servedUrl: resourceUrl });
 }

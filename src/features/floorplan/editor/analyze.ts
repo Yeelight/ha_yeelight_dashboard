@@ -19,6 +19,7 @@
 import type { HomeAssistant } from "../../../types";
 import { FloorplanDocument } from "../../../domain/floorplan/types";
 import { parseFloorplanDocument } from "../../../domain/floorplan/parse";
+import { shrinkImageFile } from "./image-import";
 
 export type AnalyzeProgress = (stage: "upload" | "analyze" | "done") => void;
 
@@ -463,9 +464,11 @@ export async function analyzeFloorplanImage(
   file: File,
   config: AnalyzeConfig
 ): Promise<FloorplanDocument> {
+  // 先把过大的图压到 2048px：手机原图直连模型会撞请求体上限，走媒体库也白占板端空间
+  const source = await shrinkImageFile(file);
   let raw: string;
   if (config.mode === "ha_query_image" || config.mode === "ai_task") {
-    const { mediaContentId, localPaths } = await uploadFloorplanMedia(hass, file, file.name || "floorplan.jpg");
+    const { mediaContentId, localPaths } = await uploadFloorplanMedia(hass, source, source.name || "floorplan.jpg");
     try {
       raw =
         config.mode === "ha_query_image"
@@ -475,7 +478,7 @@ export async function analyzeFloorplanImage(
       void cleanupMedia(hass, mediaContentId);
     }
   } else {
-    const imageDataUrl = await fileToDataUrl(file);
+    const imageDataUrl = await fileToDataUrl(source);
     raw =
       config.mode === "openai"
         ? await analyzeViaOpenAi(config, imageDataUrl)

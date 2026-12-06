@@ -129,6 +129,13 @@ const MEDIA_PLAY = 16384;
 
 const FAN_SET_SPEED = 1;
 
+const HUMIDIFIER_SET_HUMIDITY = 1;
+
+const VALVE_OPEN = 1;
+const VALVE_CLOSE = 2;
+const VALVE_SET_POSITION = 4;
+const VALVE_STOP = 8;
+
 function num(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
@@ -177,6 +184,14 @@ export function describeControls(hass: ControlHass | undefined, entityId: string
       return climateControls(raw, attributes, bits, domain);
     case "media_player":
       return mediaControls(raw, attributes, bits);
+    case "humidifier":
+      return humidifierControls(raw, attributes, bits);
+    case "vacuum":
+      return vacuumControls(raw);
+    case "valve":
+      return valveControls(raw, attributes, bits);
+    case "siren":
+      return [toggle("power", "mdi:alarm-light-outline", raw === "on", "siren", raw === "on" ? "turn_off" : "turn_on")];
     case "lock":
       return [
         toggle("lock", raw === "locked" ? "mdi:lock" : "mdi:lock-open", raw === "locked", "lock", raw === "locked" ? "unlock" : "lock")
@@ -261,6 +276,8 @@ function lightControls(raw: string, attributes: Record<string, unknown>): Contro
       max: 100,
       step: 1,
       format: percent,
+      // 关着的灯没有「当前亮度」：读数写「—」、轨道空着；拖动仍然直接开灯
+      ...(on ? {} : { inactive: true }),
       // brightness_pct 语义上就是"百分之几"，比 0-255 的 brightness 好读也好拖
       call: (value) => ({ domain: "light", service: "turn_on", data: { brightness_pct: Math.round(value) } })
     });
@@ -280,7 +297,8 @@ function lightControls(raw: string, attributes: Record<string, unknown>): Contro
       max,
       step: 50,
       format: (value) => `${Math.round(value)}K`,
-      ...(inColorMode ? { inactive: true } : {}),
+      // 彩光模式、或者灯根本没开：读数写「—」。否则同一面板里亮度 0% 配一条饱满的色温轨道，自相矛盾
+      ...(inColorMode || !on ? { inactive: true } : {}),
       call: (value) => ({ domain: "light", service: "turn_on", data: { color_temp_kelvin: Math.round(value) } })
     });
   }
@@ -435,6 +453,91 @@ function mediaControls(raw: string, attributes: Record<string, unknown>, bits: n
     });
   }
   if (!controls.length) controls.push(note("state", "mdi:play-circle-outline", "state", "", raw));
+  return controls;
+}
+
+function humidifierControls(raw: string, attributes: Record<string, unknown>, bits: number): ControlDescriptor[] {
+  const on = raw === "on";
+  const controls: ControlDescriptor[] = [toggle("power", "mdi:air-humidifier", on, "humidifier", on ? "turn_off" : "turn_on")];
+  const modes = Array.isArray(attributes.available_modes) ? attributes.available_modes.filter((mode): mode is string => typeof mode === "string") : [];
+  if (modes.length > 1) {
+    controls.push({
+      kind: "choice",
+      id: "mode",
+      icon: "mdi:air-humidifier",
+      label: "mode",
+      value: str(attributes.mode),
+      options: modes.map((mode) => ({ value: mode, label: mode })),
+      call: (value) => ({ domain: "humidifier", service: "set_mode", data: { mode: value } })
+    });
+  }
+  if (bits & HUMIDIFIER_SET_HUMIDITY) {
+    const min = num(attributes.min_humidity, 30);
+    const max = Math.max(min, num(attributes.max_humidity, 80));
+    controls.push({
+      kind: "slider",
+      id: "humidity",
+      icon: "mdi:water-percent",
+      label: "humidity",
+      value: Math.min(max, Math.max(min, num(attributes.humidity, num(attributes.current_humidity, min)))),
+      min,
+      max,
+      step: 1,
+      format: percent,
+      call: (value) => ({ domain: "humidifier", service: "set_humidity", data: { humidity: Math.round(value) } })
+    });
+  }
+  return controls;
+}
+
+/** 扫地机：开始与回充是所有扫地机都有的服务；清扫中才给暂停。 */
+function vacuumControls(raw: string): ControlDescriptor[] {
+  const cleaning = raw === "cleaning";
+  const actions: ControlAction[] = [
+    { id: "start", icon: "mdi:play", label: "start", call: { domain: "vacuum", service: "start" }, active: cleaning }
+  ];
+  if (cleaning) actions.push({ id: "pause", icon: "mdi:pause", label: "pause", call: { domain: "vacuum", service: "pause" } });
+  actions.push({
+    id: "return",
+    icon: "mdi:home-import-outline",
+    label: "return",
+    call: { domain: "vacuum", service: "return_to_base" },
+    active: raw === "returning" || raw === "docked"
+  });
+  return [{ kind: "actions", id: "vacuum", label: "vacuum", actions }];
+}
+
+function valveControls(raw: string, attributes: Record<string, unknown>, bits: number): ControlDescriptor[] {
+  const actions: ControlAction[] = [];
+  if (bits & VALVE_OPEN) {
+    actions.push({ id: "open", icon: "mdi:arrow-up", label: "open", call: { domain: "valve", service: "open_valve" }, active: raw === "open" });
+  }
+  if (bits & VALVE_CLOSE) {
+    actions.push({ id: "close", icon: "mdi:arrow-down", label: "close", call: { domain: "valve", service: "close_valve" }, active: raw === "closed" });
+  }
+  if (bits & VALVE_STOP) {
+    actions.push({ id: "stop", icon: "mdi:stop", label: "stop", call: { domain: "valve", service: "stop_valve" } });
+  }
+  const controls: ControlDescriptor[] = actions.length ? [{ kind: "actions", id: "valve", label: "valve", actions }] : [];
+  const open = raw === "open" || raw === "opening";
+  if (bits & VALVE_SET_POSITION) {
+    controls.push({
+      kind: "slider",
+      id: "position",
+      icon: "mdi:valve",
+      label: "position",
+      value: num(attributes.current_position, open ? 100 : 0),
+      min: 0,
+      max: 100,
+      step: 1,
+      format: percent,
+      call: (value) => ({ domain: "valve", service: "set_valve_opening", data: { opening: Math.round(value) } })
+    });
+  }
+  // 没上报能力的集成：至少给一个开关，别让阀门点开只有一行字
+  if (!controls.length) {
+    controls.push(toggle("power", "mdi:valve", open, "valve", open ? "close_valve" : "open_valve"));
+  }
   return controls;
 }
 

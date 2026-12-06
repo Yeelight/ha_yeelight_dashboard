@@ -609,11 +609,11 @@ function renderWeather(hass: HomeAssistant | undefined, data: WidgetData): Rende
             return html`<div class="fp-forecast-day" title=${`${weekdayLabel(day.datetime)} · ${stateText(hass, day.condition)}`}>
               <span class="fp-forecast-date">${weekdayLabel(day.datetime)}</span>
               <ha-icon class="fp-forecast-icon" icon=${conditionIcon(day.condition)}></ha-icon>
-              <span class="fp-forecast-hi">${day.high === null ? "—" : `${formatValue(day.high)}°`}</span>
+              <span class="fp-forecast-lo">${day.low === null ? "—" : `${formatValue(day.low)}°`}</span>
               <span class="fp-forecast-track" aria-hidden="true">
                 <i class="fp-forecast-bar" style=${`--fp-lo:${range.left}%;--fp-hi:${range.width}%`}></i>
               </span>
-              <span class="fp-forecast-lo">${day.low === null ? "—" : `${formatValue(day.low)}°`}</span>
+              <span class="fp-forecast-hi">${day.high === null ? "—" : `${formatValue(day.high)}°`}</span>
               ${rain
                 ? html`<span class="fp-forecast-rain" title=${localize(hass, widgetKey("precipitation"))}>
                     <ha-icon icon="mdi:umbrella-outline"></ha-icon>${rain}%

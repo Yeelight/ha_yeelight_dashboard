@@ -589,7 +589,7 @@ export function renderFixturePopover(
     </div>
 
     <div class="fp-pop-foot">
-      <button class="fp-pop-more" @click=${() => handlers.onRelink()}>
+      <button class="fp-pop-more is-primary" @click=${() => handlers.onRelink()}>
         ${bindLabel}
       </button>
     </div>

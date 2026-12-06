@@ -63,6 +63,9 @@ export function entityStateText(hass: HomeAssistant | undefined, entity: { domai
       return entity.state === "on" ? localize(hass, "state.running") : "";
     case "automation":
       return localize(hass, entity.state === "on" ? "state.enabled" : "state.disabled");
+    case "update":
+      // update 实体的 on / off 是「有没有待装的更新」，译成「开启」会出现在提醒列表里
+      return entity.state === "on" ? localize(hass, "label.update_available") : "";
     default:
       // 事件类实体的 state 是触发时间（ISO 串）。直接显示原始串既难读又占位，改成「x 分钟前」。
       return ISO_STATE.test(entity.state) ? relativeTime(hass, entity.state) || stateText(hass, entity.state) : stateText(hass, entity.state);

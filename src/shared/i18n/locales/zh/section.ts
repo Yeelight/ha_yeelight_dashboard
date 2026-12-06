@@ -9,7 +9,7 @@ export const ZH_SECTION: Record<keyof typeof EN_SECTION, string> = {
   "section.home":              "家庭",
   "section.lighting":          "灯光",
   "section.media":             "媒体",
-  "section.native_controls":   "更多控制",
+  "section.native_controls":   "更多",
   "section.notes":             "便签",
   "section.operations":        "场景与提醒",
   "section.quick_actions":     "快捷执行",

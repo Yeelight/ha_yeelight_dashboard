@@ -39,6 +39,7 @@ export const ZH_LABEL: Record<keyof typeof EN_LABEL, string> = {
   "label.image":                            "图片",
   "label.infrastructure_focus":                            "系统重点",
   "label.issue_list":                            "需要关注",
+  "label.show_more":                             "查看其余 {count} 条",
   "label.light_devices":                            "灯光设备",
   "label.light_status":                            "灯光状态",
   "label.metric_details_count":                            "{count} 个详情",

@@ -162,6 +162,11 @@ export const onboardingCardStyles = [
       :host(.is-collapsed) .sheet {
         left: auto;
       }
+
+      /* 手机上收起态只留「图标 + 进度」：整句标题会把它撑到半个屏宽，正好盖住底部一行的内容 */
+      :host(.is-collapsed) .pill-text strong {
+        display: none;
+      }
     }
 
     .eyebrow {

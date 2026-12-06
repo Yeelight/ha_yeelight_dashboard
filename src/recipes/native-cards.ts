@@ -235,7 +235,7 @@ function calendarCards(entities: string[], keyPrefix: string): LovelaceCardConfi
       entities,
       tap_action: moreInfoAction(),
       view_layout: { key: `${keyPrefix}.calendar` },
-      grid_options: { columns: 6, rows: 3 }
+      grid_options: { columns: 12, rows: 3 }
     }
   ];
 }
@@ -246,7 +246,7 @@ function todoCards(entities: string[], keyPrefix: string): LovelaceCardConfig[] 
     entity,
     tap_action: moreInfoAction(),
     view_layout: { key: `${keyPrefix}.todo.${entity}` },
-    grid_options: { columns: 6, rows: 3 }
+    grid_options: { columns: 12, rows: 3 }
   }));
 }
 
@@ -265,7 +265,7 @@ function logbookCards(entities: string[]): LovelaceCardConfig[] {
       hours_to_show: 24,
       tap_action: moreInfoAction(),
       view_layout: { key: "health.logbook" },
-      grid_options: { columns: 6, rows: 4 }
+      grid_options: { columns: 12, rows: 4 }
     }
   ];
 }
@@ -280,7 +280,7 @@ function mapCards(entities: string[]): LovelaceCardConfig[] {
       default_zoom: 14,
       tap_action: moreInfoAction(),
       view_layout: { key: "health.map" },
-      grid_options: { columns: 6, rows: 4 }
+      grid_options: { columns: 12, rows: 4 }
     }
   ];
 }
@@ -294,7 +294,7 @@ function historyCards(entities: string[]): LovelaceCardConfig[] {
       tap_action: moreInfoAction(),
       view_layout: { key: "health.history" },
       // 图 + 最多 4 条图例：3 行放不下（最后一条会被卡边裁掉），与日志簿 / 地图同高。
-      grid_options: { columns: 6, rows: 4 }
+      grid_options: { columns: 12, rows: 4 }
     },
     {
       type: "statistics-graph",

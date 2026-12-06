@@ -333,6 +333,18 @@ export function applyViewPreset(
   }
 }
 
+/**
+ * 当前视角落在哪个预设上：俯仰到顶是正俯视、到底是立面，角度回到等轴测的 45° / 35° 是等轴测。
+ * 用来标出选中的预设按钮；用户手动拖过之后多半哪个都不属于，返回 null（三个按钮都不亮）。
+ */
+export function matchedViewPreset(yaw: number, pitch: number): IsoViewPreset | null {
+  if (pitch >= ISO_PRESET.maxPitch) return "top";
+  if (pitch <= ISO_PRESET.minPitch) return "elevation";
+  const normalized = ((Math.round(yaw) % 360) + 360) % 360;
+  if (normalized === ISO_PRESET.yaw && Math.abs(pitch - ISO_PRESET.pitch) < 0.5) return "iso";
+  return null;
+}
+
 export const VIEW_STORAGE_KEY = "lucore-floorplan-view-v1";
 
 /** 读取持久化视角（localStorage 与 AI 配置同源共享），缺失/损坏/越界按 null/截断处理。 */

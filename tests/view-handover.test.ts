@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { claimHandover, takeHandover, VIEW_HANDOVER_TTL_MS } from "../src/features/floorplan/components/view-handover";
+import { claimHandover, takeHandover, VIEW_HANDOVER_TTL_MS } from "../src/shared/view-handover";
 
 const state = (viewMode: "2d" | "3d", zoom3d: number) => ({
   viewMode,

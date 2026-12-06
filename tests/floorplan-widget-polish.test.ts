@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { floorMiniPath } from "../src/features/floorplan/components/geometry-card";
 import { declutterY, renderFloorplan2d, type MarkBox } from "../src/features/floorplan/components/plan-2d";
@@ -242,15 +242,23 @@ describe("媒体进度 / 时长 / 音量", () => {
   });
 
   it("画进度条、时长与原生 ha-slider；没音量能力不画音量行", () => {
-    const source = sourceOf("media", { media: [media] });
-    expect(source).toContain("fp-media-progress");
-    expect(source).toContain("0:30");
-    expect(source).toContain("4:00");
-    expect(source).toContain("ha-slider");
-    expect(source).toContain("data-media-volume");
-    const silent = sourceOf("media", { media: [{ ...media, canVolume: false, volume: null, duration: null }] });
-    expect(silent).not.toContain("ha-slider");
-    expect(silent).not.toContain("fp-media-progress");
+    // 渲染按真实时钟往后推算播放进度。夹具从 08:00:00 起播、已播 30 秒，
+    // 不把表拨回起播那一刻的话，过了 08:00 已播时间就不再是 0:30，这条用例会按时刻忽红忽绿
+    //（2026-12-06 16:02 之后它就红了）。
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(media.positionAt ?? ""));
+    try {
+      const source = sourceOf("media", { media: [media] });
+      expect(source).toContain("fp-media-progress");
+      expect(source).toContain("0:30");
+      expect(source).toContain("4:00");
+      expect(source).toContain("ha-slider");
+      expect(source).toContain("data-media-volume");
+      const silent = sourceOf("media", { media: [{ ...media, canVolume: false, volume: null, duration: null }] });
+      expect(silent).not.toContain("ha-slider");
+      expect(silent).not.toContain("fp-media-progress");
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("完全不可控的播放器标成只读并给详情入口", () => {

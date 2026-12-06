@@ -2,9 +2,17 @@ import { LitElement, html, nothing, type TemplateResult } from "lit";
 
 import { entityStateText, localize } from "../../shared/i18n/index";
 import { excludeConfigEntities, excludeUserPerson, summarizeEntities } from "../../domain/entities";
-import { actionFor, actionLabel, executeEntityAction, fireMoreInfo, turnOffLights, type EntityAction } from "../../domain/actions";
+import {
+  actionFor,
+  actionLabel,
+  executeEntityAction,
+  fireMoreInfo,
+  navigateToTarget,
+  turnOffLights,
+  type EntityAction
+} from "../../domain/actions";
 import { dashboardGridOptions, gridOptionsForConfig } from "./grid-options";
-import { iconForKind, metricsFor } from "./meta";
+import { NAVIGATE, iconForKind, metricsFor } from "./meta";
 import { normalizeDashboardCardConfig, visibleLimit, type NormalizedDashboardCardConfig } from "./config";
 import { renderAreaCard, renderAreaPill, renderStatusGroup } from "./boards/areas";
 import { renderAirBoard, renderClimateBoard, renderWaterBoard } from "./boards/comfort";
@@ -124,8 +132,10 @@ export class YeelightDashboardBaseCard extends LitElement {
             <p class="subtitle">${this.config.subtitle || localize(this.hass, `card.${this.kind}.subtitle`)}</p>
           </div>
         </div>
-        ${this.config.show_actions && (this.kind === "hero" || this.kind === "light")
-          ? html`<button class=${this.kind === "hero" ? "secondary-action" : "primary-action"} ?disabled=${!lightsAvailable} @click=${this.turnOffAllLights}>${localize(this.hass, "action.turn_off_all")}</button>`
+        <!-- 「关闭全部灯光」只放在灯光卡：hero 与灯光卡同屏各出一个、点下去范围还不一样（hero 传的是全部实体），
+             用户没法预判两者是否等价。hero 的职责是一眼看清，操作归灯光区。 -->
+        ${this.config.show_actions && this.kind === "light"
+          ? html`<button class="primary-action" ?disabled=${!lightsAvailable} @click=${this.turnOffAllLights}>${localize(this.hass, "action.turn_off_all")}</button>`
           : nothing}
       </header>
     `;
@@ -255,9 +265,18 @@ export class YeelightDashboardBaseCard extends LitElement {
         </div>
       `;
     }
+    // 头部写的是问题总数，正文只列前三条：剩下的给一个去向，别让人对着「5 问题 · 3 条」数不出来
+    const rest = summary.issues.length - notices.length;
     return html`
       <div class="section-label">${localize(this.hass, "label.issue_list")}</div>
       <div class="entity-list compact">${notices.map((entity) => this.renderEntityRow(entity))}</div>
+      ${rest > 0
+        ? html`<div class="list-more">
+            <button class="secondary-action" @click=${() => navigateToTarget(NAVIGATE.health)}>
+              ${localize(this.hass, "label.show_more", { count: rest })}
+            </button>
+          </div>`
+        : nothing}
     `;
   }
 

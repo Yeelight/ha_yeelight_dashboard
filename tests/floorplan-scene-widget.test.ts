@@ -37,7 +37,9 @@ describe("scene widget on the floorplan", () => {
     // 挂件外壳带着类型标记 fw-scenes：两列栅格的规则一旦也落在它身上，标题和内容就被排成左右两列，
     // 按钮被挤成只剩图标的圆点，场景名一个字都看不见。
     expect(style).toMatch(/\.fw-chips\s*\{[^}]*grid-template-columns/);
-    expect(style).toMatch(/:host\(\[data-compact\]\) \.fw-chips\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    // 手机竖屏：挂件层整体排到画布下方、单列铺满（卡内仍是两列按钮），不再给按钮阵列单独改单列
+    expect(style).toMatch(/:host\(\[data-compact\]\)\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(style).not.toMatch(/:host\(\[data-compact\]\) \.fw-chips/);
     expect(style).not.toMatch(/\.fw-scenes\s*\{/);
 
     const shell = layer.shadowRoot?.querySelector("section.fw");

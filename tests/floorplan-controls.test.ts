@@ -209,6 +209,88 @@ describe("describeControls — 窗帘 / 空调 / 媒体 / 风扇", () => {
   });
 });
 
+describe("describeControls — 加湿器 / 扫地机 / 阀门 / 警报器", () => {
+  it("加湿器：有目标湿度能力才画湿度滑杆，多模式才画模式选择", () => {
+    const plain = controlsOf({ "humidifier.a": { state: "on", attributes: { humidity: 55 } } }, "humidifier.a");
+    expect(ids(plain)).toEqual(["power"]);
+
+    const full = controlsOf(
+      {
+        "humidifier.b": {
+          state: "off",
+          attributes: { supported_features: 1, humidity: 60, current_humidity: 45, min_humidity: 40, max_humidity: 70, mode: "sleep", available_modes: ["auto", "sleep"] }
+        }
+      },
+      "humidifier.b"
+    );
+    expect(ids(full)).toEqual(["power", "mode", "humidity"]);
+    expect(full[0]).toMatchObject({ kind: "toggle", on: false, call: { domain: "humidifier", service: "turn_on" } });
+    const mode = full[1];
+    assert(mode.kind === "choice");
+    expect(mode.value).toBe("sleep");
+    expect(mode.options.map((option) => option.value)).toEqual(["auto", "sleep"]);
+    expect(mode.call("auto")).toEqual({ domain: "humidifier", service: "set_mode", data: { mode: "auto" } });
+    const humidity = full[2];
+    assert(humidity.kind === "slider");
+    expect([humidity.min, humidity.max, humidity.value]).toEqual([40, 70, 60]);
+    expect(humidity.call(50)).toEqual({ domain: "humidifier", service: "set_humidity", data: { humidity: 50 } });
+
+    // 集成报上来的目标湿度超出范围时夹回范围内，滑杆不至于画到头外面
+    const clamped = controlsOf(
+      { "humidifier.c": { state: "on", attributes: { supported_features: 1, humidity: 95, min_humidity: 30, max_humidity: 80 } } },
+      "humidifier.c"
+    );
+    const slider = clamped[1];
+    assert(slider.kind === "slider");
+    expect(slider.value).toBe(80);
+  });
+
+  it("扫地机：清扫中才有暂停；回充在返回中 / 已回充是激活态", () => {
+    const cleaning = controlsOf({ "vacuum.a": { state: "cleaning", attributes: {} } }, "vacuum.a");
+    const group = cleaning[0];
+    assert(group.kind === "actions");
+    expect(group.actions.map((action) => [action.id, action.active === true, action.call.service])).toEqual([
+      ["start", true, "start"],
+      ["pause", false, "pause"],
+      ["return", false, "return_to_base"]
+    ]);
+    const docked = controlsOf({ "vacuum.a": { state: "docked", attributes: {} } }, "vacuum.a")[0];
+    assert(docked.kind === "actions");
+    expect(docked.actions.map((action) => [action.id, action.active === true])).toEqual([
+      ["start", false],
+      ["return", true]
+    ]);
+  });
+
+  it("阀门按位掩码给动作和开度；没上报能力时兜底一个开关", () => {
+    const full = controlsOf(
+      { "valve.a": { state: "open", attributes: { supported_features: 15, current_position: 100 } } },
+      "valve.a"
+    );
+    expect(ids(full)).toEqual(["valve", "position"]);
+    const group = full[0];
+    assert(group.kind === "actions");
+    expect(group.actions.map((action) => [action.id, action.call.service, action.active === true])).toEqual([
+      ["open", "open_valve", true],
+      ["close", "close_valve", false],
+      ["stop", "stop_valve", false]
+    ]);
+    const slider = full[1];
+    assert(slider.kind === "slider");
+    expect(slider.call(40)).toEqual({ domain: "valve", service: "set_valve_opening", data: { opening: 40 } });
+
+    const legacy = controlsOf({ "valve.b": { state: "closed", attributes: {} } }, "valve.b");
+    expect(legacy).toMatchObject([{ kind: "toggle", id: "power", on: false, call: { domain: "valve", service: "open_valve" } }]);
+  });
+
+  it("警报器是一个开关，按当前状态给相反的服务", () => {
+    const on = controlsOf({ "siren.a": { state: "on", attributes: {} } }, "siren.a");
+    expect(on).toMatchObject([{ kind: "toggle", on: true, call: { domain: "siren", service: "turn_off" } }]);
+    const off = controlsOf({ "siren.a": { state: "off", attributes: {} } }, "siren.a");
+    expect(off).toMatchObject([{ kind: "toggle", on: false, call: { domain: "siren", service: "turn_on" } }]);
+  });
+});
+
 describe("describeControls — 门锁 / 按钮 / 情景 / 摄像头", () => {
   it("门锁按当前状态给相反的服务", () => {
     expect(controlsOf({ "lock.a": { state: "locked" } }, "lock.a")[0]).toMatchObject({

@@ -18,7 +18,6 @@ export type LayoutOverrideEditorCallbacks = {
   onApply: () => void;
   onRemove: () => void;
   onJsonChange: (value: string) => void;
-  onImport: () => void;
   onClear: () => void;
 };
 
@@ -59,6 +58,21 @@ export function draftFromOverrides(overrides: DashboardLayoutOverrides | undefin
 
 export function defaultKeyForView(view: DashboardViewKey): string {
   return DEFAULT_LAYOUT_KEYS[view]?.[0] || "overview.hero";
+}
+
+/**
+ * 把一个视图的布局覆盖并进整份覆盖表。这个视图没有要覆盖的卡时，连视图键一起删掉——
+ * 留一个空对象只会让人以为这里配过东西。
+ */
+export function withViewLayoutOverrides(
+  overrides: DashboardLayoutOverrides | undefined,
+  view: string,
+  next: Record<string, DashboardLayoutOverride>
+): DashboardLayoutOverrides {
+  const merged: DashboardLayoutOverrides = { ...(overrides ?? {}) };
+  if (Object.keys(next).length > 0) merged[view] = next;
+  else delete merged[view];
+  return merged;
 }
 
 export function parseLayoutOverrides(value: string): DashboardLayoutOverrides {
@@ -186,7 +200,6 @@ export function renderLayoutOverridesEditor(
           <textarea .value=${JSON.stringify(overrides || {}, null, 2)} @change=${(event: Event) => callbacks.onJsonChange((event.target as HTMLTextAreaElement).value)}></textarea>
         </label>
         <div class="inline-actions">
-          <button type="button" @click=${callbacks.onImport}>${localize(hass, "editor.strategy.import_canvas_layout")}</button>
           <button type="button" @click=${callbacks.onClear}>${localize(hass, "editor.strategy.reset_layout")}</button>
         </div>
       </details>

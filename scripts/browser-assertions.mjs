@@ -41,6 +41,26 @@ try {
       const canvasCard = canvasRoot?.querySelector("yeelight-dashboard-light-card");
       const dragHandle = canvasRoot?.querySelector(".drag-handle");
       const resizeHandle = canvasRoot?.querySelector(".resize-handle");
+      // 默认状态：不在 HA 编辑模式就不出布局工作台（页面上那个画布带 editMode，这里另挂一个干净的来验）。
+      const plainCanvas = document.createElement("yeelight-dashboard-canvas-view");
+      plainCanvas.hass = canvas?.hass;
+      plainCanvas.setConfig({
+        title: "Canvas",
+        path: "canvas-plain",
+        cards: [{ type: "custom:yeelight-dashboard-light-card", view_layout: { key: "overview.lights", x: 0, y: 0, w: 6, h: 2 } }]
+      });
+      const plainCard = document.createElement("yeelight-dashboard-light-card");
+      plainCard.setConfig({ type: "custom:yeelight-dashboard-light-card", title: "Canvas Lights", entities: ["light.ceiling"] });
+      plainCard.hass = canvas?.hass;
+      plainCanvas.cards = [plainCard];
+      document.body.append(plainCanvas);
+      await plainCanvas.updateComplete;
+      const plainCanvasRoot = plainCanvas.shadowRoot;
+      const studioHiddenByDefault =
+        !!plainCanvasRoot?.querySelector(".canvas") &&
+        !plainCanvasRoot?.querySelector(".drag-handle") &&
+        !plainCanvasRoot?.querySelector(".resize-handle") &&
+        !plainCanvasRoot?.querySelector(".slot-toolbar");
       const fixedShell = document.querySelector(".fixed-card-shell");
       const fixedHero = document.querySelector("#fixed-hero");
       const fixedHeroBody = fixedHero?.shadowRoot?.querySelector(".card");
@@ -190,6 +210,7 @@ try {
         hasCanvasText: !!canvasCard?.shadowRoot?.textContent?.includes("Canvas Lights"),
         hasDragHandle: !!dragHandle,
         hasResizeHandle: !!resizeHandle,
+        studioHiddenByDefault,
         cardWidth: cardBox?.width ?? 0,
         cardHeight: cardBox?.height ?? 0,
         actionWidth: actionBox?.width ?? 0,
@@ -255,6 +276,7 @@ try {
         item.hasCanvasText &&
         item.hasDragHandle &&
         item.hasResizeHandle &&
+        item.studioHiddenByDefault &&
         item.productCardsOk &&
         item.cardWidth > 0 &&
         item.cardHeight > 0 &&

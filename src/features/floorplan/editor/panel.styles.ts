@@ -368,6 +368,7 @@ export const floorplanEditorStyles = css`
 .flow-guide li.done .guide-label { text-decoration: line-through; text-decoration-color: var(--success-color, #4caf50); }
 .flow-guide li.done .guide-index { background: var(--success-color, #4caf50); }
 .side .message { flex: 0 0 auto; margin: 0 12px 10px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent-color, #ff9800) 12%, var(--card-background-color, #fff)); border-left: 3px solid var(--accent-color, #ff9800); font-size: 12px; color: var(--primary-text-color, #212121); white-space: pre-wrap; line-height: 1.5; }
+.side .message.warn { border-left-color: var(--warning-color, #f39c12); background: color-mix(in srgb, var(--warning-color, #f39c12) 12%, var(--card-background-color, #fff)); }
 .side .message.busy { border-left-color: var(--primary-color, #03a9f4); background: color-mix(in srgb, var(--primary-color, #03a9f4) 10%, var(--card-background-color, #fff)); }
 .hint { font-size: 11px; color: var(--fp-muted, #9aa0a6); line-height: 1.6; }
 

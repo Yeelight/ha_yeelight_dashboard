@@ -37,6 +37,7 @@ export const EN_LABEL = {
   "label.image":                            "Image",
   "label.infrastructure_focus":                            "System focus",
   "label.issue_list":                            "Needs attention",
+  "label.show_more":                             "Show {count} more",
   "label.light_devices":                            "Lighting devices",
   "label.light_status":                            "Lighting status",
   "label.metric_details_count":                            "{count} details",

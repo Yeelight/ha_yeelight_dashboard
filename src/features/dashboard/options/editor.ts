@@ -178,7 +178,6 @@ export class YeelightDashboardStrategyEditor extends LitElement {
         onApply: this.applyLayoutDraft,
         onRemove: this.removeLayoutDraft,
         onJsonChange: this.updateLayoutOverrides,
-        onImport: this.importLayoutOverridesFromClipboard,
         onClear: this.clearLayoutOverrides
       }
     );
@@ -331,28 +330,6 @@ export class YeelightDashboardStrategyEditor extends LitElement {
       this.requestUpdate();
     }
   };
-
-  private importLayoutOverridesFromClipboard = async (): Promise<void> => {
-    try {
-      const text = await navigator.clipboard?.readText();
-      if (!text?.trim()) {
-        this.layoutError = localize(this.hass, "editor.strategy.clipboard_empty");
-        this.layoutMessage = "";
-        this.requestUpdate();
-        return;
-      }
-      const parsed = parseLayoutOverrides(text);
-      this.layoutError = "";
-      this.layoutMessage = localize(this.hass, "editor.strategy.layout_imported");
-      this.layoutDraft = draftFromOverrides(parsed, this.layoutDraft);
-      this.commit({ ...this.config, layout_overrides: parsed });
-    } catch {
-      this.layoutError = localize(this.hass, "editor.strategy.layout_import_failed");
-      this.layoutMessage = "";
-      this.requestUpdate();
-    }
-  };
-
   private clearLayoutOverrides = (): void => {
     this.layoutError = "";
     this.layoutMessage = localize(this.hass, "editor.strategy.layout_reset");

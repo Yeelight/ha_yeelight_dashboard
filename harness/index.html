@@ -150,7 +150,6 @@
       canvas.setConfig({
         title: "Canvas",
         path: "canvas",
-        layout_studio: true,
         style: {
           "--yeelight-canvas-columns": "12",
           "--yeelight-canvas-row-height": "72px",
@@ -164,6 +163,9 @@
         ]
       });
       canvas.cards = [canvasCard];
+      // 布局工作台只在 HA 编辑模式出现（配置键 layout_studio 已删除）：这个画布验手柄，
+      // 默认状态（不出工作台）由 scripts/browser-assertions.mjs 里另挂的画布来验。
+      canvas.lovelace = { editMode: true };
     </script>
   </body>
 </html>

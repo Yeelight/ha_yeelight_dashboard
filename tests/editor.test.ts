@@ -218,40 +218,6 @@ describe("strategy editor", () => {
     expect(editor.shadowRoot.textContent).toContain("JSON 格式无效");
   });
 
-  it("imports copied Layout Studio snippets from clipboard", async () => {
-    const editor = document.createElement(EDITOR_TAG) as HTMLElement & {
-      setConfig: (config: Record<string, unknown>) => void;
-      updateComplete: Promise<boolean>;
-      shadowRoot: ShadowRoot;
-    };
-    editor.setConfig({ layout_mode: "canvas" });
-    document.body.append(editor);
-    await editor.updateComplete;
-
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        readText: async () =>
-          JSON.stringify({
-            layout_mode: "canvas",
-            layout_overrides: { overview: { "overview.status": { x: 0, y: 9, w: 12, h: 5 } } }
-          })
-      }
-    });
-
-    const eventPromise = nextConfigEvent(editor);
-    const importButton = [...editor.shadowRoot.querySelectorAll("button")].find((button) => button.textContent?.includes("导入"));
-    importButton?.click();
-
-    expect((await eventPromise).detail.config.layout_overrides).toEqual({
-      overview: {
-        "overview.status": { x: 0, y: 9, w: 12, h: 5 }
-      }
-    });
-    await editor.updateComplete;
-    expect(editor.shadowRoot.textContent).toContain("布局已导入");
-  });
-
   it("shows a non-blocking notice when Yeelight themes are missing", async () => {
     const editor = document.createElement(EDITOR_TAG) as HTMLElement & {
       setConfig: (config: Record<string, unknown>) => void;

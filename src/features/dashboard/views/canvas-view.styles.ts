@@ -19,7 +19,8 @@ export const canvasViewStyles = css`
     grid-auto-rows: var(--yeelight-canvas-row-height, 72px);
     gap: var(--yeelight-canvas-gap, 12px);
     align-items: stretch;
-    padding: var(--yeelight-canvas-padding, 0);
+    /* 画布视图是直接铺在 hui-view 里的，没有 sections 视图那层外边距：不补这一圈，第一列卡片会贴着侧栏 */
+    padding: var(--yeelight-canvas-padding, 12px 16px 16px);
     position: relative;
   }
 
@@ -30,14 +31,26 @@ export const canvasViewStyles = css`
     border-radius: var(--yd-radius-card);
   }
 
+  /* 悬浮卡自己定位：槽位只是个不参与栅格的容器。 */
+  .slot.floating {
+    display: contents;
+  }
+
   .slot > :not(.slot-toolbar) {
     display: block;
     height: 100%;
   }
 
+  /* 编辑时卡片让出顶部一条放工具条：工具条不再压在卡片头上。 */
   .slot.editing {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
     outline: 1px dashed var(--yd-edge);
-    outline-offset: 2px;
+    outline-offset: 4px;
+  }
+
+  .slot.editing > :not(.slot-toolbar) {
+    height: auto;
   }
 
   .slot.active {
@@ -51,20 +64,13 @@ export const canvasViewStyles = css`
   }
 
   .slot-toolbar {
-    position: absolute;
-    inset-block-start: -10px;
-    inset-inline-end: 8px;
-    z-index: 3;
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 4px;
-    border: 1px solid color-mix(in srgb, var(--divider-color, rgba(0, 0, 0, 0.12)) 70%, transparent);
-    border-radius: var(--yd-radius-card);
-    background: color-mix(in srgb, var(--ha-card-background, #fff) 94%, transparent);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
-    opacity: 0.84;
-    pointer-events: auto;
+    min-width: 0;
+    padding: 0 4px 6px;
+    color: var(--secondary-text-color, #727272);
+    opacity: 0.72;
     transition: opacity 120ms ease;
   }
 
@@ -97,7 +103,8 @@ export const canvasViewStyles = css`
   }
 
   .slot-key {
-    max-width: min(22cqw, 180px);
+    flex: 1 1 auto;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -107,14 +114,27 @@ export const canvasViewStyles = css`
     font-weight: 650;
   }
 
+  /* 工作台贴在视口底部：入口在画布末尾，打开后不用往回滚才找得到「完成」。 */
   .studio {
+    position: sticky;
+    bottom: 12px;
+    z-index: 4;
     display: grid;
     gap: 8px;
-    margin-block-end: 12px;
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    margin-block: 12px;
     padding: 10px 12px;
     border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
-    border-radius: var(--yd-radius-card);
+    border-radius: 16px;
     background: color-mix(in srgb, var(--card-background-color, #fff) 92%, var(--secondary-background-color, #f5f5f5));
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+    backdrop-filter: blur(12px);
+  }
+
+  /* 悬浮的新手向导胶囊固定在右下角：工作台让出它那一块。 */
+  .studio.has-floating {
+    max-inline-size: calc(100% - 250px);
   }
 
   .studio-head {
@@ -135,45 +155,89 @@ export const canvasViewStyles = css`
     font-weight: 700;
   }
 
-  details {
-    display: grid;
-    gap: 8px;
-  }
-
-  summary {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    width: fit-content;
-    color: var(--yd-primary-text);
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 650;
-  }
-
   .studio-actions {
     display: flex;
     align-items: center;
     gap: 8px;
   }
 
-  .studio-copy {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    min-width: 32px;
-    height: 32px;
-    min-height: 32px;
+  .studio-help {
+    flex: 1 1 240px;
+    min-width: 0;
+    color: var(--secondary-text-color, #727272);
+    font-size: 12px;
+  }
+
+  .studio-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-inline-start: auto;
+  }
+
+  .studio-btn,
+  .studio-enter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 12px;
     border: 1px solid color-mix(in srgb, var(--divider-color, rgba(0, 0, 0, 0.12)) 70%, transparent);
     border-radius: var(--yd-radius-card);
     background: var(--card-background-color, #fff);
     color: var(--yd-primary-text);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 650;
+    white-space: nowrap;
     cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .studio-btn:hover:not(:disabled),
+  .studio-enter-btn:hover {
+    background: color-mix(in srgb, var(--yd-primary-text) 8%, var(--card-background-color, #fff));
+  }
+
+  .studio-btn.is-primary {
+    border-color: transparent;
+    background: var(--yd-accent);
+    color: var(--yd-on-accent);
+  }
+
+  .studio-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  /* 恢复默认布局的待确认态：用危险色提醒「再点一次就生效了」 */
+  .studio-btn.is-armed {
+    border-color: var(--yd-danger);
+    background: color-mix(in srgb, var(--yd-danger) 14%, var(--card-background-color, #fff));
+    color: var(--yd-danger-text);
   }
 
   .studio-feedback {
-    color: var(--secondary-text-color, #727272);
+    color: var(--yd-danger-text);
     font-size: 12px;
+  }
+
+  /* 画布底部的「调整布局」入口：低调的次要按钮，不抢卡片内容的注意力 */
+  .studio-enter {
+    display: flex;
+    justify-content: center;
+    padding-block: 4px 12px;
+  }
+
+  .studio-enter-btn {
+    border-color: transparent;
+    background: transparent;
+    color: var(--secondary-text-color, #727272);
+  }
+
+  .studio-enter-btn:hover {
+    border-color: color-mix(in srgb, var(--divider-color, rgba(0, 0, 0, 0.12)) 70%, transparent);
+    color: var(--yd-primary-text);
   }
 
   .studio-grid {
@@ -192,8 +256,7 @@ export const canvasViewStyles = css`
   }
 
   select,
-  input,
-  textarea {
+  input {
     min-height: 34px;
     min-width: 0;
     border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
@@ -202,14 +265,6 @@ export const canvasViewStyles = css`
     background: var(--secondary-background-color, #f5f5f5);
     color: var(--primary-text-color, #212121);
     font: inherit;
-  }
-
-  textarea {
-    min-height: 96px;
-    padding-block: 8px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 12px;
-    resize: vertical;
   }
 
   .empty {
@@ -230,7 +285,8 @@ export const canvasViewStyles = css`
       min-height: 0;
     }
 
-    .studio {
+    .studio,
+    .studio-enter {
       display: none;
     }
   }

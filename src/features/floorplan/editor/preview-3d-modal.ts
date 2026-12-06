@@ -16,7 +16,7 @@
 import { css, html, LitElement, type PropertyValues, type TemplateResult } from "lit";
 
 import type { BoundEntityState } from "../../../domain/floorplan/entities";
-import { ISO_PRESET, type IsoViewPreset } from "../../../domain/floorplan/projection";
+import { ISO_PRESET, matchedViewPreset, type IsoViewPreset } from "../../../domain/floorplan/projection";
 import { appearanceSignature } from "../../../domain/floorplan/appearance";
 import type { FloorplanGeometryLayer } from "../../../domain/floorplan/types";
 import {
@@ -195,6 +195,13 @@ export class LucoreFloorplanPreview3d extends LitElement {
 
   override render(): TemplateResult {
     const state = this.state;
+    // 当前视角正好落在某个预设上时，把那个按钮点亮；手动拖过之后三个都不亮
+    const active = state ? matchedViewPreset(state.yaw, state.pitch) : null;
+    const presetButton = (preset: IsoViewPreset, text: string) => html`
+      <button class=${active === preset ? "on" : ""} aria-pressed=${active === preset ? "true" : "false"} @click=${() => this.handlers?.onPreset(preset)}>
+        ${text}
+      </button>
+    `;
     return html`
       <dialog
         @close=${() => this.handlers?.onClose()}
@@ -208,9 +215,7 @@ export class LucoreFloorplanPreview3d extends LitElement {
             <h2>3D 预览</h2>
             <span class="spacer"></span>
             <div class="presets">
-              <button @click=${() => this.handlers?.onPreset("iso")}>立体</button>
-              <button @click=${() => this.handlers?.onPreset("top")}>俯视</button>
-              <button @click=${() => this.handlers?.onPreset("elevation")}>平视</button>
+              ${presetButton("iso", "立体")} ${presetButton("top", "俯视")} ${presetButton("elevation", "平视")}
             </div>
             <button class=${state?.cutaway ? "on" : ""} @click=${() => this.handlers?.onToggleCutaway()}>
               <ha-icon icon="mdi:wall"></ha-icon>矮墙
