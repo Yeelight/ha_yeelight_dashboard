@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  isControllable,
   isLightEntity,
   kelvinToRgb,
   relativeBrightness,
@@ -86,7 +85,7 @@ describe("resolveBoundEntity", () => {
   it("marks unavailable entities as not available", () => {
     const state = resolveBoundEntity(hass, "light.unavailable_one")!;
     expect(state.available).toBe(false);
-    expect(isControllable(state)).toBe(false);
+    expect(state.state).toBe("unavailable");
   });
 
   it("returns an unavailable snapshot for a missing entity instead of null", () => {
@@ -105,14 +104,54 @@ describe("resolveBoundEntity", () => {
     expect(state.domain).toBe("switch");
     expect(state.on).toBe(false);
     expect(state.canBrightness).toBe(false);
-    expect(isControllable(state)).toBe(true);
     expect(isLightEntity(state)).toBe(false);
   });
 
-  it("treats non-controllable domains as read-only", () => {
+  it("exposes sensor readings for the on-plan badge", () => {
     const state = resolveBoundEntity(hass, "sensor.temp")!;
-    expect(isControllable(state)).toBe(false);
     expect(state.name).toBe("温度");
+    expect(state.state).toBe("23.5");
+    // 夹具里没给单位：原样给读数，不凭空补单位
+    expect(state.valueText).toBe("23.5");
+    const humid = resolveBoundEntity(
+      { states: { "sensor.hum": { state: "45", attributes: { unit_of_measurement: "%" } } } },
+      "sensor.hum"
+    )!;
+    expect(humid.valueText).toBe("45 %");
+  });
+
+  it("reads the current room temperature for climate entities", () => {
+    const state = resolveBoundEntity(
+      { states: { "climate.ac": { state: "heat", attributes: { current_temperature: 21.5, temperature: 26 } } } },
+      "climate.ac"
+    )!;
+    expect(state.on).toBe(true);
+    expect(state.valueText).toBe("21.5°");
+  });
+
+  it("only prints a cover position while it is part-way", () => {
+    const part = resolveBoundEntity(
+      { states: { "cover.curtain": { state: "open", attributes: { current_position: 40 } } } },
+      "cover.curtain"
+    )!;
+    expect(part.on).toBe(true);
+    expect(part.valueText).toBe("40%");
+    const closed = resolveBoundEntity(
+      { states: { "cover.curtain": { state: "closed", attributes: { current_position: 0 } } } },
+      "cover.curtain"
+    )!;
+    expect(closed.on).toBe(false);
+    expect(closed.valueText).toBeNull();
+  });
+
+  it("interprets on/off per domain instead of comparing the literal string", () => {
+    const resolve = (entityId: string, state: string): boolean => resolveBoundEntity({ states: { [entityId]: { state, attributes: {} } } }, entityId)!.on;
+    // 上锁的门是"安全态"，按字面比较会被画成"关"
+    expect(resolve("lock.front", "locked")).toBe(true);
+    expect(resolve("lock.front", "unlocked")).toBe(false);
+    expect(resolve("person.alex", "home")).toBe(true);
+    expect(resolve("person.alex", "not_home")).toBe(false);
+    expect(resolve("binary_sensor.door", "on")).toBe(true);
   });
 });
 
@@ -173,7 +212,6 @@ describe("furniture and light catalog", () => {
     );
     expect(state?.isScene).toBe(true);
     expect(state?.available).toBe(true);
-    expect(isControllable(state!)).toBe(true);
   });
 
   it("still hides an unavailable scene", () => {

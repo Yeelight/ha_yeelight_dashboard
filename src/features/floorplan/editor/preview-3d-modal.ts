@@ -1,9 +1,14 @@
 // 3D 预览弹窗：用真实的 three.js 场景（与仪表盘户型卡同一套渲染），
-// 支持拖拽旋转、滚轮缩放、右键/双指平移，并可切换低墙剖切与显示标注。
+// 支持左键拖拽旋转、滚轮/双指捏合缩放、Shift 或中键拖动平移，并可切换低墙剖切与显示标注。
 //
 // 为什么不再用原来的 SVG 等轴测：那个只有两个滑块（视角/俯仰），
 // 鼠标在图上怎么拖都没反应，观感也是"灰盒子"——和仪表盘 3D 卡完全两套东西。
 // 这里直接复用 scene-3d 的材质、光照、程序化家具模型，编辑器里看到的就是仪表盘效果。
+//
+// 相机手感与仪表盘立体视图共用 editor/view.ts 的常量与 clamp：
+// zoom > 1 放大（1 = 整层刚好装进画面）、panX/panY 是占画面比例的平移、
+// 拖拽方向 0.5°/px 与 0.4°/px、拖过 DRAG_SLOP_PX 才算拖动而不算点选。
+// 以前这里 zoom 是"<1 拉近"、夹 0.35~3，右键拖还在改 yaw/pitch，两边对不上。
 //
 // 与仪表盘户型卡的差距只剩"喂什么数据"这一层（都在 draw() 里对齐）：
 // 绑定实体状态 boundStates、房间照明 roomLights、以及立挺/实体签名进缓存键。
@@ -11,11 +16,30 @@
 import { css, html, LitElement, type PropertyValues, type TemplateResult } from "lit";
 
 import type { BoundEntityState } from "../../../domain/floorplan/entities";
-import type { IsoViewPreset } from "../../../domain/floorplan/projection";
+import { ISO_PRESET, type IsoViewPreset } from "../../../domain/floorplan/projection";
+import { appearanceSignature } from "../../../domain/floorplan/appearance";
 import type { FloorplanGeometryLayer } from "../../../domain/floorplan/types";
+import {
+  DRAG_SLOP_PX,
+  clampPan3d,
+  clampZoom3d,
+  pinchZoomFactor,
+  wheelZoomFactor
+} from "./view";
 
 /** 一个房间在 3D 里的照明参数：由 panel 按绑定灯的真实状态聚合，渲染层只管打光。 */
 export type Preview3dRoomLight = { on: number; brightness: number; colorTempKelvin: number | null };
+
+/** 相机状态：仪表盘立体视图与编辑器 3D 预览同一套语义。 */
+export type Preview3dCamera = {
+  yaw: number;
+  pitch: number;
+  /** > 1 放大；1 = 整层刚好装进画面 */
+  zoom: number;
+  /** 平移量（占画面宽/高的比例） */
+  panX: number;
+  panY: number;
+};
 
 /** 弹窗对外状态：由 panel 持有，避免每次开关都重建场景。 */
 export type Preview3dModalState = {
@@ -25,8 +49,11 @@ export type Preview3dModalState = {
   litRoomIds: Set<string>;
   yaw: number;
   pitch: number;
-  /** 相机到目标的距离倍率：滚轮缩放改它 */
+  /** 相机缩放：> 1 放大，与仪表盘户型卡同语义 */
   zoom: number;
+  /** 相机平移：占画面宽/高的比例，与仪表盘 pan3d 同符号 */
+  panX: number;
+  panY: number;
   /** 是否切矮墙（默认开：能看见屋内） */
   cutaway: boolean;
   /** 显示房名 */
@@ -44,7 +71,8 @@ export type Preview3dModalState = {
 
 export type Preview3dModalHandlers = {
   onClose: () => void;
-  onView: (yaw: number, pitch: number, zoom: number) => void;
+  /** 手势改了相机：把整份相机状态回写给 panel，保持两边同源 */
+  onView: (camera: Preview3dCamera) => void;
   onToggleCutaway: () => void;
   onToggleLabels: () => void;
   onReset: () => void;
@@ -55,6 +83,14 @@ export type Preview3dModalHandlers = {
 };
 
 const PREVIEW_3D_TAG = "lucore-floorplan-preview3d";
+
+const cameraSig = (camera: Preview3dCamera): string =>
+  `${camera.yaw}|${camera.pitch}|${camera.zoom}|${camera.panX}|${camera.panY}`;
+
+type Gesture =
+  | { kind: "orbit"; x: number; y: number; yaw: number; pitch: number; moved: boolean }
+  | { kind: "pan"; x: number; y: number; moved: boolean }
+  | { kind: "pinch"; dist: number; zoom: number; moved: boolean };
 
 /**
  * 3D 预览弹窗。
@@ -147,8 +183,15 @@ export class LucoreFloorplanPreview3d extends LitElement {
   private module: typeof import("../components/scene-3d") | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private frame = 0;
-  private drag: { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null = null;
-  private panning = false;
+
+  /** 手势期间的权威相机状态：panel 只在 onView 里被动同步，避免每次 pointermove 都重渲染整张编辑器。 */
+  private cam: Preview3dCamera = { yaw: 30, pitch: ISO_PRESET.pitch, zoom: 1, panX: 0, panY: 0 };
+  /** 上一次 push/adopt 的相机签名：state 被外部改了（预设/复位）才采纳，否则别把手势中间态冲掉。 */
+  private lastSynced = "";
+  private pointers = new Map<number, { x: number; y: number }>();
+  private gesture: Gesture | null = null;
+  private orbitMoved = 0;
+  private wheel = { factor: 1, x: 0, y: 0, frame: 0 };
 
   override render(): TemplateResult {
     const state = this.state;
@@ -185,16 +228,16 @@ export class LucoreFloorplanPreview3d extends LitElement {
           <div class="body">
             ${state?.layer && state.layer.rooms.length > 0
               ? html`<canvas
-                  class=${this.panning ? "dragging" : ""}
                   @pointerdown=${(event: PointerEvent) => this.onPointerDown(event)}
                   @pointermove=${(event: PointerEvent) => this.onPointerMove(event)}
                   @pointerup=${(event: PointerEvent) => this.onPointerUp(event)}
                   @pointercancel=${() => this.endDrag()}
+                  @lostpointercapture=${(event: PointerEvent) => this.pointers.delete(event.pointerId)}
                   @wheel=${(event: WheelEvent) => this.onWheel(event)}
                   @contextmenu=${(event: Event) => event.preventDefault()}
                 ></canvas>
                 <div class="overlay">
-                  <ha-icon icon="mdi:gesture-swipe"></ha-icon>拖拽旋转 · 滚轮缩放 · 右键/双指平移 · 点击家具选中
+                  <ha-icon icon="mdi:gesture-swipe"></ha-icon>左键拖动旋转 · 滚轮/双指捏合缩放 · Shift 或中键拖动平移 · 点击家具选中
                 </div>`
               : html`<div class="empty">这一层还没有房间，先在 2D 画布上画出房间再看 3D。</div>`}
           </div>
@@ -207,12 +250,25 @@ export class LucoreFloorplanPreview3d extends LitElement {
     super.updated(changed);
     const dialog = this.renderRoot.querySelector("dialog");
     if (!dialog) return;
-    if (dialog !== this.dialogEl) {
-      this.dialogEl = dialog;
-    }
+    this.dialogEl = dialog;
     if (this.state?.open && !dialog.open) dialog.showModal();
     if (!this.state?.open && dialog.open) dialog.close();
     if (!this.state?.open) return;
+
+    // panel 的预设/复位会重建 state 对象；签名变了才采纳，手势自己 push 的值不回灌。
+    const state = this.state;
+    const sig = cameraSig({
+      yaw: state.yaw,
+      pitch: state.pitch,
+      zoom: state.zoom,
+      panX: state.panX,
+      panY: state.panY
+    });
+    if (sig !== this.lastSynced) {
+      this.cam = { yaw: state.yaw, pitch: state.pitch, zoom: state.zoom, panX: state.panX, panY: state.panY };
+      this.lastSynced = sig;
+    }
+
     const canvas = this.renderRoot.querySelector("canvas");
     if (canvas !== this.canvas) {
       this.canvas = canvas;
@@ -228,6 +284,7 @@ export class LucoreFloorplanPreview3d extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.wheel.frame);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.group?.dispose();
@@ -243,6 +300,27 @@ export class LucoreFloorplanPreview3d extends LitElement {
       this.frame = 0;
       void this.draw();
     });
+  }
+
+  /** 相机摆位：和仪表盘 placeCamera3d 同一个公式，预览额外把墙高传给取景。 */
+  private placeCamera(render = true): void {
+    const mod = this.module;
+    const context = this.context;
+    const state = this.state;
+    const canvas = this.canvas;
+    if (!mod || !context || !state?.layer || !canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(1, Math.round(rect.width));
+    const height = Math.max(1, Math.round(rect.height));
+    context.renderer.setSize(width, height, false);
+    const wallHeight = state.cutaway ? mod.CUT_WALL_HEIGHT_M : state.layer.ceilingHeight;
+    const fit = mod.positionCamera(context.camera, state.layer, this.cam.yaw, this.cam.pitch, width / height, wallHeight);
+    mod.applyCameraView(context.camera, fit, this.cam.yaw, this.cam.pitch, this.cam.zoom, this.cam.panX, this.cam.panY);
+    // 近墙降矮、立挺显隐跟着当前视角走（只切显隐，见 applyWallView）
+    if (this.group) mod.applyWallView(this.group.group, this.cam.yaw, this.cam.pitch);
+    // 房名名牌按屏幕位置让位：低角度时后排名牌不再压到前排上
+    if (this.group) mod.declutterLabels(context.camera, this.group.group, { width, height });
+    if (render) context.renderer.render(context.scene, context.camera);
   }
 
   private async draw(): Promise<void> {
@@ -269,12 +347,11 @@ export class LucoreFloorplanPreview3d extends LitElement {
       }
     }
     const context = this.context;
+    // 全高按本层层高立墙（文档里可配，默认 2.7 米）。
     // 矮墙 / 全高是"墙建多高"的差别，不是"把建好的墙拉高"。
     // 以前用 mesh.scale.y 整体拉伸，墙变高的同时家具门窗灯具一起被拉长，
     // 椅子变凳子、门变竖条；改成把高度传进 buildFloorGroup 参与建几何。
-    const wallHeight = state.cutaway ? mod.CUT_WALL_HEIGHT_M : mod.FULL_WALL_HEIGHT_M;
-    // 立挺只在低角度画（<55°），跨过阈值时 group 必须重建，否则拖俯仰时门窗包边不出现
-    const jambMode = state.pitch < 55 ? "jamb" : "flat";
+    const wallHeight = state.cutaway ? mod.CUT_WALL_HEIGHT_M : state.layer.ceilingHeight;
     // 绑定实体的状态进 key：灯从关到开，灯罩要变亮，不重建就只剩地面变色
     const boundStates = state.boundStates;
     const entitySig = boundStates
@@ -283,17 +360,12 @@ export class LucoreFloorplanPreview3d extends LitElement {
           .sort()
           .join(",")
       : "";
+    // 外观与几何的指纹进 key：以前只数「几间房、几樘门」，改门的开启状态、换地板材质都不重建
     const key = [
+      appearanceSignature(layer),
       layer.docFloorId,
-      layer.rooms.length,
-      layer.doors.length,
-      layer.windows.length,
-      layer.furniture.length,
-      Math.round(state.yaw),
-      Math.round(state.pitch),
       state.cutaway ? 1 : 0,
       state.labels ? 1 : 0,
-      jambMode,
       entitySig,
       [...state.litRoomIds].sort().join(",")
     ].join("|");
@@ -310,9 +382,9 @@ export class LucoreFloorplanPreview3d extends LitElement {
         palette,
         state.litRoomIds,
         labels,
-        state.yaw,
+        this.cam.yaw,
         boundStates,
-        state.pitch,
+        this.cam.pitch,
         wallHeight
       );
       context.scene.add(group);
@@ -329,83 +401,187 @@ export class LucoreFloorplanPreview3d extends LitElement {
       this.lightsKey = lightKey;
     }
 
+    this.placeCamera();
+  }
+
+  /** 把整份相机状态回写给 panel；先记签名，免得随后的 updated() 又把它当成外部改动。 */
+  private pushCamera(): void {
+    this.lastSynced = cameraSig(this.cam);
+    this.handlers?.onView({ ...this.cam });
+  }
+
+  /**
+   * 以 (x, y)（相对画布）为锚点缩放：与仪表盘 zoom3dAt 同一套两轮迭代。
+   * 锚点 = 光标下的地面点，缩放后把它挪回光标处，指针下面的内容不会跑。
+   */
+  private zoomAt(factor: number, x: number, y: number): void {
+    const mod = this.module;
+    const context = this.context;
+    const canvas = this.canvas;
+    if (!mod || !context || !canvas || !this.state?.layer || !(factor > 0)) return;
+    const nextZoom = clampZoom3d(this.cam.zoom * factor);
+    if (nextZoom === this.cam.zoom) return;
     const rect = canvas.getBoundingClientRect();
-    const width = Math.max(1, Math.round(rect.width));
-    const heightPx = Math.max(1, Math.round(rect.height));
-    context.renderer.setSize(width, heightPx, false);
-    mod.positionCamera(context.camera, layer, state.yaw, state.pitch, width / heightPx, wallHeight);
-    // 滚轮缩放：把相机沿视线推到目标点的远近，不改朝向。
-    // 目标高度跟着墙高走，否则全高模式下镜头对着墙根推拉，画面会飘出画外。
-    if (state.zoom !== 1) {
-      const camera = context.camera;
-      const target = { x: 0, y: wallHeight * 0.35, z: 0 };
-      camera.position.set(
-        target.x + (camera.position.x - target.x) * state.zoom,
-        target.y + (camera.position.y - target.y) * state.zoom,
-        target.z + (camera.position.z - target.z) * state.zoom
-      );
-      camera.lookAt(target.x, target.y, target.z);
-      camera.updateProjectionMatrix();
+    const anchor = mod.groundPointAt(context, rect.left + x, rect.top + y, rect);
+    const before = anchor ? mod.projectToNdc(context, anchor) : null;
+    this.cam.zoom = nextZoom;
+    if (anchor && before) {
+      for (let pass = 0; pass < 2; pass += 1) {
+        this.placeCamera(false);
+        const after = mod.projectToNdc(context, anchor);
+        this.cam.panX = clampPan3d(this.cam.panX + (before.x - after.x) / 2);
+        this.cam.panY = clampPan3d(this.cam.panY + (after.y - before.y) / 2);
+      }
     }
-    context.renderer.render(context.scene, context.camera);
+    this.pushCamera();
+    this.scheduleDraw();
+  }
+
+  private setDragging(on: boolean): void {
+    this.canvas?.classList.toggle("dragging", on);
   }
 
   private onPointerDown(event: PointerEvent): void {
-    if (event.button === 2 || event.shiftKey) {
-      this.panning = true;
-      this.drag = { x: event.clientX, y: event.clientY, yaw: this.state?.yaw ?? 30, pitch: this.state?.pitch ?? 45, moved: true };
-      (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
+    if (event.pointerType === "mouse") {
+      if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
+      this.pointers.clear();
+    }
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    this.orbitMoved = 0;
+    if (this.pointers.size >= 2) {
+      const [a, b] = [...this.pointers.values()];
+      this.gesture = {
+        kind: "pinch",
+        dist: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        zoom: this.cam.zoom,
+        moved: false
+      };
+      this.setDragging(true);
+      return;
+    }
+    // 右键只拦系统菜单（见模板里的 @contextmenu），不平移：右键在画布类工具里是菜单
+    const wantsPan = event.shiftKey || event.button === 1;
+    if (wantsPan) {
+      this.gesture = { kind: "pan", x: event.clientX, y: event.clientY, moved: false };
+      this.setDragging(true);
       event.preventDefault();
       return;
     }
     if (event.button !== 0) return;
-    this.drag = {
+    this.gesture = {
+      kind: "orbit",
       x: event.clientX,
       y: event.clientY,
-      yaw: this.state?.yaw ?? 30,
-      pitch: this.state?.pitch ?? 45,
+      yaw: this.cam.yaw,
+      pitch: this.cam.pitch,
       moved: false
     };
-    (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
+    this.setDragging(true);
   }
 
   private onPointerMove(event: PointerEvent): void {
-    const drag = this.drag;
-    if (!drag || !this.state) return;
-    const dx = event.clientX - drag.x;
-    const dy = event.clientY - drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 3) {
-      if ("moved" in drag) drag.moved = true;
-      this.handlers?.onView(drag.yaw + dx * 0.4, Math.min(90, Math.max(4, drag.pitch - dy * 0.3)), this.state.zoom);
+    const previous = this.pointers.get(event.pointerId);
+    const gesture = this.gesture;
+    if (!previous || !gesture) return;
+
+    if (gesture.kind === "pinch" && this.pointers.size >= 2) {
+      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const [a, b] = [...this.pointers.values()];
+      const dist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+      this.orbitMoved += Math.abs(dist - gesture.dist);
+      gesture.moved = true;
+      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      this.zoomAt(
+        pinchZoomFactor(gesture.zoom, this.cam.zoom, gesture.dist, dist),
+        (a.x + b.x) / 2 - rect.left,
+        (a.y + b.y) / 2 - rect.top
+      );
+      return;
+    }
+
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const dx = event.clientX - previous.x;
+    const dy = event.clientY - previous.y;
+    this.orbitMoved += Math.abs(dx) + Math.abs(dy);
+
+    if (gesture.kind === "pan") {
+      if (this.orbitMoved < DRAG_SLOP_PX) return;
+      gesture.moved = true;
+      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      this.cam.panX = clampPan3d(this.cam.panX + dx / Math.max(1, rect.width));
+      this.cam.panY = clampPan3d(this.cam.panY + dy / Math.max(1, rect.height));
+      this.pushCamera();
+      this.scheduleDraw();
+      return;
+    }
+
+    if (gesture.kind === "orbit") {
+      // 方向与灵敏度跟仪表盘立体视图保持一致（右拉 yaw 减小、下拉 pitch 增大，各 0.5°/px 与 0.4°/px）
+      const yaw = (gesture.yaw - (event.clientX - gesture.x) * 0.5 + 360) % 360;
+      const pitch = Math.min(
+        ISO_PRESET.maxPitch,
+        Math.max(ISO_PRESET.minPitch, gesture.pitch + (event.clientY - gesture.y) * 0.4)
+      );
+      if (dx !== 0 || dy !== 0) gesture.moved = true;
+      this.cam.yaw = yaw;
+      this.cam.pitch = pitch;
+      this.pushCamera();
       this.scheduleDraw();
     }
   }
 
   private onPointerUp(event: PointerEvent): void {
-    const drag = this.drag;
-    const moved = drag && "moved" in drag ? drag.moved : false;
-    this.endDrag();
-    // 没拖动 = 点击：射线拾取家具，回传给编辑器选中
-    if (moved || !this.context || !this.group || !this.module) return;
-    const layer = this.state?.layer;
-    if (!layer) return;
-    const rect = (event.target as HTMLElement).getBoundingClientRect();
-    const fixtureId = this.module.pickFixtureAt(this.context, this.group.group, event.clientX, event.clientY, rect);
-    if (fixtureId) this.handlers?.onPickFurniture(fixtureId);
+    this.pointers.delete(event.pointerId);
+    (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
+    const gesture = this.gesture;
+    if (this.pointers.size === 0) {
+      const wasClick = !gesture?.moved && this.orbitMoved <= DRAG_SLOP_PX;
+      this.endDrag();
+      // 没拖动 = 点击：射线拾取家具，回传给编辑器选中
+      if (wasClick && this.context && this.group && this.module && this.state?.layer) {
+        const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+        const fixtureId = this.module.pickFixtureAt(this.context, this.group.group, event.clientX, event.clientY, rect);
+        if (fixtureId) this.handlers?.onPickFurniture(fixtureId);
+      }
+      return;
+    }
+    // 捏合松掉一根手指：切回单指旋转，并把位移标记为"拖过"，防止误触发点选
+    if (this.pointers.size === 1 && gesture?.kind === "pinch") {
+      const [rest] = [...this.pointers.values()];
+      this.orbitMoved = DRAG_SLOP_PX * 2;
+      this.gesture = {
+        kind: "orbit",
+        x: rest.x,
+        y: rest.y,
+        yaw: this.cam.yaw,
+        pitch: this.cam.pitch,
+        moved: true
+      };
+    }
   }
 
   private endDrag(): void {
-    this.drag = null;
-    this.panning = false;
+    this.gesture = null;
+    this.pointers.clear();
+    this.orbitMoved = 0;
+    this.setDragging(false);
   }
 
   private onWheel(event: WheelEvent): void {
-    if (!this.state) return;
     event.preventDefault();
-    const factor = Math.exp(event.deltaY * 0.0012);
-    const zoom = Math.min(3, Math.max(0.35, this.state.zoom * factor));
-    this.handlers?.onView(this.state.yaw, this.state.pitch, zoom);
-    this.scheduleDraw();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    this.wheel.factor *= wheelZoomFactor(event.deltaY, event.deltaMode);
+    this.wheel.x = event.clientX - rect.left;
+    this.wheel.y = event.clientY - rect.top;
+    if (!this.wheel.frame) {
+      this.wheel.frame = requestAnimationFrame(() => {
+        this.wheel.frame = 0;
+        const { factor, x, y } = this.wheel;
+        this.wheel.factor = 1;
+        this.zoomAt(factor, x, y);
+      });
+    }
   }
 }
 

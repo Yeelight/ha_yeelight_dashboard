@@ -638,3 +638,28 @@ export function lightCategory(key: string | null | undefined): LightCategory | n
 export function isLightKey(key: string): boolean {
   return LIGHT_BY_KEY.has(key);
 }
+
+/**
+ * 图上一件家具 / 灯具的落地尺寸 [宽, 深]（米）：文档里显式写了就用文档的，
+ * 没写回落到品类默认——灯具看灯具目录，其余看家具目录。
+ *
+ * 为什么要有它：右键「尺寸复位」会删掉文档里的 size，此前三处各写了一个兜底——
+ * 仪表盘 2D 画成 0.1m 的小圆点，编辑器 2D 与 3D 画成 0.8×0.8 的方块，
+ * 同一件东西在两个视图里大小对不上。尺寸的答案只能有一个。
+ */
+export function fixtureFootprint(item: {
+  type: string;
+  size?: [number, number] | null;
+  lightKind?: string | null;
+  light?: string | null;
+}): [number, number] {
+  const [w, d] = item.size ?? [];
+  if (typeof w === "number" && typeof d === "number" && w > 0 && d > 0 && Number.isFinite(w) && Number.isFinite(d)) {
+    return [w, d];
+  }
+  // 只有真是灯具目录里的 key 才按灯具算：文档里 lightKind 可能残留一个非灯具的值
+  const lightKey = item.lightKind ?? item.light;
+  const light = lightKey ? lightCategory(lightKey) : null;
+  if (light) return light.size;
+  return furnitureCategory(item.type).size;
+}

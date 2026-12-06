@@ -2,10 +2,15 @@ import type { DashboardContext } from "../../../domain/home/context";
 import { buildCanvasCards, canvasStyle } from "../../../shared/layout/canvas-layout";
 import type { CanvasLayoutOverride } from "../../../shared/layout/types";
 import { resolveRecipeSections, type RecipeTarget } from "../../../recipes/index";
+import { EN } from "../../../shared/i18n/en";
 import { localize, type TranslationKey } from "../../../shared/i18n/index";
-import type { LovelaceSectionConfig, LovelaceViewConfig } from "../../../types";
+import type { LovelaceCardConfig, LovelaceSectionConfig, LovelaceViewConfig } from "../../../types";
 import { CANVAS_VIEW_TAG } from "./canvas-view";
-import { onboardingPending } from "../../onboarding/onboarding";
+import { BALANCED_COLUMNS, balanceSections, dedupeSectionCards } from "./balance-sections";
+import { FOLLOW_USER_THEME } from "../config";
+import { emptyStateCard } from "../../cards/empty-state-card";
+import { withCanvasGridOptions } from "../../cards/grid-options";
+import { buildOnboardingCard, onboardingPending } from "../../onboarding/onboarding";
 
 const VIEW_META: Record<RecipeTarget, { titleKey: TranslationKey; path: string; icon: string }> = {
   overview: { titleKey: "view.overview", path: "overview", icon: "mdi:view-dashboard" },
@@ -18,6 +23,15 @@ const VIEW_META: Record<RecipeTarget, { titleKey: TranslationKey; path: string; 
   floorplan: { titleKey: "view.floorplan", path: "floorplan", icon: "mdi:floor-plan" }
 };
 
+/** 视图空着时那一个“下一步”按钮：没有文案词条的视图不出按钮。 */
+const EMPTY_VIEW_ACTIONS: Partial<Record<RecipeTarget, { labelKey: TranslationKey; path: string }>> = {
+  lighting: { labelKey: "empty.action.add_devices", path: "/config/devices" },
+  environment: { labelKey: "empty.action.add_devices", path: "/config/devices" },
+  media: { labelKey: "empty.action.add_devices", path: "/config/devices" },
+  areas: { labelKey: "empty.action.manage_areas", path: "/config/areas" },
+  routines: { labelKey: "empty.action.create_scene", path: "/config/scene/dashboard" }
+};
+
 export function buildSectionsViews(context: DashboardContext): LovelaceViewConfig[] {
   const order: RecipeTarget[] = ["overview", "lighting", "areas", "routines", "environment", "media", "health", "floorplan"];
   return order
@@ -25,21 +39,26 @@ export function buildSectionsViews(context: DashboardContext): LovelaceViewConfi
     .map((target) => {
       const meta = VIEW_META[target];
       const sections =
-        target === "overview" && context.entities.length === 0 && !onboardingPending(context.hass)
-          ? [setupSection(context)]
+        target === "overview" && context.entities.length === 0
+          ? // 一台设备都没有（或当前范围一台都不匹配）：一页空卡片没有意义，给一张讲清楚“为什么空、下一步去哪”的引导卡。
+            [overviewEmptySection(context)]
           : resolveRecipeSections(target, context);
       const title = localize(context.hass, meta.titleKey);
+      // 「跟随用户主题」= 不给视图写 theme：HA 没有名为 backend-selected 的主题，视图不设 theme 时才跟着个人资料里选的主题走。
+      const theme = context.config.theme === FOLLOW_USER_THEME ? undefined : context.config.theme;
+      const withTheme = theme ? { theme } : {};
       if (context.config.layout_mode === "canvas") {
         return {
           title,
           path: meta.path,
           icon: meta.icon,
           type: `custom:${CANVAS_VIEW_TAG}`,
-          theme: context.config.theme,
+          ...withTheme,
           layout_studio: true,
-          cards: buildCanvasCards(sections, {
-            overrides: readLayoutOverrides(context, target)
-          }),
+          cards: buildCanvasCards(
+            sections.map((section) => ({ ...section, cards: section.cards.map(withCanvasGridOptions) })),
+            { overrides: readLayoutOverrides(context, target) }
+          ),
           style: canvasStyle()
         };
       }
@@ -47,45 +66,93 @@ export function buildSectionsViews(context: DashboardContext): LovelaceViewConfi
       // panel 视图内容区能到全宽，且顶部视图 tab 仍然保留，因此单独走 panel。
       // 卡片自带标题与图例，扁平化后丢掉 section 标题不会丢失信息。
       if (target === "floorplan") {
-        const cards = sections.length
-          ? sections.flatMap((section) => section.cards)
-          : [{ type: "markdown", content: `### ${title}\n${localize(context.hass, "empty.no_entities")}` }];
+        const cards = sections.length ? sections.flatMap((section) => section.cards) : emptyViewCards(context, target);
         return {
           title,
           path: meta.path,
           icon: meta.icon,
           type: "panel",
-          theme: context.config.theme,
+          ...withTheme,
           cards
         };
       }
+      const balanced = balancedView(target, sections);
       return {
         title,
         path: meta.path,
         icon: meta.icon,
         type: "sections",
-        theme: context.config.theme,
-        sections: sections.length ? sections : [{ type: "grid", title, cards: [{ type: "markdown", content: `### ${title}\n${localize(context.hass, "empty.no_entities")}` }] }]
+        ...withTheme,
+        // 三列铺满内容区：列数固定，同一页里卡片的左缘才一致（少于三列时 HA 会把列宽封顶 500 并居中）。
+        max_columns: BALANCED_COLUMNS,
+        sections: balanced.length ? balanced : [{ type: "grid", title, cards: emptyViewCards(context, target) }]
       };
     });
 }
 
-function setupSection(context: DashboardContext): LovelaceSectionConfig {
-  const title = localize(context.hass, "setup.title");
-  const content = [
-    `## ${title}`,
-    localize(context.hass, "setup.intro"),
-    "",
-    `- [${localize(context.hass, "setup.gateway")}](/config/integrations/dashboard)`,
-    `- [${localize(context.hass, "setup.areas")}](/config/areas)`,
-    `- [${localize(context.hass, "setup.discovered")}](/config/devices)`,
-    "",
-    `> **${localize(context.hass, "setup.why_empty")}** ${localize(context.hass, "setup.why_empty_detail")}`
-  ].join("\n");
+/**
+ * sections 视图的卡按估算高度重新分到三列（见 balance-sections.ts）。
+ * 「房间」页是一个房间一个 section，本来就能自己铺满，原样不动；
+ * 「灯光」页的第二组是按房间铺的同类卡，每张报的是自己房间的数，只拆列、不收敛。
+ */
+function balancedView(target: RecipeTarget, sections: LovelaceSectionConfig[]): LovelaceSectionConfig[] {
+  // 设备页按房间分 section，不重排，只把同一实体重复铺的卡挑掉。
+  if (target === "areas") return dedupeSectionCards(sections);
+  return balanceSections(sections, { consolidate: target !== "lighting" });
+}
+
+/** 视图一张卡都没有：一张空态卡讲清楚“为什么空、下一步去哪”，取代原来的 markdown 占位行。 */
+function emptyViewCards(context: DashboardContext, target: RecipeTarget): LovelaceCardConfig[] {
+  const meta = VIEW_META[target];
+  const titleKey = `empty.view.${target}.title` as TranslationKey;
+  const hasCopy = titleKey in EN;
+  const textKey = (hasCopy ? `empty.view.${target}.text` : "empty.no_entities") as TranslationKey;
+  const action = EMPTY_VIEW_ACTIONS[target];
+  return [
+    emptyStateCard(
+      {
+        icon: meta.icon,
+        title: localize(context.hass, hasCopy ? titleKey : meta.titleKey),
+        text: localize(context.hass, textKey),
+        ...(action ? { action_label: localize(context.hass, action.labelKey), action_path: action.path } : {})
+      },
+      `empty.view.${target}`
+    )
+  ];
+}
+
+/**
+ * 总览页一台设备都没有：
+ * - 向导没走完：引导卡（主按钮添加网关，次按钮去设区域 / 看已发现设备）。
+ * - 向导已完成：说明“为什么是空的”（只显示易来设备和已分配区域的设备），并给出下一步。
+ */
+function overviewEmptySection(context: DashboardContext): LovelaceSectionConfig {
+  const setup = onboardingPending(context.hass);
+  const title = localize(context.hass, setup ? "setup.title" : "empty.view.overview.title");
+  const text = setup
+    ? `${localize(context.hass, "setup.intro")}\n\n${localize(context.hass, "setup.why_empty")} ${localize(context.hass, "setup.why_empty_detail")}`
+    : localize(context.hass, "empty.view.overview.text");
   return {
     type: "grid",
-    title: localize(context.hass, "setup.section_title"),
-    cards: [{ type: "markdown", content }]
+    title: localize(context.hass, setup ? "setup.section_title" : VIEW_META.overview.titleKey),
+    cards: [
+      // 向导卡是悬浮层，必须挂在已有的 section 里；放在最前，保证它仍是总览的第一张卡。
+      ...(setup ? [buildOnboardingCard()] : []),
+      emptyStateCard(
+        {
+          icon: setup ? "mdi:robot-happy-outline" : VIEW_META.overview.icon,
+          title,
+          text,
+          action_label: localize(context.hass, "setup.gateway"),
+          action_path: "/config/integrations/dashboard",
+          links: [
+            { label: localize(context.hass, "setup.areas"), path: "/config/areas" },
+            { label: localize(context.hass, "setup.discovered"), path: "/config/devices" }
+          ]
+        },
+        setup ? "overview.setup" : "overview.empty"
+      )
+    ]
   };
 }
 

@@ -6,4 +6,8 @@ export const EN_ACTION = {
   "action.turn_off":                     "Turn off",
   "action.turn_off_all":                     "All lights off",
   "action.turn_on":                     "Turn on",
+  "action.install":                     "Install update",
+  "action.enable":                      "Enable",
+  "action.disable":                     "Disable",
+  "action.stop":                        "Stop",
 } as const;

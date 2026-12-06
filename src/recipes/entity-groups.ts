@@ -76,9 +76,9 @@ export function presenceEntities(context: DashboardContext): string[] {
   return ["person", "device_tracker", "binary_sensor", "sensor"].flatMap((domain) => domainEntities(context, domain)).filter((entity) => isPresenceEntity(context, entity));
 }
 
+/** 当前显示范围里有设备的房间。没有就返回空——不要再把空房间列出来写着“0 实体”。 */
 export function populatedAreas(context: DashboardContext): typeof context.index.areas {
-  const areas = visibleAreas(context).filter((area) => visibleAreaEntities(context, area.area_id).length > 0);
-  return areas.length ? areas : visibleAreas(context);
+  return visibleAreas(context).filter((area) => visibleAreaEntities(context, area.area_id).length > 0);
 }
 
 export function visibleAreaEntities(context: DashboardContext, areaId: string): string[] {
@@ -115,6 +115,17 @@ export function areaSummary(context: DashboardContext, areaId: string, name: str
 
 export function entityTitle(context: DashboardContext, entityId: string): string {
   return entityName(context.hass?.states[entityId]);
+}
+
+/** 实体 → 区域 id 的映射，配方算好写进卡配置，卡内按房间分组时不必再查注册表。 */
+export function areaByEntity(context: DashboardContext, entityIds: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const entityId of entityIds) {
+    const entry = context.index.entitiesById.get(entityId);
+    const areaId = entry?.area_id ?? context.index.devicesById.get(entry?.device_id ?? "")?.area_id;
+    if (areaId) out[entityId] = areaId;
+  }
+  return out;
 }
 
 function shouldShow(context: DashboardContext, entityId: string): boolean {

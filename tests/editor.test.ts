@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { EDITOR_TAG } from "../src/features/dashboard/config";
+import { EDITOR_TAG, FOLLOW_USER_THEME } from "../src/features/dashboard/config";
 import { hass } from "./fixtures";
-import "../src/index";
+import "../src/register";
 
 describe("strategy editor", () => {
   it("dispatches HA config-changed events", async () => {
@@ -67,7 +67,7 @@ describe("strategy editor", () => {
 
     expect(event.detail.config).toMatchObject({
       profile: "panel",
-      theme: "Yeelight Panel",
+      theme: FOLLOW_USER_THEME,
       scope: "yeelight_and_area",
       layout_mode: "canvas",
       area_mode: "selected",
@@ -105,7 +105,7 @@ describe("strategy editor", () => {
 
     expect(event.detail.config).toMatchObject({
       profile: "panel",
-      theme: "Yeelight Panel",
+      theme: FOLLOW_USER_THEME,
       scope: "yeelight_and_area",
       layout_mode: "canvas",
       area_mode: "selected",
@@ -264,7 +264,50 @@ describe("strategy editor", () => {
     document.body.append(editor);
     await editor.updateComplete;
 
-    expect(editor.shadowRoot.textContent).toContain("Home Assistant 当前未暴露易来主题");
+    expect(editor.shadowRoot.textContent).toContain("易来主题还没准备好");
+  });
+
+  it("offers follow-user-theme as the first theme option, in the user's words", async () => {
+    const editor = document.createElement(EDITOR_TAG) as HTMLElement & {
+      setConfig: (config: Record<string, unknown>) => void;
+      hass: unknown;
+      updateComplete: Promise<boolean>;
+      shadowRoot: ShadowRoot;
+    };
+    // 易来主题一个都没装：跟随用户主题照样能选，选上也不提示主题缺失。
+    editor.hass = { ...hass({}), themes: { themes: { default: {} } } };
+    editor.setConfig({ theme: "Yeelight Panel" });
+    document.body.append(editor);
+    await editor.updateComplete;
+
+    const themeSelect = [...editor.shadowRoot.querySelectorAll("label")].find((label) => label.querySelector("span")?.textContent === "主题")!.querySelector("select")!;
+    const options = [...themeSelect.querySelectorAll("option")];
+    expect(options[0].value).toBe("backend-selected");
+    expect(options[0].textContent).toBe("跟随用户主题");
+    expect(options.map((option) => option.textContent)).toEqual(expect.arrayContaining(["Yeelight Light", "Yeelight Dark", "Yeelight Panel", "Yeelight Minimal"]));
+
+    const changed = nextConfigEvent(editor);
+    themeSelect.value = "backend-selected";
+    themeSelect.dispatchEvent(new Event("change"));
+    expect((await changed).detail.config).toMatchObject({ theme: "backend-selected" });
+    await editor.updateComplete;
+    expect(editor.shadowRoot.textContent).not.toContain("易来主题还没准备好");
+  });
+
+  it("names follow-user-theme in the profile presets instead of printing its raw value", async () => {
+    const editor = document.createElement(EDITOR_TAG) as HTMLElement & {
+      setConfig: (config: Record<string, unknown>) => void;
+      hass: unknown;
+      updateComplete: Promise<boolean>;
+      shadowRoot: ShadowRoot;
+    };
+    editor.hass = hass({});
+    editor.setConfig({});
+    document.body.append(editor);
+    await editor.updateComplete;
+    // 标准档 / 进阶档的预设说明里写的是「跟随用户主题」，不是 backend-selected。
+    expect(editor.shadowRoot.textContent).toContain("跟随用户主题");
+    expect(editor.shadowRoot.textContent).not.toContain("backend-selected");
   });
 
   it("does not warn when the selected Yeelight theme is exposed by HA", async () => {

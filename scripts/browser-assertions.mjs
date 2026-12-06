@@ -44,12 +44,13 @@ try {
       const fixedShell = document.querySelector(".fixed-card-shell");
       const fixedHero = document.querySelector("#fixed-hero");
       const fixedHeroBody = fixedHero?.shadowRoot?.querySelector(".card");
-      const fixedHeroContent = fixedHero?.shadowRoot?.querySelector(".card > .hero-board");
+      const fixedHeroContent = fixedHero?.shadowRoot?.querySelector(".card-body > .hero-board");
       const productCards = [...document.querySelectorAll("#product-cards > *")];
       const strategy = customElements.get("ll-strategy-dashboard-yeelight-dashboard");
       const strategyMetadata = window.customStrategies?.find((item) => item.type === "yeelight-dashboard");
       const createSuggestion = strategy?.getCreateSuggestions?.();
-      const configElement = strategy?.getConfigElement?.();
+      // 入口的加载器异步转交主包：HA 是 await 调用，这里同样等它
+      const configElement = (await strategy?.getConfigElement?.()) ?? null;
       configElement.hass = { connected: true, locale: { language: "zh-Hans" }, states: {}, callService() {} };
       configElement?.setConfig?.({ layout_mode: "canvas" });
       const dashboardCardMeta = window.customCards?.find((item) => item.type === "yeelight-dashboard-light-card");
@@ -141,7 +142,8 @@ try {
         const card = shadow?.querySelector("ha-card")?.getBoundingClientRect();
         const body = shadow?.querySelector(".card")?.getBoundingClientRect();
         const target = shadow?.querySelector("button, .environment-feature, .note-content, .empty")?.getBoundingClientRect();
-        const directBody = shadow?.querySelector(".card > .hero-board, .card > .entity-list, .card > .devices-board, .card > .routine-board, .card > .environment-board, .card > .comfort-board, .card > .ops-board, .card > .utility-board, .card > .media-board, .card > .camera-board, .card > .security-board, .card > .presence-board");
+        // 正文统一在 .card-body 里；自动高度时它不该出现内部滚动（内容全部可见）。
+        const directBody = shadow?.querySelector(".card > .card-body");
         return {
           tag: item.tagName.toLowerCase(),
           text: shadow?.textContent || "",
@@ -184,7 +186,7 @@ try {
             dashboardCardEditor?.shadowRoot?.querySelectorAll(".entity-row").length <= 5
         ),
         modeGuideText,
-        hasText: !!root?.textContent?.includes("易来家庭中枢"),
+        hasText: !!root?.textContent?.includes("家庭概览"),
         hasCanvasText: !!canvasCard?.shadowRoot?.textContent?.includes("Canvas Lights"),
         hasDragHandle: !!dragHandle,
         hasResizeHandle: !!resizeHandle,
@@ -208,26 +210,25 @@ try {
             (item) =>
               item.hasBody &&
               item.width > 280 &&
-              item.height <= 362 &&
-              item.bodyHeight <= 362 &&
+              item.height > 0 &&
               item.bodyHeight > 0 &&
               item.targetWidth > 0 &&
               item.targetHeight >= 28 &&
-              item.contentScroll >= item.contentClient
+              item.contentScroll <= item.contentClient + 1
           ) &&
           [
-            "设备总览",
-            "推荐操作",
-            "环境舒适",
-            "空气舒适",
-            "电源插座",
-            "基础设施",
-            "影音媒体",
-            "安防状态",
-            "人员存在",
-            "图片展示",
-            "便签备注",
-            "面板快捷操作",
+            "设备",
+            "场景与自动化",
+            "环境",
+            "空气",
+            "插座与用电",
+            "主机与网络",
+            "影音",
+            "安防",
+            "人员",
+            "图片",
+            "便签",
+            "快捷场景",
             "常用快捷"
           ].every((text) => productResults.some((item) => item.text.includes(text))),
         fixedHeroFitsShell: Boolean(

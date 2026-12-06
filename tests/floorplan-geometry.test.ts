@@ -11,6 +11,7 @@ import {
 import { type FloorplanRoomGeometry } from "../src/domain/floorplan/types";
 import { parseFloorplanDocument } from "../src/domain/floorplan/parse";
 import { buildFloorplanGeometry } from "../src/domain/floorplan/layer";
+import { roomEntityIds } from "../src/domain/floorplan/geometry";
 import type { AreaRegistryEntry } from "../src/types";
 
 const AREAS = [{ area_id: "living", floor_id: "f1", name: "客厅" }] as AreaRegistryEntry[];
@@ -22,6 +23,8 @@ const RECT_ROOM: FloorplanRoomGeometry = {
   areaId: "living",
   outdoor: false,
   labelScale: null,
+  floor: null,
+  wall: null,
   polygon: [
     [0, 0],
     [4, 0],
@@ -151,5 +154,29 @@ describe("loadFloorplanDocument", () => {
     console.log("SEEN", JSON.stringify(seen));
     expect(await loadFloorplanDocument()).toEqual(doc);
     expect(seen).toEqual(["/local/floorplan.json", "/media/local/floorplan.json"]);
+  });
+});
+
+describe("roomEntityIds", () => {
+  const room = { ...RECT_ROOM, areaId: "bed" };
+  const lamp = (id: string, entityId: string | null, at: [number, number]) =>
+    ({ id, type: "floor-lamp", name: id, at, rotation: 0, size: null, entityId, lightKind: null, mountHeight: null, labelScale: null, style: null }) as never;
+  const layer = { rooms: [room], furniture: [lamp("f1", "light.bed", [1, 1]), lamp("f2", "light.elsewhere", [40, 40]), lamp("f3", null, [1, 1])] } as never;
+
+  it("adds a bound device placed inside the room when HA has not assigned it to any area", () => {
+    expect(roomEntityIds("bed", [], layer, () => undefined)).toEqual(["light.bed"]);
+  });
+
+  it("defers to HA when the entity already belongs to an area", () => {
+    expect(roomEntityIds("bed", [], layer, (entityId) => (entityId === "light.bed" ? "other" : null))).toEqual([]);
+    expect(roomEntityIds("bed", ["light.bed"], layer, () => "bed")).toEqual(["light.bed"]);
+  });
+
+  it("ignores devices outside the room and unbound decoration", () => {
+    expect(roomEntityIds("bed", [], layer, () => null)).toEqual(["light.bed"]);
+  });
+
+  it("returns the HA list untouched when the room is not linked to a geometry room", () => {
+    expect(roomEntityIds("missing", ["light.x"], layer, () => undefined)).toEqual(["light.x"]);
   });
 });

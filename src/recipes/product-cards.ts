@@ -1,7 +1,6 @@
 import type { DashboardContext } from "../domain/home/context";
 import type { DashboardCardKind } from "../features/cards/types";
 import type { LovelaceCardConfig } from "../types";
-import { gridOptionsForKind } from "../features/cards/grid-options";
 import { localize, type TranslationKey } from "../shared/i18n/index";
 import { EN } from "../shared/i18n/en";
 import { areaSummaries, cameraEntities, deviceEntities, domainEntities, mediaEntities, noteEntities, presenceEntities, routineEntities, securityEntities } from "./entity-groups";
@@ -20,18 +19,28 @@ import {
   securitySubtypeEntities
 } from "./semantic-filters";
 
+/**
+ * 配方生成的卡片。这里故意不写 grid_options：卡片默认按内容自适应高度，
+ * 只有用户在编辑器里明确固定了行数才把数字写进配置。
+ * 标题一律取 `recipe.<位置>.title`（面向用户的说法），没登记文案的位置退回卡片类型自己的名字。
+ */
 export function dashboardCard(context: DashboardContext, kind: DashboardCardKind, entities: string[], layoutKey: string, config: Record<string, unknown> = {}): LovelaceCardConfig {
   const tagKind = kind.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  const copy = RECIPE_COPY[layoutKey];
+  const titleKey = knownTranslationKey(`recipe.${layoutKey}.title`) ?? `card.${kind}.title`;
+  const subtitleKey = knownTranslationKey(`recipe.${layoutKey}.subtitle`);
   return {
     type: `custom:yeelight-dashboard-${tagKind}-card`,
-    title: copy?.titleKey ? localize(context.hass, copy.titleKey) : subtypeTitle(context, kind, config.subtype),
-    subtitle: copy?.subtitleKey ? localize(context.hass, copy.subtitleKey) : undefined,
+    title: localize(context.hass, titleKey),
+    subtitle: subtitleKey ? localize(context.hass, subtitleKey) : undefined,
     entities,
     ...config,
-    view_layout: { key: layoutKey },
-    grid_options: gridOptionsForKind(kind)
+    view_layout: { key: layoutKey }
   };
+}
+
+/** 进阶档才铺开的“更多原生内容”（细分卡、HA 自带卡、日历等）。 */
+export function nativeExtrasEnabled(context: DashboardContext): boolean {
+  return context.config.profile === "advanced";
 }
 
 export function optionalDashboardCard(context: DashboardContext, kind: DashboardCardKind, entities: string[], layoutKey: string, config: Record<string, unknown> = {}): LovelaceCardConfig[] {
@@ -39,8 +48,11 @@ export function optionalDashboardCard(context: DashboardContext, kind: Dashboard
 }
 
 export function areaProductCards(context: DashboardContext): LovelaceCardConfig[] {
+  const overview = dashboardCard(context, "devices", deviceEntities(context), "areas.devices", { subtype: "activity", area_summaries: areaSummaries(context) });
+  // 列表 / 可控 / 重点三张卡和总览共用同一批指标与房间，标准档只留总览，否则四张卡几乎一样。
+  if (!nativeExtrasEnabled(context)) return [overview];
   return [
-    dashboardCard(context, "devices", deviceEntities(context), "areas.devices", { subtype: "activity", area_summaries: areaSummaries(context) }),
+    overview,
     ...optionalDashboardCard(context, "devices", deviceSubtypeEntities(context, "list"), "areas.devices_list", { subtype: "list", area_summaries: areaSummaries(context) }),
     ...optionalDashboardCard(context, "devices", deviceSubtypeEntities(context, "universal"), "areas.devices_universal", { subtype: "universal", area_summaries: areaSummaries(context) }),
     ...optionalDashboardCard(context, "devices", deviceSubtypeEntities(context, "single"), "areas.device_focus", { subtype: "single", area_summaries: areaSummaries(context) })
@@ -57,7 +69,7 @@ export function routineProductCards(context: DashboardContext): LovelaceCardConf
     ...optionalDashboardCard(context, "routines", routineSubtypeEntities(context, "schedule"), "routines.schedule", { subtype: "schedule" }),
     ...optionalDashboardCard(context, "routines", routineSubtypeEntities(context, "button"), "routines.buttons", { subtype: "button" })
   ];
-  return context.config.profile === "advanced" ? uniqueEntitySetCards(cards) : cards.slice(0, 1);
+  return nativeExtrasEnabled(context) ? uniqueEntitySetCards(cards) : cards.slice(0, 1);
 }
 
 export function environmentProductCards(context: DashboardContext): LovelaceCardConfig[] {
@@ -75,7 +87,7 @@ export function environmentProductCards(context: DashboardContext): LovelaceCard
     ...optionalDashboardCard(context, "energy", energySubtypeEntities(context, "summary"), "environment.energy", { subtype: "summary" }),
     ...optionalDashboardCard(context, "energy", energySubtypeEntities(context, "insights"), "environment.energy_insights", { subtype: "insights" })
   ];
-  if (context.config.profile === "advanced") return cards;
+  if (nativeExtrasEnabled(context)) return cards;
   return uniqueEntitySetCards(preferCards(cards, [
     "environment.summary",
     "environment.air",
@@ -164,33 +176,6 @@ function hasKnownState(context: DashboardContext, entityId: string): boolean {
 
 function layoutKey(card: LovelaceCardConfig): string {
   return String((card.view_layout as { key?: unknown } | undefined)?.key || "");
-}
-
-type RecipeCopy = {
-  titleKey: TranslationKey;
-  subtitleKey?: TranslationKey;
-};
-
-const RECIPE_COPY: Record<string, RecipeCopy> = {
-  "lighting.overview": { titleKey: "recipe.lighting.overview.title", subtitleKey: "recipe.lighting.overview.subtitle" },
-  "lighting.status": { titleKey: "recipe.lighting.status.title", subtitleKey: "recipe.lighting.status.subtitle" },
-  "lighting.devices": { titleKey: "recipe.lighting.devices.title", subtitleKey: "recipe.lighting.devices.subtitle" },
-  "lighting.rooms": { titleKey: "recipe.lighting.rooms.title", subtitleKey: "recipe.lighting.rooms.subtitle" },
-  "routines.panel_actions": { titleKey: "recipe.routines.panel_actions.title", subtitleKey: "recipe.routines.panel_actions.subtitle" },
-  "routines.summary": { titleKey: "recipe.routines.summary.title", subtitleKey: "recipe.routines.summary.subtitle" },
-  "environment.summary": { titleKey: "recipe.environment.summary.title", subtitleKey: "recipe.environment.summary.subtitle" },
-  "environment.climate": { titleKey: "recipe.environment.climate.title", subtitleKey: "recipe.environment.climate.subtitle" },
-  "environment.air": { titleKey: "recipe.environment.air.title", subtitleKey: "recipe.environment.air.subtitle" },
-  "environment.power": { titleKey: "recipe.environment.power.title", subtitleKey: "recipe.environment.power.subtitle" },
-  "environment.energy": { titleKey: "recipe.environment.energy.title", subtitleKey: "recipe.environment.energy.subtitle" },
-  "environment.illuminance": { titleKey: "recipe.environment.illuminance.title", subtitleKey: "recipe.environment.illuminance.subtitle" }
-};
-
-function subtypeTitle(context: DashboardContext, kind: DashboardCardKind, subtypeValue: unknown): string {
-  const subtype = typeof subtypeValue === "string" ? subtypeValue : "";
-  if (!subtype) return localize(context.hass, `card.${kind}.title`);
-  const key = knownTranslationKey(`editor.subtype.${subtype}`);
-  return key ? `${localize(context.hass, `card.${kind}.title`)} · ${localize(context.hass, key)}` : localize(context.hass, `card.${kind}.title`);
 }
 
 function knownTranslationKey(key: string): TranslationKey | undefined {

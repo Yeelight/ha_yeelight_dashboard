@@ -1,7 +1,8 @@
 import { html, nothing, type TemplateResult } from "lit";
 
-import { localize, stateText, type TranslationKey } from "../../../shared/i18n/index";
+import { entityReadingText, localize, type TranslationKey } from "../../../shared/i18n/index";
 import { actionFor, actionLabel, fireMoreInfo, type EntityAction } from "../../../domain/actions";
+import { renderEntityTile } from "./entity-tile";
 import type { DashboardCardSummary, HomeAssistant, NormalizedEntity } from "../types";
 
 export type UtilityRenderHost = HTMLElement & {
@@ -48,7 +49,7 @@ export function renderPanelActionsBoard(host: UtilityRenderHost, summary: Dashbo
                 ${actionLabel(host.hass, primary, primaryAction)}
               </button>
             `
-          : html`<em>${stateText(host.hass, primary.state)}</em>`}
+          : html`<em>${entityReadingText(host.hass, primary)}</em>`}
       </div>
       <div class="panel-action-chips">${grouped.map((group) => renderActionGroup(host, group))}</div>
       ${note.lines.length ? renderPanelActionNote(host, note) : nothing}
@@ -130,7 +131,7 @@ function renderPanelAction(host: UtilityRenderHost, entity: NormalizedEntity, sh
         <ha-icon .icon=${entity.icon}></ha-icon>
         <span>
           <strong>${entity.name}</strong>
-          <small>${stateText(host.hass, entity.state)}</small>
+          <small>${entityReadingText(host.hass, entity)}</small>
         </span>
       </button>
       <button class="panel-action-run" type="button" ?disabled=${disabled} @click=${() => host.runEntityAction(entity, action)}>${actionLabel(host.hass, entity, action)}</button>
@@ -149,15 +150,7 @@ function renderPanelActionNote(host: UtilityRenderHost, note: NoteParts): Templa
 }
 
 function renderLinkedEntity(host: UtilityRenderHost, entity: NormalizedEntity): TemplateResult {
-  return html`
-    <button class=${`utility-row ${entity.available ? "" : "muted"}`} type="button" @click=${() => fireMoreInfo(host, entity.entityId)}>
-      <ha-icon .icon=${entity.icon}></ha-icon>
-      <span>
-        <strong>${entity.name}</strong>
-        <small>${stateText(host.hass, entity.state)}</small>
-      </span>
-    </button>
-  `;
+  return renderEntityTile(host, host.hass, entity, "", "entity-row");
 }
 
 function renderImageThumb(host: UtilityRenderHost, item: ImageSource, link: string | undefined): TemplateResult {
@@ -187,7 +180,7 @@ function imageSources(hass: HomeAssistant | undefined, entities: NormalizedEntit
     .map((entity) => ({
       url: `/api/camera_proxy/${entity.entityId}`,
       label: entity.name,
-      detail: stateText(hass, entity.state),
+      detail: entityReadingText(hass, entity),
       entityId: entity.entityId
     }));
   return [...manual, ...cameraImages].filter((item) => validUrl(item.url)).slice(0, limit);

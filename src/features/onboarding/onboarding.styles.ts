@@ -33,6 +33,8 @@ export const onboardingCardStyles = [
       height: auto;
       max-height: inherit;
       overflow: hidden;
+      /* 悬浮面板比卡面大一号：圆角走 20 这一档（卡面是 14）。 */
+      border-radius: var(--yd-radius-panel);
       box-shadow: 0 12px 36px rgba(18, 24, 38, 0.28);
     }
 
@@ -81,7 +83,7 @@ export const onboardingCardStyles = [
 
     .collapse:hover {
       background: color-mix(in srgb, var(--yd-accent) 10%, transparent);
-      color: var(--yd-accent);
+      color: var(--yd-primary-text);
     }
 
     .card.onboarding.collapsed {
@@ -115,7 +117,7 @@ export const onboardingCardStyles = [
     }
 
     .pill ha-icon {
-      color: var(--yd-accent);
+      color: var(--yd-primary-text);
       --mdc-icon-size: 20px;
     }
 
@@ -127,7 +129,7 @@ export const onboardingCardStyles = [
     }
 
     .pill-text strong {
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -135,7 +137,7 @@ export const onboardingCardStyles = [
     }
 
     .pill-text small {
-      font-size: 11.5px;
+      font-size: 12px;
       color: var(--secondary-text-color, #727272);
       font-variant-numeric: tabular-nums;
     }
@@ -171,7 +173,7 @@ export const onboardingCardStyles = [
 
     .intro {
       margin-top: 4px;
-      font-size: 13px;
+      font-size: 12px;
       line-height: 1.5;
       color: var(--secondary-text-color, #5f6368);
     }
@@ -212,13 +214,13 @@ export const onboardingCardStyles = [
       align-items: start;
       gap: 12px;
       padding: 10px 12px;
-      border-radius: 12px;
+      border-radius: 10px;
       border: 1px solid var(--yd-border);
       background: color-mix(in srgb, var(--yd-surface-muted) 55%, transparent);
     }
 
     .step.current {
-      border-color: color-mix(in srgb, var(--yd-accent) 45%, transparent);
+      border-color: var(--yd-edge);
       background: color-mix(in srgb, var(--yd-accent) 7%, var(--yd-surface));
     }
 
@@ -232,14 +234,14 @@ export const onboardingCardStyles = [
       border-radius: 50%;
       display: grid;
       place-items: center;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
-      color: var(--yd-accent);
+      color: var(--yd-primary-text);
       background: color-mix(in srgb, var(--yd-accent) 12%, transparent);
     }
 
     .step.done .marker {
-      color: #fff;
+      color: var(--yd-on-accent);
       background: var(--yd-accent);
     }
 
@@ -270,17 +272,17 @@ export const onboardingCardStyles = [
     }
 
     .step.done .step-status {
-      color: var(--yd-accent);
+      color: var(--yd-primary-text);
     }
 
     button.action,
     .footer button {
       appearance: none;
-      border: 1px solid color-mix(in srgb, var(--yd-accent) 55%, transparent);
+      border: 1px solid var(--yd-edge);
       background: transparent;
-      color: var(--yd-accent);
+      color: var(--yd-primary-text);
       font: inherit;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
       padding: 6px 14px;
       border-radius: 999px;
@@ -300,7 +302,7 @@ export const onboardingCardStyles = [
 
     .footer button {
       background: var(--yd-accent);
-      color: #fff;
+      color: var(--yd-on-accent);
       border-color: transparent;
       padding: 8px 20px;
     }

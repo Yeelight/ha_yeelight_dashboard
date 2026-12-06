@@ -1,11 +1,9 @@
-import { localize } from "../shared/i18n/index";
 import type { DashboardContext } from "../domain/home/context";
 import { domainOf } from "../domain/home/registry";
 import type { LovelaceCardConfig } from "../types";
 import {
   cameraEntities,
   coverEntities,
-  deviceEntities,
   domainEntities,
   environmentEntities,
   mapEntities,
@@ -13,6 +11,7 @@ import {
   securityEntities,
   vacuumEntities
 } from "./entity-groups";
+import { deviceSubtypeEntities } from "./semantic-filters";
 
 export const FOUNDATION_NATIVE_LEGACY_WIDGETS = [
   "native-card",
@@ -104,30 +103,25 @@ export const NATIVE_RECIPE_LEGACY_WIDGETS = [
   ...HEALTH_NATIVE_LEGACY_WIDGETS
 ];
 
+/**
+ * HA 自带 tile 卡：整行一个（12/12 列）。分区常见只有 350px 宽，6 列时名字只剩约 106px，
+ * “易来示例：观影模式”都会被截成“易来示例：观…”；整行放一个，名字有约 270px，中英文都放得下。
+ */
 export function tiles(entities: string[], keyPrefix = "entity"): LovelaceCardConfig[] {
   return entities.map((entity) => ({
     type: "tile",
     entity,
     tap_action: moreInfoAction(),
     view_layout: { key: `${keyPrefix}.${entity}` },
-    grid_options: { columns: 3, rows: 1 }
+    grid_options: { columns: 12, rows: 1 }
   }));
 }
 
 export function lightingNativeCards(context: DashboardContext): LovelaceCardConfig[] {
-  return domainEntities(context, "light")
-    .slice(0, 2)
-    .map((entity) => ({
-      type: "light",
-      entity,
-      tap_action: moreInfoAction(),
-      view_layout: { key: `lighting.native.light.${entity}` },
-      grid_options: { columns: 6, rows: 3 }
-    }));
+  return tiles(domainEntities(context, "light").slice(0, 8), "lighting.native");
 }
 
 export function areaNativeCards(context: DashboardContext): LovelaceCardConfig[] {
-  const devices = deviceEntities(context).slice(0, 8);
   return [
     ...populatedAreas(context)
       .slice(0, 4)
@@ -139,8 +133,8 @@ export function areaNativeCards(context: DashboardContext): LovelaceCardConfig[]
         view_layout: { key: `area.native.${area.area_id}` },
         grid_options: { columns: 6, rows: 3 }
       })),
-    ...nativeEntitySummaryCards(context, devices, "areas"),
-    ...tiles([...coverEntities(context), ...vacuumEntities(context)].slice(0, 12), "areas.native")
+    ...tiles([...coverEntities(context), ...vacuumEntities(context)].slice(0, 8), "areas.native"),
+    ...tiles(deviceSubtypeEntities(context, "universal").slice(0, 8), "areas.native.control")
   ];
 }
 
@@ -181,10 +175,10 @@ export function environmentNativeCards(context: DashboardContext): LovelaceCardC
   ];
 }
 
-export function mediaNativeCards(context: DashboardContext): LovelaceCardConfig[] {
+export function mediaNativeCards(context: DashboardContext, playerLimit = 4): LovelaceCardConfig[] {
   return [
     ...domainEntities(context, "media_player")
-      .slice(0, 4)
+      .slice(0, playerLimit)
       .map((entity) => ({ type: "media-control", entity, tap_action: moreInfoAction(), view_layout: { key: `media.native.${entity}` }, grid_options: { columns: 6, rows: 3 } })),
     ...cameraEntities(context)
       .slice(0, 2)
@@ -192,25 +186,34 @@ export function mediaNativeCards(context: DashboardContext): LovelaceCardConfig[
   ];
 }
 
+/**
+ * 健康页的原生卡只留 5 种：报警面板 / 地图 / 日志簿 / 历史曲线 / 统计曲线。
+ * 原来每个 update 实体一张 tile、外加日历待办的铺法（一次 30 多张）已停用，日历与待办归场景页。
+ */
 export function healthNativeCards(context: DashboardContext): LovelaceCardConfig[] {
   return [
-    ...tiles([...domainEntities(context, "update"), ...context.index.unassignedEntities.filter((entity) => context.entities.includes(entity)).slice(0, 8)], "health.entity"),
-    ...routineNativeCards(context, "health"),
     ...alarmPanelCards(context),
-    ...logbookCards(healthActivityEntities(context).slice(0, 8)),
     ...mapCards(mapEntities(context).slice(0, 8)),
-    ...historyCards(domainEntities(context, "sensor").slice(0, 4)),
-    ...nativeEntitySummaryCards(context, [...domainEntities(context, "update"), ...environmentEntities(context)].slice(0, 8), "health")
+    ...logbookCards(recentlyChanged(context, healthActivityEntities(context)).slice(0, 8)),
+    ...historyCards(statisticsSensors(context).slice(0, 4))
   ];
 }
 
-function nativeEntitySummaryCards(context: DashboardContext, entities: string[], keyPrefix: string): LovelaceCardConfig[] {
-  if (!entities.length) return [];
-  const title = localize(context.hass, keyPrefix === "areas" ? "section.devices" : "section.health");
-  return [
-    { type: "entities", title, entities, tap_action: moreInfoAction(), view_layout: { key: `${keyPrefix}.native.entities` }, grid_options: { columns: 6, rows: 4 } },
-    { type: "glance", title, entities: entities.slice(0, 6), tap_action: moreInfoAction(), view_layout: { key: `${keyPrefix}.native.glance` }, grid_options: { columns: 6, rows: 3 } }
-  ];
+/** 只有带 state_class 的传感器才有长期统计；没有的话 statistics-graph 会显示「未找到统计项」这种空卡。 */
+function statisticsSensors(context: DashboardContext): string[] {
+  return domainEntities(context, "sensor").filter((entityId) => {
+    const attributes = context.hass?.states[entityId]?.attributes;
+    return typeof attributes?.state_class === "string" && isNumericState(context, entityId);
+  });
+}
+
+/** 24 小时内没变化过的实体放进 logbook 只会得到「未发现任何活动」；只留真的有记录可看的。 */
+function recentlyChanged(context: DashboardContext, entities: string[], hours = 24): string[] {
+  const since = Date.now() - hours * 3_600_000;
+  return entities.filter((entityId) => {
+    const changed = Date.parse(context.hass?.states[entityId]?.last_changed ?? "");
+    return Number.isFinite(changed) && changed >= since;
+  });
 }
 
 function weatherCards(entities: string[]): LovelaceCardConfig[] {
@@ -223,14 +226,18 @@ function weatherCards(entities: string[]): LovelaceCardConfig[] {
   }));
 }
 
+/** 日历合并成一张卡（HA 日历卡支持多个实体）：一个日历一张卡时，同一个月历会并排重复。 */
 function calendarCards(entities: string[], keyPrefix: string): LovelaceCardConfig[] {
-  return entities.map((entity) => ({
-    type: "calendar",
-    entities: [entity],
-    tap_action: moreInfoAction(),
-    view_layout: { key: `${keyPrefix}.calendar.${entity}` },
-    grid_options: { columns: 6, rows: 3 }
-  }));
+  if (!entities.length) return [];
+  return [
+    {
+      type: "calendar",
+      entities,
+      tap_action: moreInfoAction(),
+      view_layout: { key: `${keyPrefix}.calendar` },
+      grid_options: { columns: 6, rows: 3 }
+    }
+  ];
 }
 
 function todoCards(entities: string[], keyPrefix: string): LovelaceCardConfig[] {
@@ -246,7 +253,7 @@ function todoCards(entities: string[], keyPrefix: string): LovelaceCardConfig[] 
 function alarmPanelCards(context: DashboardContext): LovelaceCardConfig[] {
   return domainEntities(context, "alarm_control_panel")
     .slice(0, 1)
-    .map((entity) => ({ type: "alarm-panel", entity, tap_action: moreInfoAction(), view_layout: { key: `health.alarm.${entity}` }, grid_options: { columns: 6, rows: 3 } }));
+    .map((entity) => ({ type: "alarm-panel", entity, tap_action: moreInfoAction(), view_layout: { key: `health.alarm.${entity}` }, grid_options: { columns: 12, rows: 3 } }));
 }
 
 function logbookCards(entities: string[]): LovelaceCardConfig[] {
@@ -286,14 +293,17 @@ function historyCards(entities: string[]): LovelaceCardConfig[] {
       entities,
       tap_action: moreInfoAction(),
       view_layout: { key: "health.history" },
-      grid_options: { columns: 6, rows: 3 }
+      // 图 + 最多 4 条图例：3 行放不下（最后一条会被卡边裁掉），与日志簿 / 地图同高。
+      grid_options: { columns: 6, rows: 4 }
     },
     {
       type: "statistics-graph",
-      entities,
+      // 半幅宽（6 列）的迷你图放不下四条曲线和图例：只画前两条，其余在「历史」卡里看
+      entities: entities.slice(0, 2),
       tap_action: moreInfoAction(),
       view_layout: { key: "health.statistics" },
-      grid_options: { columns: 6, rows: 3 }
+      // HA 自己按可用高度画迷你曲线：auto 会放大成整幅图，这里与日志簿 / 地图同高即可（第一条的纵轴顶刻度会被 HA 裁掉几像素，属原生卡自身行为）。
+      grid_options: { columns: 6, rows: 4 }
     }
   ];
 }

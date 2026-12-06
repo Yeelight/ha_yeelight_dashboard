@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import "../src/index";
+import "../src/register";
 import { entity, hass } from "./fixtures";
 
 type TestDashboardCard = HTMLElement & {
@@ -28,11 +28,27 @@ describe("product dashboard cards", () => {
     devices.hass = hass(states);
     document.body.append(devices);
     await devices.updateComplete;
-    expect(devices.shadowRoot.textContent).toContain("设备总览");
-    expect(devices.shadowRoot.textContent).toContain("设备重点");
-    expect(devices.shadowRoot.querySelector(".device-feature")).not.toBeNull();
-    expect(devices.shadowRoot.querySelectorAll(".device-lane")).toHaveLength(3);
+    // 总览档：头部指标已经有在线 / 问题 / 可控，正文只留区域和设备，不再重复一排状态组。
+    expect(devices.shadowRoot.textContent).toContain("设备");
+    expect(devices.shadowRoot.querySelector(".area-strip")).not.toBeNull();
+    expect(devices.shadowRoot.querySelector(".device-feature")).toBeNull();
+    expect(devices.shadowRoot.querySelectorAll(".device-lane")).toHaveLength(0);
     expect(devices.shadowRoot.querySelectorAll(".device-row")).toHaveLength(2);
+
+    const universal = document.createElement("yeelight-dashboard-devices-card") as TestDashboardCard;
+    universal.setConfig({
+      type: "custom:yeelight-dashboard-devices-card",
+      subtype: "universal",
+      entities: ["light.living", "switch.plug"],
+      area_summaries: [{ areaId: "living", name: "客厅", entityCount: 2, lightCount: 1, activeLightCount: 1, routineCount: 0, issueCount: 0 }]
+    });
+    universal.hass = hass(states);
+    document.body.append(universal);
+    await universal.updateComplete;
+    expect(universal.shadowRoot.textContent).toContain("设备重点");
+    expect(universal.shadowRoot.querySelector(".device-feature")).not.toBeNull();
+    expect(universal.shadowRoot.querySelectorAll(".device-lane")).toHaveLength(3);
+    universal.remove();
 
     const routines = document.createElement("yeelight-dashboard-routines-card") as TestDashboardCard;
     routines.setConfig({ type: "custom:yeelight-dashboard-routines-card", entities: ["scene.movie"] });
@@ -43,14 +59,18 @@ describe("product dashboard cards", () => {
     expect(routines.shadowRoot.querySelector(".routine-hero-action")).not.toBeNull();
     expect(routines.shadowRoot.querySelector(".routine-hero-action")?.className).toContain("domain-scene");
     expect(routines.shadowRoot.querySelector(".routine-feature-main")).not.toBeNull();
-    expect(routines.shadowRoot.querySelectorAll(".routine-type-chips button, .routine-type-chips span")).toHaveLength(4);
+    // 类型小计只列真有内容的类型：一张场景卡不再带三颗“0 脚本 / 0 自动化 / 0 按钮”。
+    const chips = routines.shadowRoot.querySelectorAll<HTMLButtonElement>(".routine-type-chips button");
+    expect(chips).toHaveLength(1);
+    expect(chips[0].textContent).toContain("场景");
+    expect(chips[0].dataset.viewPath).toBe("scenes");
 
     const environment = document.createElement("yeelight-dashboard-environment-card") as TestDashboardCard;
     environment.setConfig({ type: "custom:yeelight-dashboard-environment-card", entities: ["weather.home", "sensor.temperature"] });
     environment.hass = hass(states);
     document.body.append(environment);
     await environment.updateComplete;
-    expect(environment.shadowRoot.textContent).toContain("环境舒适");
+    expect(environment.shadowRoot.textContent).toContain("环境");
     expect(environment.shadowRoot.textContent).toContain("主要读数");
     expect(environment.shadowRoot.querySelector(".environment-primary strong")?.textContent).toBe("晴");
     expect(environment.shadowRoot.querySelector(".environment-primary small")?.textContent).toBe("Home Weather");
@@ -76,14 +96,6 @@ describe("product dashboard cards", () => {
     await light.updateComplete;
     light.shadowRoot.querySelector<HTMLButtonElement>(".entity-tile-main")!.click();
 
-    const hero = document.createElement("yeelight-dashboard-hero-card") as TestDashboardCard;
-    hero.setConfig({ type: "custom:yeelight-dashboard-hero-card", entities: ["scene.movie"], show_metrics: false });
-    hero.hass = hass(states);
-    hero.addEventListener("hass-more-info", capture);
-    document.body.append(hero);
-    await hero.updateComplete;
-    hero.shadowRoot.querySelector<HTMLButtonElement>(".action-tile-main")!.click();
-
     const routines = document.createElement("yeelight-dashboard-routines-card") as TestDashboardCard;
     routines.setConfig({ type: "custom:yeelight-dashboard-routines-card", entities: ["scene.movie"] });
     routines.hass = hass(states);
@@ -101,10 +113,10 @@ describe("product dashboard cards", () => {
     environment.shadowRoot.querySelector<HTMLButtonElement>(".environment-primary")!.click();
     environment.shadowRoot.querySelector<HTMLButtonElement>(".environment-stat")!.click();
 
-    expect(events).toEqual(["light.living", "scene.movie", "scene.movie", "weather.home", "sensor.temperature"]);
+    expect(events).toEqual(["light.living", "scene.movie", "weather.home", "sensor.temperature"]);
   });
 
-  it("navigates aggregate controls to HA native pages instead of opening entity details", async () => {
+  it("keeps aggregate navigation inside the dashboard and falls back to HA native pages elsewhere", async () => {
     const moreInfoEvents: string[] = [];
     const navigationEvents: string[] = [];
     const states = {
@@ -171,10 +183,12 @@ describe("product dashboard cards", () => {
       routines.addEventListener("hass-more-info", (event) => moreInfoEvents.push((event as CustomEvent<{ entityId: string }>).detail.entityId));
       document.body.append(routines);
       await routines.updateComplete;
-      const routineMetric = routines.shadowRoot.querySelector<HTMLButtonElement>(".metric-link[data-native-path='/config/entities?historyBack=1']")!;
+      // 指标 = 总数 + 真有内容的类型（场景、按钮各一），没有“0 控制项”这种凑数项。
+      expect([...routines.shadowRoot.querySelectorAll(".metric")].map((metric) => metric.textContent?.replace(/\s+/g, ""))).toEqual(["2例程", "1场景", "1按钮"]);
+      const routineMetric = routines.shadowRoot.querySelector<HTMLButtonElement>(".metric-link[data-native-path='/config/scene/dashboard?historyBack=1']")!;
       const routineChip = routines.shadowRoot.querySelector<HTMLButtonElement>(".routine-chip-link[data-native-path='/config/scene/dashboard?historyBack=1']")!;
       const buttonChip = routines.shadowRoot.querySelector<HTMLButtonElement>(".routine-chip-link[data-native-path='/config/entities?historyBack=1']")!;
-      expect(routineMetric.getAttribute("data-native-path")).toBe("/config/entities?historyBack=1");
+      expect(routineMetric.getAttribute("data-native-path")).toBe("/config/scene/dashboard?historyBack=1");
       expect(routineChip.getAttribute("data-native-path")).toBe("/config/scene/dashboard?historyBack=1");
       expect(buttonChip.getAttribute("data-native-path")).toBe("/config/entities?historyBack=1");
       routineMetric.click();
@@ -187,6 +201,8 @@ describe("product dashboard cards", () => {
       environment.addEventListener("hass-more-info", (event) => moreInfoEvents.push((event as CustomEvent<{ entityId: string }>).detail.entityId));
       document.body.append(environment);
       await environment.updateComplete;
+      // 回到仪表盘的另一个视图上：指标应留在仪表盘里切到“环境”，同一张卡里的分区再点才去 HA 原生历史页。
+      window.history.replaceState(null, "", "/yeelight-dashboard-codex-74317479/overview?edit=1");
       const environmentMetric = environment.shadowRoot.querySelector<HTMLButtonElement>(".metric-link[data-view-path='environment']")!;
       const environmentZone = environment.shadowRoot.querySelector<HTMLButtonElement>(".environment-zone-link[data-view-path='environment']")!;
       expect(environmentMetric.getAttribute("data-native-path")).toBe("/history?historyBack=1");
@@ -200,15 +216,18 @@ describe("product dashboard cards", () => {
 
     expect(moreInfoEvents).toEqual([]);
     expect(navigationEvents).toEqual([
-      "/light?historyBack=1",
-      "/config/areas/dashboard?historyBack=1",
+      // 在总览视图上点“灯光 / 房间”指标：留在仪表盘里切视图，不再甩去 HA 设置页。
+      "/yeelight-dashboard-codex-74317479/lighting?edit=1",
+      "/yeelight-dashboard-codex-74317479/areas?edit=1",
+      // 已经在“设备”视图上再点房间卡：往下一层，打开 HA 的区域页。
       "/home/areas-living?historyBack=1",
+      // 离开仪表盘之后（HA 原生页里）：只能去原生页面。
       "/config/entities?historyBack=1",
       "/home/areas-living?historyBack=1",
-      "/config/entities?historyBack=1",
+      "/config/scene/dashboard?historyBack=1",
       "/config/scene/dashboard?historyBack=1",
       "/config/entities?historyBack=1",
-      "/history?historyBack=1",
+      "/yeelight-dashboard-codex-74317479/environment?edit=1",
       "/history?historyBack=1"
     ]);
   });
@@ -318,11 +337,13 @@ describe("product dashboard cards", () => {
     media.hass = hass(states);
     document.body.append(media);
     await media.updateComplete;
-    expect(media.shadowRoot.textContent).toContain("影音媒体");
+    expect(media.shadowRoot.textContent).toContain("影音");
     expect(media.shadowRoot.textContent).toContain("全屋广播");
     expect(media.shadowRoot.textContent).toContain("Morning Radio");
     expect(media.shadowRoot.querySelector(".media-feature")).not.toBeNull();
-    expect(media.shadowRoot.querySelectorAll(".media-context span")).toHaveLength(3);
+    // 卡内读数只留「播放中」：播放器 / 遥控器总数已经在头部指标里，不再报第二遍（而且原来按截断后的列表数数）。
+    expect(media.shadowRoot.querySelectorAll(".media-context span")).toHaveLength(1);
+    expect(media.shadowRoot.querySelector(".media-context span")?.textContent).toContain("播放中");
 
     const camera = document.createElement("yeelight-dashboard-camera-card") as TestDashboardCard;
     camera.setConfig({ type: "custom:yeelight-dashboard-camera-card", entities: ["camera.door", "camera.yard"] });
@@ -347,7 +368,7 @@ describe("product dashboard cards", () => {
     security.hass = hass(states);
     document.body.append(security);
     await security.updateComplete;
-    expect(security.shadowRoot.textContent).toContain("安防状态");
+    expect(security.shadowRoot.textContent).toContain("安防");
     expect(security.shadowRoot.textContent).toContain("Front Door");
     expect(security.shadowRoot.querySelector(".security-feature")).not.toBeNull();
     expect(security.shadowRoot.querySelectorAll(".security-groups span")).toHaveLength(3);
@@ -357,7 +378,7 @@ describe("product dashboard cards", () => {
     presence.hass = hass(states);
     document.body.append(presence);
     await presence.updateComplete;
-    expect(presence.shadowRoot.textContent).toContain("人员存在");
+    expect(presence.shadowRoot.textContent).toContain("人员");
     expect(presence.shadowRoot.textContent).toContain("Alice");
     expect(presence.shadowRoot.querySelector(".presence-person")).not.toBeNull();
     expect(presence.shadowRoot.querySelectorAll(".presence-summary span")).toHaveLength(3);
@@ -380,7 +401,7 @@ describe("product dashboard cards", () => {
     climate.hass = hass(states);
     document.body.append(climate);
     await climate.updateComplete;
-    expect(climate.shadowRoot.textContent).toContain("温控舒适");
+    expect(climate.shadowRoot.textContent).toContain("温控");
     expect(climate.shadowRoot.textContent).toContain("Living AC");
     expect(climate.shadowRoot.textContent).toContain("目标 24°C");
     expect(climate.shadowRoot.querySelector(".climate-feature")).not.toBeNull();
@@ -390,7 +411,7 @@ describe("product dashboard cards", () => {
     air.hass = hass(states, {}, calls);
     document.body.append(air);
     await air.updateComplete;
-    expect(air.shadowRoot.textContent).toContain("空气舒适");
+    expect(air.shadowRoot.textContent).toContain("空气");
     expect(air.shadowRoot.textContent).toContain("Ceiling Fan");
     expect(air.shadowRoot.querySelector(".comfort-action")).not.toBeNull();
     air.shadowRoot.querySelector<HTMLButtonElement>(".comfort-action")!.click();
@@ -409,7 +430,7 @@ describe("product dashboard cards", () => {
     water.hass = hass(states);
     document.body.append(water);
     await water.updateComplete;
-    expect(water.shadowRoot.textContent).toContain("净水状态");
+    expect(water.shadowRoot.textContent).toContain("净水");
     expect(water.shadowRoot.textContent).toContain("Water Filter");
     expect(water.shadowRoot.querySelector(".water-feature")).not.toBeNull();
   });
@@ -431,7 +452,7 @@ describe("product dashboard cards", () => {
     power.hass = hass(states, {}, calls);
     document.body.append(power);
     await power.updateComplete;
-    expect(power.shadowRoot.textContent).toContain("电源插座");
+    expect(power.shadowRoot.textContent).toContain("插座与用电");
     expect(power.shadowRoot.textContent).toContain("Wall Plug");
     expect(power.shadowRoot.textContent).toContain("实时功率");
     expect(power.shadowRoot.querySelectorAll(".ops-insights span, .ops-insight-link")).toHaveLength(2);
@@ -447,7 +468,7 @@ describe("product dashboard cards", () => {
     energy.hass = hass(states);
     document.body.append(energy);
     await energy.updateComplete;
-    expect(energy.shadowRoot.textContent).toContain("能源洞察");
+    expect(energy.shadowRoot.textContent).toContain("能源");
     expect(energy.shadowRoot.textContent).toContain("Home Energy");
     expect(energy.shadowRoot.querySelector(".energy-feature")).not.toBeNull();
     expect(energy.shadowRoot.textContent).toContain("累计电量");
@@ -458,7 +479,7 @@ describe("product dashboard cards", () => {
     infrastructure.hass = hass(states);
     document.body.append(infrastructure);
     await infrastructure.updateComplete;
-    expect(infrastructure.shadowRoot.textContent).toContain("基础设施");
+    expect(infrastructure.shadowRoot.textContent).toContain("主机与网络");
     expect(infrastructure.shadowRoot.textContent).toContain("Server CPU");
     expect(infrastructure.shadowRoot.textContent).toContain("在线");
     expect(infrastructure.shadowRoot.textContent).not.toContain("online");
@@ -480,7 +501,7 @@ describe("product dashboard cards", () => {
     panelActions.hass = hass(states, {}, calls);
     document.body.append(panelActions);
     await panelActions.updateComplete;
-    expect(panelActions.shadowRoot.textContent).toContain("面板快捷操作");
+    expect(panelActions.shadowRoot.textContent).toContain("快捷场景");
     expect(panelActions.shadowRoot.textContent).toContain("操作说明");
     expect(panelActions.shadowRoot.textContent).toContain("回家动作");
     expect(panelActions.shadowRoot.textContent).toContain("适合入户后一键执行");
@@ -505,7 +526,7 @@ describe("product dashboard cards", () => {
     document.body.append(panelActionsDraft);
     await panelActionsDraft.updateComplete;
     expect(panelActionsDraft.shadowRoot.textContent).toContain("睡前快捷");
-    expect(panelActionsDraft.shadowRoot.textContent).toContain("当前范围暂无可支持的快捷操作。");
+    expect(panelActionsDraft.shadowRoot.textContent).toContain("还没有可一键执行的快捷操作。");
     expect(panelActionsDraft.shadowRoot.querySelector(".panel-action-note")).not.toBeNull();
 
     const imageCard = document.createElement("yeelight-dashboard-image-card") as TestDashboardCard;
@@ -521,7 +542,7 @@ describe("product dashboard cards", () => {
     imageCard.hass = hass(states);
     document.body.append(imageCard);
     await imageCard.updateComplete;
-    expect(imageCard.shadowRoot.textContent).toContain("图片展示");
+    expect(imageCard.shadowRoot.textContent).toContain("图片");
     expect(imageCard.shadowRoot.textContent).toContain("轮播 · 1/3");
     expect(imageCard.shadowRoot.textContent).toContain("客厅相册");
     expect(imageCard.shadowRoot.textContent).toContain("今日精选");
@@ -535,7 +556,7 @@ describe("product dashboard cards", () => {
     note.hass = hass(states);
     document.body.append(note);
     await note.updateComplete;
-    expect(note.shadowRoot.textContent).toContain("便签备注");
+    expect(note.shadowRoot.textContent).toContain("便签");
     expect(note.shadowRoot.textContent).toContain("回家模式");
     expect(note.shadowRoot.textContent).toContain("检查门锁");
     expect(note.shadowRoot.textContent).toContain("打开玄关灯");

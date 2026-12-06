@@ -1,33 +1,26 @@
 import { css } from "lit";
 
+/** 电工 / 能耗 / 基础设施：读数在前，洞察在后。 */
 export const dashboardCardOperationsStyles = css`
-  .ops-board,
-  .ops-grid {
-    display: grid;
-    gap: 8px;
-  }
-
   .ops-feature {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: stretch;
     gap: 8px;
-    min-width: 0;
-    padding: 10px;
-    border: 1px solid color-mix(in srgb, var(--yd-accent) 18%, var(--yd-border));
-    border-radius: 8px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 10%, transparent), transparent 70%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
+    width: 100%;
+    padding: 12px;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
 
   .energy-feature,
   .infrastructure-feature {
     grid-template-columns: auto minmax(0, 1fr);
-    width: 100%;
+    align-items: center;
+    gap: 12px;
     min-height: 98px;
-    text-align: left;
-    cursor: pointer;
   }
 
   .ops-main {
@@ -36,51 +29,49 @@ export const dashboardCardOperationsStyles = css`
     align-items: center;
     gap: 12px;
     min-width: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    text-align: left;
-    cursor: pointer;
-    font: inherit;
+    min-height: 100%;
   }
 
   .ops-icon {
     display: grid;
     place-items: center;
+    flex: none;
     width: 52px;
-    min-height: 52px;
-    border-radius: 8px;
-    color: var(--yd-accent);
-    background: color-mix(in srgb, var(--yd-accent) 10%, var(--yd-surface));
-    border: 1px solid color-mix(in srgb, var(--yd-accent) 20%, transparent);
+    height: 52px;
+    border-radius: 10px;
+    color: var(--yd-accent-ink);
+    background: var(--yd-accent-soft);
+  }
+
+  .ops-icon ha-icon {
+    color: var(--yd-accent-ink);
   }
 
   .ops-copy {
     display: grid;
-    align-content: center;
     gap: 4px;
     min-width: 0;
   }
 
   .ops-copy small {
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .ops-copy strong {
-    color: var(--primary-text-color, #212121);
-    font-size: 17px;
-    line-height: 1.15;
+    color: var(--yd-text);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
   }
 
   .ops-copy span {
-    color: var(--secondary-text-color, #727272);
-    font-size: 13px;
+    color: var(--yd-text-muted);
+    font-size: 14px;
+    line-height: 20px;
   }
 
-  .ops-copy small,
   .ops-copy strong,
   .ops-copy span {
     min-width: 0;
@@ -91,20 +82,13 @@ export const dashboardCardOperationsStyles = css`
 
   .ops-action {
     align-self: center;
-    min-height: 36px;
-    border: 1px solid color-mix(in srgb, var(--yd-accent) 28%, var(--yd-border));
-    border-radius: 8px;
-    padding: 0 12px;
-    background: color-mix(in srgb, var(--yd-accent) 9%, var(--yd-surface));
-    color: var(--yd-accent);
-    cursor: pointer;
-    font: inherit;
-    font-weight: 650;
     white-space: nowrap;
   }
 
   .ops-grid {
+    display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 
   .ops-insights {
@@ -121,49 +105,49 @@ export const dashboardCardOperationsStyles = css`
       "icon value"
       "icon label";
     align-items: center;
-    gap: 2px 8px;
+    gap: 4px 12px;
     min-width: 0;
     min-height: 62px;
-    padding: 10px;
-    border: 1px solid var(--yd-border);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--yd-surface-muted) 86%, transparent);
+    padding: 12px;
     color: inherit;
     font: inherit;
+    text-align: left;
   }
 
   .ops-insights ha-icon {
     grid-area: icon;
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
   }
 
   .ops-insights strong {
     grid-area: value;
-    min-width: 0;
-    overflow: hidden;
-    color: var(--primary-text-color, #212121);
-    font-size: 17px;
+    color: var(--yd-text);
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 1.1;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .ops-insights small {
     grid-area: label;
+    color: var(--yd-text-muted);
+    font-size: 12px;
+  }
+
+  .ops-insights strong,
+  .ops-insights small {
     min-width: 0;
     overflow: hidden;
-    color: var(--secondary-text-color, #727272);
-    font-size: 12px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .ops-insights .ok ha-icon {
-    color: var(--success-color, #0f9d58);
+    color: var(--yd-ok);
   }
 
   .ops-insights .warn ha-icon {
-    color: var(--warning-color, #f29900);
+    color: var(--yd-warn);
   }
 
   .ops-reading {
@@ -173,35 +157,36 @@ export const dashboardCardOperationsStyles = css`
       "icon value"
       "icon label";
     align-items: center;
-    gap: 2px 9px;
+    gap: 4px 12px;
+    width: 100%;
     min-width: 0;
     min-height: 62px;
-    padding: 10px;
-    border: 1px solid var(--yd-border);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--yd-surface-muted) 86%, transparent);
-    color: var(--primary-text-color, #212121);
+    padding: 12px;
+    color: inherit;
+    font: inherit;
     text-align: left;
     cursor: pointer;
-    font: inherit;
   }
 
   .ops-reading ha-icon {
     grid-area: icon;
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
   }
 
   .ops-reading strong {
     grid-area: value;
-    color: var(--primary-text-color, #212121);
+    color: var(--yd-text);
     font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 1.1;
   }
 
   .ops-reading span {
     grid-area: label;
-    color: var(--secondary-text-color, #727272);
+    color: var(--yd-text-muted);
     font-size: 12px;
+    line-height: 16px;
   }
 
   .ops-reading strong,
@@ -212,15 +197,12 @@ export const dashboardCardOperationsStyles = css`
     white-space: nowrap;
   }
 
-  .ops-reading.muted {
-    opacity: 0.68;
+  .ops-reading.muted ha-icon {
+    color: var(--yd-icon-unavailable);
   }
 
   @container (max-width: 420px) {
-    .ops-feature,
-    .ops-main,
-    .energy-feature,
-    .infrastructure-feature {
+    .ops-feature {
       grid-template-columns: minmax(0, 1fr);
     }
 
@@ -229,7 +211,7 @@ export const dashboardCardOperationsStyles = css`
     }
 
     .ops-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .ops-insights {

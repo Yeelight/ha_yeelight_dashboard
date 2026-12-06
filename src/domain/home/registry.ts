@@ -9,6 +9,17 @@ import type {
 
 const EMPTY_REGISTRY: RegistryData = { areas: [], devices: [], entities: [], floors: [], labels: [] };
 
+/**
+ * hass.areas 两种形态都认：HA 2026.10 起是按 area_id 索引的对象，更早是数组。
+ * 直接当数组用会在新版上静默拿不到任何区域（.find 不存在直接抛错）。
+ */
+export function areaEntries(hass: HomeAssistant | undefined): AreaRegistryEntry[] {
+  const areas = hass?.areas as unknown;
+  if (Array.isArray(areas)) return areas as AreaRegistryEntry[];
+  if (areas && typeof areas === "object") return Object.values(areas as Record<string, AreaRegistryEntry>);
+  return [];
+}
+
 export type RegistryIndex = RegistryData & {
   devicesById: Map<string, DeviceRegistryEntry>;
   entitiesById: Map<string, EntityRegistryEntry>;

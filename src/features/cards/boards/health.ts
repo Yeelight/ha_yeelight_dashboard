@@ -1,7 +1,9 @@
 import { html, nothing, type TemplateResult } from "lit";
 
-import { localize, stateText, type TranslationKey } from "../../../shared/i18n/index";
+import { entityReadingText, localize, type TranslationKey } from "../../../shared/i18n/index";
 import type { DashboardCardSummary, HomeAssistant, NormalizedEntity } from "../types";
+import { updateTrailing, type EntityRowRenderer } from "./entity-tile";
+import { excludeConfigEntities } from "../../../domain/entities";
 
 type HealthRenderHost = HTMLElement & { hass?: HomeAssistant };
 
@@ -18,21 +20,24 @@ export function renderHealthBoard(
   summary: DashboardCardSummary,
   subtype: string | undefined,
   limit: number,
-  renderEntityRow: (entity: NormalizedEntity) => TemplateResult
+  renderEntityRow: EntityRowRenderer,
+  zones: readonly string[] = []
 ): TemplateResult {
-  const focus = healthFocusEntities(summary, subtype).slice(0, Math.max(1, limit));
-  const groups = visibleHealthGroups(healthGroups(summary), subtype);
-  if (!focus.length && !summary.entities.length) return renderHealthyState(host);
+  const visible = excludeConfigEntities(summary);
+  const focus = healthFocusEntities(visible, subtype).slice(0, Math.max(1, limit));
+  const allGroups = visibleHealthGroups(healthGroups(visible), subtype);
+  const groups = zones.length ? allGroups.filter((group) => zones.includes(group.key)) : allGroups;
+  if (!focus.length && !visible.entities.length) return renderHealthyState(host);
   return html`
     <div class="health-board">
-      ${renderHealthHero(host, summary)}
+      ${(!zones.length || zones.includes("hero")) && visible.entities.length ? renderHealthHero(host, visible) : nothing}
       ${groups.some((group) => group.entities.length)
         ? html`<div class="health-groups">${groups.filter((group) => group.entities.length).map((group) => renderHealthGroup(host, group))}</div>`
         : nothing}
       ${focus.length
         ? html`
             <div class="section-label">${localize(host.hass, healthFocusLabel(subtype))}</div>
-            <div class="entity-list compact health-focus-list">${focus.map(renderEntityRow)}</div>
+            <div class="entity-list compact health-focus-list">${focus.map((entity) => renderEntityRow(entity, { trailing: updateTrailing(host, host.hass) }))}</div>
           `
         : nothing}
     </div>
@@ -64,6 +69,9 @@ function renderHealthyState(host: HealthRenderHost): TemplateResult {
   `;
 }
 
+/** 读数是「未知 / 不可用」时不写在分区块上：一块「6 个事件」下面挂一行「未知」只会让人以为出了问题。 */
+const UNKNOWN_STATES = ["unknown", "unavailable"];
+
 function renderHealthGroup(host: HealthRenderHost, group: HealthGroup): TemplateResult {
   return html`
     <div class=${`health-group ${group.tone}`}>
@@ -72,19 +80,27 @@ function renderHealthGroup(host: HealthRenderHost, group: HealthGroup): Template
         <strong>${group.entities.length}</strong>
         <small>${localize(host.hass, group.labelKey)}</small>
       </span>
-      ${group.entities[0] ? html`<em>${group.entities[0].name} · ${stateText(host.hass, group.entities[0].state)}</em>` : nothing}
+      ${group.entities[0] && !UNKNOWN_STATES.includes(group.entities[0].state)
+        ? html`<em>${entityReadingText(host.hass, group.entities[0])}</em>`
+        : nothing}
     </div>
   `;
 }
 
 function healthGroups(summary: DashboardCardSummary): HealthGroup[] {
+  // 「备份修复」单列：名字里带修复/备份/问题的实体，从「需处理」里挪出来，避免同一实体出现两次。
+  const repairs = summary.issues.filter((entity) => hasEntityText(entity, REPAIRS_PATTERN));
+  const issues = summary.issues.filter((entity) => !repairs.includes(entity));
   return [
-    { key: "issues", icon: "mdi:alert-circle-outline", labelKey: "label.issue_list", entities: summary.issues, tone: summary.issues.length ? "warn" : "ok" },
+    { key: "issues", icon: "mdi:alert-circle-outline", labelKey: "label.issue_list", entities: issues, tone: issues.length ? "warn" : "ok" },
     { key: "updates", icon: "mdi:update", labelKey: "label.updates_focus", entities: summary.entities.filter((entity) => entity.domain === "update"), tone: "neutral" },
+    { key: "repairs", icon: "mdi:backup-restore", labelKey: "label.repairs_focus", entities: repairs, tone: repairs.length ? "warn" : "neutral" },
     { key: "network", icon: "mdi:lan", labelKey: "label.network_focus", entities: networkEntities(summary.entities), tone: "neutral" },
     { key: "events", icon: "mdi:calendar-alert", labelKey: "label.events_focus", entities: eventEntities(summary.entities), tone: "neutral" }
   ];
 }
+
+const REPAIRS_PATTERN = /\b(repair|backup|restore|修复|备份)\b/i;
 
 function visibleHealthGroups(groups: HealthGroup[], subtype: string | undefined): HealthGroup[] {
   if (subtype === "updates") return groups.filter((group) => group.key === "issues" || group.key === "updates");
@@ -97,12 +113,15 @@ function visibleHealthGroups(groups: HealthGroup[], subtype: string | undefined)
 
 function healthFocusEntities(summary: DashboardCardSummary, subtype: string | undefined): NormalizedEntity[] {
   if (subtype === "updates") return summary.entities.filter((entity) => entity.domain === "update");
-  if (subtype === "repairs-backup") return uniqueEntities([...summary.issues, ...summary.entities.filter((entity) => hasEntityText(entity, /\b(repair|backup|problem|issue|restore|修复|备份)\b/i))]);
+  if (subtype === "repairs-backup") return summary.issues.filter((entity) => hasEntityText(entity, REPAIRS_PATTERN));
   if (subtype === "network") return networkEntities(summary.entities);
   if (subtype === "events") return eventEntities(summary.entities);
   if (subtype === "history") return summary.entities.filter((entity) => entity.domain === "sensor");
-  return summary.issues.length ? summary.issues : uniqueEntities([...summary.updates, ...summary.unknown]);
+  // 没有故障时退回「未知状态的设备」：场景、按钮、计划这些实体的 unknown 是常态，不算需要关注。
+  return summary.issues.length ? summary.issues : uniqueEntities([...summary.updates, ...summary.unknown.filter((entity) => HEALTH_STATE_DOMAINS.has(entity.domain))]);
 }
+
+const HEALTH_STATE_DOMAINS = new Set(["sensor", "binary_sensor", "update", "device_tracker", "person", "camera", "alarm_control_panel", "lock"]);
 
 function healthFocusLabel(subtype: string | undefined): TranslationKey {
   if (subtype === "updates") return "label.updates_focus";

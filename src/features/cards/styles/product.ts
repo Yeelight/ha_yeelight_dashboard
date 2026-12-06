@@ -1,18 +1,35 @@
 import { css } from "lit";
 
+/**
+ * 设备 / 例程 / 环境 / 媒体 / 安防 / 在场各板的产品化排版。
+ *
+ * 结构约定：大块（feature）= 左侧 40px 图标 + 中间文案（kicker / 名称 / 状态）+ 右侧动作；
+ * 小块（stat）= 图标 + 读数（20/600）+ 名称（12 muted）。所有数值 tabular-nums。
+ */
 export const dashboardCardProductStyles = css`
   .routine-hero-action {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: stretch;
-    gap: 8px;
+    gap: 12px;
     width: 100%;
-    min-height: 104px;
-    padding: 14px;
+    min-height: 96px;
     text-align: left;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 12%, transparent), transparent 68%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
+  }
+
+  /* 功能块左侧图标：与实体行的状态圆同一尺寸语言（40px 圆）。 */
+  .device-feature-main > ha-icon,
+  .routine-feature-main > ha-icon,
+  .environment-primary > ha-icon,
+  .panel-action-main > ha-icon,
+  .presence-person > ha-icon {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    padding: 8px;
+    border-radius: 999px;
+    color: var(--yd-accent-ink);
+    background: var(--yd-accent-soft);
   }
 
   .routine-feature-main {
@@ -23,76 +40,65 @@ export const dashboardCardProductStyles = css`
       "icon title"
       "icon state";
     align-items: center;
-    gap: 2px 12px;
+    gap: 4px 12px;
     min-width: 0;
     min-height: 72px;
     border: 0;
+    color: inherit;
     background: transparent;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
 
-  .routine-feature-action,
-  .routine-feature-state {
-    align-self: center;
-    min-width: 78px;
-    padding: 0 12px;
-    white-space: nowrap;
+  .routine-feature-main > ha-icon {
+    grid-area: icon;
+  }
+
+  .routine-feature-main > span {
+    grid-area: label;
+  }
+
+  .routine-feature-main > strong {
+    grid-area: title;
+  }
+
+  .routine-feature-main > small {
+    grid-area: state;
   }
 
   .routine-feature-state {
     display: inline-grid;
     place-items: center;
-    min-height: 36px;
-    border-radius: 8px;
-    color: var(--secondary-text-color, #727272);
-    background: color-mix(in srgb, var(--yd-surface-muted) 78%, transparent);
-    font-size: 13px;
+    align-self: center;
+    min-width: 78px;
+    min-height: 32px;
+    padding: 0 16px;
+    border-radius: 999px;
+    color: var(--yd-text-muted);
+    background: color-mix(in srgb, var(--yd-text) 8%, var(--yd-surface-muted));
+    font-size: 14px;
+    white-space: nowrap;
   }
 
-  .routine-feature-main ha-icon,
-  .environment-primary ha-icon,
-  .environment-stat ha-icon,
-  .media-art ha-icon,
-  .compact-status ha-icon,
-  .camera-feature ha-icon,
-  .camera-thumb ha-icon,
-  .security-feature ha-icon,
-  .presence-person ha-icon {
-    color: var(--yd-accent);
+  .routine-feature-action {
+    align-self: center;
+    min-width: 78px;
+    white-space: nowrap;
   }
 
   .routine-feature-main span,
   .environment-primary span {
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
   }
 
-  .routine-feature-main strong,
-  .environment-primary strong {
-    color: var(--primary-text-color, #212121);
-    font-size: 18px;
-    line-height: 1.15;
-  }
-
-  .routine-feature-main small,
-  .environment-primary small {
-    color: var(--secondary-text-color, #727272);
-    font-size: 13px;
-    font-style: normal;
-  }
-
-  .device-row {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 10px;
-    padding: 8px;
-    background: color-mix(in srgb, var(--yd-surface-muted) 84%, transparent);
-  }
-
-  .device-row.muted,
-  .environment-stat.muted {
-    opacity: 0.68;
+  .routine-feature-main strong {
+    color: var(--yd-text);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
   }
 
   .environment-primary {
@@ -100,68 +106,106 @@ export const dashboardCardProductStyles = css`
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     gap: 12px;
-    min-height: 106px;
-    padding: 14px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 11%, transparent), transparent 70%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
+    width: 100%;
+    min-height: 104px;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .environment-primary > div {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .environment-primary strong {
+    color: var(--yd-text);
+    font-size: 20px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
+
+  .routine-feature-main small,
+  .environment-primary small {
+    color: var(--yd-text-muted);
+    font-size: 12px;
+    font-style: normal;
   }
 
   .environment-stat {
     display: grid;
     align-content: center;
     justify-items: start;
-    gap: 5px;
-    padding: 10px;
-    background: color-mix(in srgb, var(--yd-surface-muted) 86%, transparent);
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+    min-height: 70px;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .environment-stat ha-icon {
+    color: var(--yd-accent-ink);
   }
 
   .environment-stat strong {
-    color: var(--primary-text-color, #212121);
-    font-size: 18px;
+    color: var(--yd-text);
+    font-size: 20px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 1.1;
   }
 
   .environment-stat span {
-    color: var(--secondary-text-color, #727272);
+    color: var(--yd-text-muted);
     font-size: 12px;
   }
 
+  .environment-stat.muted ha-icon {
+    color: var(--yd-icon-unavailable);
+  }
+
+  .device-feature strong,
+  .device-feature small,
+  .device-feature em,
   .routine-feature-main strong,
-  .routine-feature-main span,
   .routine-feature-main small,
   .environment-primary strong,
-  .environment-primary span,
   .environment-primary small,
   .environment-stat strong,
-  .environment-stat span {
+  .environment-stat span,
+  .media-copy > *,
+  .camera-copy > *,
+  .camera-thumb > span,
+  .camera-thumb > small,
+  .security-feature strong,
+  .security-feature em,
+  .presence-person strong,
+  .presence-person small,
+  .subtype-chips span {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .media-feature,
-  .camera-feature,
-  .security-feature,
-  .presence-person,
-  .compact-status,
-  .camera-thumb {
+  .media-feature {
     display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
+    gap: 12px;
     width: 100%;
-    min-width: 0;
+    min-height: 104px;
+    padding: 12px;
+    color: inherit;
+    font: inherit;
     text-align: left;
     cursor: pointer;
-  }
-
-  .media-feature {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 12px;
-    min-height: 112px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 12%, transparent), transparent 68%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
   }
 
   .media-art {
@@ -169,77 +213,64 @@ export const dashboardCardProductStyles = css`
     place-items: center;
     width: 54px;
     height: 54px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--yd-accent) 10%, var(--yd-surface-muted));
+    color: var(--yd-accent-ink);
+    background: var(--yd-accent-soft);
+  }
+
+  .media-art ha-icon {
+    color: var(--yd-accent-ink);
   }
 
   .media-copy,
   .camera-copy,
   .security-feature span,
-  .presence-person span,
-  .compact-status span {
+  .presence-person span {
     display: grid;
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
   }
 
   .media-copy > span,
   .security-feature small {
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .media-copy strong,
   .camera-copy strong,
   .security-feature strong,
   .presence-person strong,
-  .compact-status strong,
   .camera-thumb span {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--primary-text-color, #212121);
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    color: var(--yd-text);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
   }
 
   .media-copy small,
   .camera-copy small,
   .security-feature em,
   .presence-person small,
-  .compact-status small,
   .camera-thumb small {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--secondary-text-color, #727272);
+    color: var(--yd-text-muted);
     font-size: 12px;
     font-style: normal;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 16px;
   }
 
   .media-list,
-  .status-list,
+  .status-list {
+    display: grid;
+    gap: 4px;
+  }
+
   .camera-strip,
   .presence-people,
   .subtype-chips {
     display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
-  }
-
-  .media-list:empty {
-    display: none;
-  }
-
-  .compact-status {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 10px;
-    min-height: 56px;
-    background: color-mix(in srgb, var(--yd-surface-muted) 86%, transparent);
-  }
-
-  .compact-status.muted {
-    opacity: 0.68;
   }
 
   .subtype-chips {
@@ -247,55 +278,42 @@ export const dashboardCardProductStyles = css`
   }
 
   .subtype-chips span {
-    min-width: 0;
-    overflow: hidden;
-    border: 1px solid var(--yd-border);
+    padding: 4px 12px;
     border-radius: 999px;
-    padding: 5px 7px;
-    color: var(--secondary-text-color, #727272);
-    background: color-mix(in srgb, var(--yd-surface-muted) 78%, transparent);
-    font-size: 11px;
+    color: var(--yd-text-muted);
+    background: var(--yd-surface-muted);
+    font-size: 12px;
+    line-height: 20px;
     text-align: center;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .subtype-chips span.active {
-    color: var(--yd-accent);
-    border-color: color-mix(in srgb, var(--yd-accent) 35%, var(--yd-border));
-    background: color-mix(in srgb, var(--yd-accent) 8%, var(--yd-surface-muted));
+    color: var(--yd-primary-text);
+    background: var(--yd-accent-soft);
+    box-shadow: inset 0 0 0 1.5px var(--yd-selected-ring);
   }
 
   .camera-feature {
+    display: grid;
     grid-template-rows: minmax(112px, auto) auto;
-    overflow: hidden;
+    gap: 0;
+    width: 100%;
     padding: 0;
-    background: color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
+    overflow: hidden;
+    text-align: left;
+    cursor: pointer;
   }
 
   .camera-preview {
     display: grid;
     place-items: center;
     min-height: 112px;
-    color: var(--yd-accent);
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 15%, transparent), transparent 66%),
-      color-mix(in srgb, var(--secondary-background-color, #f3f3f3) 78%, var(--yd-surface));
-  }
-
-  .camera-preview small {
-    align-self: end;
-    margin: 0 0 10px;
-    color: var(--secondary-text-color, #727272);
-    font-size: 12px;
+    color: var(--yd-accent-ink);
+    background: color-mix(in srgb, var(--yd-accent) 8%, var(--yd-surface-muted));
   }
 
   .camera-copy {
-    padding: 10px;
-  }
-
-  .camera-strip {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 12px;
   }
 
   .camera-wall-grid {
@@ -305,33 +323,50 @@ export const dashboardCardProductStyles = css`
   }
 
   .camera-thumb {
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    justify-items: start;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: 4px;
     min-height: 92px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 8%, transparent), transparent 66%),
-      color-mix(in srgb, var(--yd-surface-muted) 86%, transparent);
+    padding: 12px;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
 
   .camera-thumb.large {
     min-height: 112px;
   }
 
+  .camera-strip .camera-thumb {
+    grid-template-rows: 1fr auto auto;
+    align-content: start;
+  }
+
   .security-feature {
+    display: grid;
     grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
     gap: 12px;
+    width: 100%;
     min-height: 92px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 10%, transparent), transparent 70%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
+    padding: 12px;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
 
-  .security-feature.ok {
-    --yd-accent: var(--success-color, #0f9d58);
+  .security-feature ha-icon {
+    color: var(--yd-accent-ink);
   }
 
-  .security-feature.warn {
-    --yd-accent: var(--warning-color, #f29900);
+  .security-feature.ok ha-icon {
+    color: var(--yd-ok);
+  }
+
+  .security-feature.warn ha-icon {
+    color: var(--yd-warn);
   }
 
   .presence-people {
@@ -339,18 +374,21 @@ export const dashboardCardProductStyles = css`
   }
 
   .presence-person {
+    display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    gap: 10px;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
     min-height: 78px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 8%, transparent), transparent 68%),
-      color-mix(in srgb, var(--yd-surface-muted) 86%, transparent);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
 
   @container (max-width: 420px) {
-    .subtype-chips,
-    .camera-strip,
     .camera-wall-grid,
+    .camera-strip,
     .presence-people {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }

@@ -27,7 +27,7 @@ export const DASHBOARD_CARD_DEFINITIONS: DashboardCardDefinition[] = [
   define("camera", "yeelight-dashboard-camera-card", "mdi:cctv"),
   define("cameraWall", "yeelight-dashboard-camera-wall-card", "mdi:view-grid-outline"),
   define("security", "yeelight-dashboard-security-card", "mdi:shield-home-outline"),
-  define("presence", "yeelight-dashboard-presence-card", "mdi:account-location-outline"),
+  define("presence", "yeelight-dashboard-presence-card", "mdi:map-marker-account"),
   define("panelActions", "yeelight-dashboard-panel-actions-card", "mdi:view-dashboard-edit-outline"),
   define("image", "yeelight-dashboard-image-card", "mdi:image-multiple-outline"),
   define("note", "yeelight-dashboard-note-card", "mdi:note-text-outline"),

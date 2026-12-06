@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
-import "../src/index";
+import "../src/register";
 import { entity, hass } from "./fixtures";
 
 describe("card editor layout options", () => {

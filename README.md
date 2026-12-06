@@ -24,14 +24,14 @@ It is not a backend device integration, not a runtime dependency on `ha_yeelight
 - Generates HA `sections` views for Overview, Lighting, Areas, Scenes, Environment, Media, and Health, plus a `panel` view for the floorplan.
 - The floorplan view uses `panel` instead of `sections`: HA caps a `sections` column at roughly 500px, which squeezes a full floor canvas into a narrow strip, while `panel` content spans the full width and still keeps the view tab bar. Under `layout_mode: canvas` the floorplan card fills the grid via `grid_options: { columns: "full" }`.
 - Floorplan data is a JSON document in a project-owned v1 format (`/local/floorplan.json`, falling back to `/media/local/floorplan.json`) with 2D plan and 3D isometric views, yaw/pitch sliders and presets, and view settings persisted in localStorage. **Each room must carry an explicit `rooms[].area` that resolves to a HA area before its lights are counted** — the editor enforces this on export: a document with no area assignment is refused with the room list, and a partial assignment exports with a warning naming the rooms that will report zero.
-- Ships a standalone floorplan editor panel (`/lucore-floorplan-editor`, sidebar "Floorplan editor"): upload a base map, calibrate scale, trace rooms, place doors/windows/furniture, assign areas, export JSON. It is a separate entry (`ha_yeelight_floorplan_editor.js`) loaded on demand and never part of the dashboard first paint.
+- Ships a standalone floorplan editor panel (`/lucore-floorplan-editor`, sidebar "Floorplan editor"): upload a base map, calibrate scale, trace rooms, place doors/windows/furniture (a searchable, icon-based library panel), assign areas, export JSON. It is a separate entry (`ha_yeelight_floorplan_editor.js`) loaded on demand and never part of the dashboard first paint.
 - Supports `layout_mode: canvas` through `custom:yeelight-dashboard-canvas-view`; Home Assistant still creates and owns card elements, while the view arranges them from card-level `view_layout` data and exposes visual move/resize controls.
 - Reads Area, Floor, Device, Entity, and Label registries through standard `hass.callWS`.
 - Reads live state from `hass.states`.
 - Identifies Yeelight entities through `entityRegistry.platform === "yeelight_pro"` or device metadata, never through friendly-name keywords.
 - Provides product composite cards such as `custom:yeelight-dashboard-hero-card`, `status-card`, `notice-card`, `light-card`, `rooms-card`, `room-card`, `devices-card`, `routines-card`, `environment-card`, `climate-card`, `air-card`, `water-card`, `power-card`, `energy-card`, `infrastructure-card`, `media-card`, `camera-card`, `camera-wall-card`, `security-card`, `presence-card`, `panel-actions-card`, `image-card`, `note-card`, `ecosystem-card`, and `health-card`; they register HA visual editors through `window.customCards` for take-control/manual editing, but remain dashboard-focused and do not replace the lightweight `ha_yeelight_cards` package.
 - Migrates high-value legacy widgets as card `subtype` modes instead of reintroducing the old runtime. This includes the original core modes such as panel hero, time, daily quote, favorite lights, light status, device list/single, quick scenes, scripts, automations, weather, illuminance, updates, events and history, plus the media/camera/security/presence/climate/air/water/power/energy/infrastructure/panel-actions/image/note families.
-- Every migrated product subtype is exposed through the HA visual card editor, with localized labels, recommended entity domains, grid sizing, display presets, HA's right-side card preview, and a compact section-size preview. HA-native media, camera, weather, sensor, area, cover, vacuum, calendar, todo, logbook, map, history and energy capabilities remain native recipes where appropriate.
+- Every migrated product subtype is exposed through the HA visual card editor, with localized labels, recommended entity domains, grid sizing, display presets, HA's right-side card preview, and a compact section-size preview. HA-native media, camera, weather, sensor, area, cover, vacuum, calendar, todo, logbook, map, history and energy capabilities remain native recipes where appropriate. In sections views every card sizes itself to its content (`rows: "auto"`); a card is pinned to a fixed height only when its config sets a numeric "Fixed rows". Canvas layout keeps the recommended slot size of each card type.
 - The old generated inventory was used for migration and is no longer shipped; coverage is now locked by subtype and recipe tests.
 
 ## Installation
@@ -115,6 +115,14 @@ The release artifact is the `dist/` directory: two entries, `ha_yeelight_dashboa
 panel), plus per-module chunks under `chunks/`. Splitting keeps the shipped filenames
 self-explanatory and lets the editor load only when its panel is opened; minification is
 deliberately off (`minify: false`) so the copy on the device stays readable.
+
+Chunk filenames are stable (`chunks/domain.js`, never a content hash in the name), so a
+release is a diff you can follow file by file in git. Cache busting lives on the references
+instead: `build/stamp-bundle-version.mjs` rewrites every bundle-internal import to
+`"./domain.js?v=<12 hex>"`, where the id is the SHA-256 of that file's final content
+*including* the ids of its own dependencies. A changed module therefore gets a new address,
+its importers change with it, and untouched leaves (`three.js`, `vendor.js`) keep their
+cached URL.
 
 Release publication is automated by `.github/workflows/release.yml` when a `v*` tag is pushed.
 The HACS channel ships a whole directory: `hacs.json` declares

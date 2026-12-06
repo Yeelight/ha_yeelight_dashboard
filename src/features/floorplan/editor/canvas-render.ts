@@ -10,8 +10,7 @@ import { html, nothing, svg, type TemplateResult } from "lit";
 type Renderable = TemplateResult | typeof nothing;
 
 import {
-  WALL_THICKNESS_M,
-  doorSymbol,
+  doorPlanSymbol,
   formatArea,
   formatMeters,
   gridLines,
@@ -19,27 +18,37 @@ import {
   layerExtent,
   r7,
   roomArea,
-  wallRect,
   windowSymbol
 } from "../../../domain/floorplan/geometry";
+import { isElevatedFixture, planPaletteFor, type PlanPalette } from "../../../domain/floorplan/plan-appearance";
 import type {
   FloorplanDoorGeometry,
   FloorplanGeometryLayer,
+  FloorplanOpeningMaterial,
   FloorplanPoint,
   FloorplanRoomGeometry,
   FloorplanWindowGeometry
 } from "../../../domain/floorplan/types";
 
 import { viewBoxFromImage } from "./drawing";
-import { furnitureSymbol } from "../components/plan-2d";
+import { furnitureSymbol, windowSillClass } from "../components/plan-2d";
+import { floorPatternDefs, floorPatternOverlay } from "../components/plan-2d-patterns";
+import { fixtureFootprint } from "../../../domain/floorplan/catalog";
 import {
   edgeKey,
+  furnitureStyleVars,
+  planFillCss,
+  planPaletteVars,
+  renderOpeningGap,
+  type OpeningGapStroke,
   planStrokeVars,
   planStrokeVarsCss,
   roomCenter,
   roomGlowRadiusM,
   roomShortSide,
-  unitsFromPxPerMeter
+  splitWallEdges,
+  unitsFromPxPerMeter,
+  wallBand
 } from "../components/plan-2d-common";
 import type { CanvasView } from "./view";
 
@@ -56,7 +65,7 @@ export type CanvasHandlers = {
   onFixtureDown: (event: PointerEvent, kind: FixtureKind, id: string) => void;
   /** 家具缩放/旋转手柄按下。 */
   onFixtureHandleDown: (event: PointerEvent, kind: FixtureKind, id: string, handle: FixtureHandle) => void;
-  /** 唯一的 pointerdown 入口：内部先做空格/中键/右键/双指的平移接管（见 panel.onCanvasPointerDown）。
+  /** 唯一的 pointerdown 入口：内部先做空格/中键/双指的平移接管（见 panel.onCanvasPointerDown）。
    *  Lit 模板里同一元素不能重复绑定同名属性——两个 @pointerdown 会让 Lit 的 AttributePart 与 DOM 节点错位，
    *  之后所有子节点插值整体偏移（缩放胶囊曾因此渲染成函数源码文本）。 */
   onPointerDown: (event: PointerEvent) => void;
@@ -65,7 +74,6 @@ export type CanvasHandlers = {
   /** 指针离开画布：清掉放置预览，否则虚线草图会停在上一处不动 */
   onPointerLeave: () => void;
   onWheel: (event: WheelEvent) => void;
-  onContextMenu: (event: MouseEvent) => void;
   onZoom: (factor: number) => void;
   onFitView: () => void;
   /** 空状态三选一。 */
@@ -158,6 +166,49 @@ export function handleRadiusM(pxPerMeter: number): number {
 }
 
 /**
+ * 画布上的外观只挂 CSS 变量，颜色由 panel.styles.ts 决定——
+ * 悬停 / 选中的高亮靠 class 换色，内联 fill / stroke 会把它们压掉。
+ *
+ * 派生规则与仪表盘平面图是同一个纯函数（domain/floorplan/plan-appearance.ts），掺进纸面的比例也一致：
+ * 编辑器里看到的地板色就是保存后仪表盘上的颜色，用户才不会在编辑器里挑好颜色、保存后又觉得"变了色"。
+ * 房名靠描边光晕保持可读。
+ * 地板只输出 --fx-floor：地板色只属于房间自己。门窗洞口的抹墙线例外——它抹掉的是墙，露出来的就该是两侧的地面，
+ * 所以拆成两半、各自挂上所在房间的地面色（见 plan-2d-common 的 renderOpeningGap）。
+ */
+const ROOM_PAPER_VAR = "--fp-ground";
+const WALL_PAPER_VAR = "--fp-wall-2d";
+/** 画布里地面图案的 id 前缀（一页只有一个编辑画布）。 */
+const FLOOR_PATTERN_PREFIX = "room-plan";
+
+/** 房间地面；户外区域单独一个 class，不吃室内地板外观。 */
+function floorPalette(room: FloorplanRoomGeometry): PlanPalette | null {
+  return room.outdoor ? null : planPaletteFor({ role: "floor", style: room.floor });
+}
+
+function floorVars(palette: PlanPalette | null): string | null {
+  return planPaletteVars("floor", palette, ROOM_PAPER_VAR);
+}
+
+/** 房间墙面；没碰过墙面设置时为 null，墙体走主题墙色。 */
+function wallVars(room: FloorplanRoomGeometry): string | null {
+  return planPaletteVars("wall", planPaletteFor({ role: "wall", style: room.wall }), WALL_PAPER_VAR, false);
+}
+
+/** 门扇 / 窗框：自定义色直接用，木色 / 烤漆掺墙面色，没碰过材质与颜色的保持主题默认。 */
+function partVars(kind: "door" | "window", material: FloorplanOpeningMaterial, color: string | null): string | null {
+  return planPaletteVars("part", planPaletteFor({ role: "opening", kind, material, color }), WALL_PAPER_VAR, false);
+}
+
+/** 洞口抹墙线用的地面色（挂成 --fx-gap，由 panel.styles.ts 取用）；房间没自定义地板时为 null，走画布地面色。 */
+function floorGapVars(room: FloorplanRoomGeometry): string | null {
+  const palette = floorPalette(room);
+  const fill = palette ? planFillCss(palette, ROOM_PAPER_VAR) : null;
+  return fill ? `--fx-gap:${fill}` : null;
+}
+
+const gapStroke: OpeningGapStroke = { floor: floorGapVars, outside: "--fx-gap: var(--fp-surface)" };
+
+/**
  * 房间地面（含选中描边与顶点手柄）。
  *
  * 只画地面，不画光晕与标注：三者要分别落在不同图层——
@@ -174,13 +225,16 @@ function renderRoomBody(
   const multi = multiIds.has(room.roomId);
   const lit = state.litRooms.has(room.roomId);
   const points = room.polygon.map((point) => `${point[0]},${point[1]}`).join(" ");
+  const palette = floorPalette(room);
   return svg`
     <polygon
       class=${["room-poly", selected ? "selected" : "", multi ? "multi-selected" : "", room.outdoor ? "outdoor" : "", lit ? "lit" : ""].filter(Boolean).join(" ")}
       points=${points}
+      style=${floorVars(palette) ?? nothing}
       data-room-id=${room.roomId}
       @click=${() => handlers.onSelectRoom(room.roomId)}
     ></polygon>
+    ${floorPatternOverlay(FLOOR_PATTERN_PREFIX, room, palette?.pattern ?? "none")}
     ${selected
       ? room.polygon.map(
           (point, index) => svg`
@@ -320,7 +374,10 @@ function renderWalls(state: CanvasState): Renderable {
   const rects: TemplateResult[] = [];
   const rails: TemplateResult[] = [];
   const drawnRails = new Set<string>();
+  // 两侧房间墙色不同的共用墙各画半幅，各自的墙面各自的颜色（与仪表盘平面图同一套算法）
+  const split = splitWallEdges(layer, (room) => planPaletteFor({ role: "wall", style: room.wall })?.fill ?? null);
   for (const room of layer.rooms) {
+    const wall = wallVars(room);
     room.polygon.forEach((point, index) => {
       const next = room.polygon[(index + 1) % room.polygon.length];
       if (!next) return;
@@ -335,10 +392,10 @@ function renderWalls(state: CanvasState): Renderable {
         );
         return;
       }
-      const rect = wallRect(point, next, WALL_THICKNESS_M);
-      if (!rect) return;
+      const band = wallBand(room, point, next, split.has(key));
+      if (!band) return;
       rects.push(
-        svg`<rect class="wall-band" x=${r7(rect.x)} y=${r7(rect.y)} width=${r7(rect.width)} height=${r7(rect.height)} transform=${`rotate(${r7(rect.rotation)} ${r7(rect.x + rect.width / 2)} ${r7(rect.y + rect.height / 2)})`}></rect>`
+        svg`<rect class="wall-band" x=${band.x} y=${band.y} width=${band.width} height=${band.height} transform=${`rotate(${band.rotation} ${band.cx} ${band.cy})`} style=${wall ?? nothing}></rect>`
       );
     });
   }
@@ -418,6 +475,7 @@ function renderFixtureLabel(
  * 实际渲染成一片看不到的淡雾，选中等于没反馈。
  */
 function renderDoor(
+  layer: FloorplanGeometryLayer,
   door: FloorplanDoorGeometry,
   room: FloorplanRoomGeometry | undefined,
   handlers: CanvasHandlers,
@@ -427,19 +485,22 @@ function renderDoor(
   if (!room || door.edgeIndex === null || door.offsetRatio === null) {
     return renderOrphan(door.at, "door", door.id, handlers);
   }
-  const symbol = doorSymbol(room, door);
+  // 门扇按开启状态画：关闭 = 扇落在洞口线里，半开 = 转出 55°，全开 = 与墙垂直（与仪表盘 2D、3D 同一套取值）
+  const symbol = doorPlanSymbol(room, door);
   if (!symbol) return renderOrphan(door.at, "door", door.id, handlers);
   const center: FloorplanPoint = [
     (symbol.cut.x1 + symbol.cut.x2) / 2,
     (symbol.cut.y1 + symbol.cut.y2) / 2
   ];
+  const part = partVars("door", door.material, door.color) ?? nothing;
   return svg`
     <g class=${classes} data-kind="door" data-id=${door.id}
        @pointerdown=${(event: PointerEvent) => handlers.onFixtureDown(event, "door", door.id)}>
       <line class="door-hit" x1=${symbol.cut.x1} y1=${symbol.cut.y1} x2=${symbol.cut.x2} y2=${symbol.cut.y2}></line>
-      <line class="door-cut" x1=${symbol.cut.x1} y1=${symbol.cut.y1} x2=${symbol.cut.x2} y2=${symbol.cut.y2}></line>
+      ${renderOpeningGap(layer, room, symbol.cut, door.edgeIndex, "door-cut", gapStroke)}
       ${symbol.leaves.map(
-        ([x1, y1, x2, y2]) => svg`<line class="door-leaf" x1=${x1} y1=${y1} x2=${x2} y2=${y2}></line>`
+        ([x1, y1, x2, y2]) =>
+          svg`<line class="door-leaf" x1=${x1} y1=${y1} x2=${x2} y2=${y2} style=${part}></line>`
       )}
       ${symbol.arcs.map((d) => svg`<path class="door-arc" d=${d}></path>`)}
       ${classes.includes("selected") ? renderFixtureLabel(door.name, center, sizeM * 1.6, sizeM) : nothing}
@@ -447,8 +508,12 @@ function renderDoor(
   `;
 }
 
-/** 窗：洞口抹墙 + 按 kind 画框线/开启弧。 */
+/**
+ * 窗：洞口抹墙 + 按 kind 画框线/开启弧。
+ * 窗台高决定线型（见 plan-2d 的 windowSillClass）：高窗在剖切面之上，画虚线；落地窗加粗。
+ */
 function renderWindow(
+  layer: FloorplanGeometryLayer,
   win: FloorplanWindowGeometry,
   room: FloorplanRoomGeometry | undefined,
   handlers: CanvasHandlers,
@@ -461,12 +526,16 @@ function renderWindow(
   const symbol = windowSymbol(room, win);
   if (!symbol) return renderOrphan(win.at, "window", win.id, handlers);
   const center: FloorplanPoint = [(symbol.cut.x1 + symbol.cut.x2) / 2, (symbol.cut.y1 + symbol.cut.y2) / 2];
+  const part = partVars("window", win.material, win.color) ?? nothing;
+  const frame = "win-frame";
   return svg`
-    <g class=${classes} data-kind="window" data-id=${win.id}
+    <g class="${classes} ${windowSillClass(win)}" data-kind="window" data-id=${win.id}
        @pointerdown=${(event: PointerEvent) => handlers.onFixtureDown(event, "window", win.id)}>
       <line class="win-hit" x1=${symbol.cut.x1} y1=${symbol.cut.y1} x2=${symbol.cut.x2} y2=${symbol.cut.y2}></line>
-      <line class="win-cut" x1=${symbol.cut.x1} y1=${symbol.cut.y1} x2=${symbol.cut.x2} y2=${symbol.cut.y2}></line>
-      ${symbol.frames.map(([x1, y1, x2, y2]) => svg`<line class="win-frame" x1=${x1} y1=${y1} x2=${x2} y2=${y2}></line>`)}
+      ${renderOpeningGap(layer, room, symbol.cut, win.edgeIndex, "win-cut", gapStroke)}
+      ${symbol.frames.map(
+        ([x1, y1, x2, y2]) => svg`<line class=${frame} x1=${x1} y1=${y1} x2=${x2} y2=${y2} style=${part}></line>`
+      )}
       ${symbol.leaves.map(([x1, y1, x2, y2]) => svg`<line class="win-leaf" x1=${x1} y1=${y1} x2=${x2} y2=${y2}></line>`)}
       ${symbol.arcs.map((d) => svg`<path class="win-arc" d=${d}></path>`)}
       ${classes.includes("selected") ? renderFixtureLabel(win.name, center, -sizeM * 1.2, sizeM) : nothing}
@@ -481,11 +550,11 @@ function renderWindow(
  * 这样 15°/45° 摆放的家具也能对准。
  */
 function renderFurnitureHandles(
-  item: { id: string; at: FloorplanPoint; rotation: number; size: [number, number] | null },
+  item: { id: string; type: string; at: FloorplanPoint; rotation: number; size: [number, number] | null },
   handleRadius: number,
   handlers: CanvasHandlers
 ): TemplateResult | typeof nothing {
-  const [w, d] = item.size ?? [0.8, 0.8];
+  const [w, d] = fixtureFootprint(item);
   const rad = (item.rotation * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
@@ -532,7 +601,9 @@ function renderFixtures(
   multiKeys: ReadonlySet<string>,
   selectedFixture: { kind: FixtureKind; id: string } | null,
   handleRadius: number,
-  scales: LabelScales
+  scales: LabelScales,
+  // 1 个屏幕像素折成的米：家具符号的细部线宽随缩放保持 1px
+  hair: number
 ): TemplateResult {
   const out: TemplateResult[] = [];
   const cls = (kind: FixtureKind, id: string): string => {
@@ -542,26 +613,30 @@ function renderFixtures(
   };
   for (const door of layer.doors) {
     const room = layer.rooms.find((candidate) => candidate.roomId === door.roomId);
-    out.push(renderDoor(door, room, handlers, cls("door", door.id), fixtureLabelSizeM(door.labelScale ?? scales.fixture)));
+    out.push(renderDoor(layer, door, room, handlers, cls("door", door.id), fixtureLabelSizeM(door.labelScale ?? scales.fixture)));
   }
 
   for (const win of layer.windows) {
     const room = layer.rooms.find((candidate) => candidate.roomId === win.roomId);
-    out.push(renderWindow(win, room, handlers, cls("window", win.id), fixtureLabelSizeM(win.labelScale ?? scales.fixture)));
+    out.push(renderWindow(layer, win, room, handlers, cls("window", win.id), fixtureLabelSizeM(win.labelScale ?? scales.fixture)));
   }
 
   for (const item of layer.furniture) {
-    const size = item.size || [0.8, 0.8];
+    const size = fixtureFootprint(item);
     const selected = selectedFixture?.kind === "furniture" && selectedFixture.id === item.id;
+    // 各槽位的自定义颜色：每个槽位一个 class（主体是 has-style，其余是 has-<slot>），与仪表盘平面图同一组；
+    // 吊装灯具的虚线标记与仪表盘平面图是同一个判定
+    const style = furnitureStyleVars(item.style);
     out.push(svg`
       <g
-        class=${cls("furniture", item.id)}
+        class=${`${cls("furniture", item.id)}${style.classes}`}
         data-kind="furniture"
         data-id=${item.id}
         transform="rotate(${item.rotation} ${item.at[0]} ${item.at[1]})"
+        style=${style.vars ?? nothing}
         @pointerdown=${(event: PointerEvent) => handlers.onFixtureDown(event, "furniture", item.id)}
       >
-        ${furnitureSymbol(item.type, item.at[0], item.at[1], size[0], size[1], 0.012)}
+        ${furnitureSymbol(item.type, item.at[0], item.at[1], size[0], size[1], hair, item.lightKind, isElevatedFixture(item))}
       </g>
     `);
     // 手柄/名字画在旋转组外：手柄本身不该跟着家具一起转，否则拖拽方向会拧
@@ -697,7 +772,6 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
         @pointercancel=${(event: PointerEvent) => handlers.onPointerUp(event)}
         @pointerleave=${() => handlers.onPointerLeave()}
         @wheel=${(event: WheelEvent) => handlers.onWheel(event)}
-        @contextmenu=${(event: MouseEvent) => handlers.onContextMenu(event)}
       >
         <defs>
           <!-- stop-color 必须走 style：作为 SVG 展示属性时 var() 不参与渲染，
@@ -707,6 +781,15 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
             <stop offset="55%" style="stop-color:var(--fp-lit);stop-opacity:0.055"></stop>
             <stop offset="100%" style="stop-color:var(--fp-lit);stop-opacity:0"></stop>
           </radialGradient>
+          ${layer
+            ? layer.rooms.map((room) => {
+                // 地面材质的图案定义（木纹 / 方格 / 点阵）；墨色与线宽和画布的其它细线一致
+                const palette = floorPalette(room);
+                return palette
+                  ? floorPatternDefs(FLOOR_PATTERN_PREFIX, room, palette.pattern, palette.stroke, screenUnits(1, state.pxPerMeter))
+                  : nothing;
+              })
+            : nothing}
         </defs>
         ${image && box
           ? svg`<image href=${image.dataUrl} x="0" y="0" width=${box.width} height=${box.height} opacity=${imageOpacity}></image>`
@@ -719,7 +802,7 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
             <g class="fp-grid-on-floor" pointer-events="none">${renderGrid(state, true)}</g>
             ${layer.rooms.map((room) => renderRoomGlow(room, state.litRooms.has(room.roomId)))}
             ${renderWalls(state)}
-            ${renderFixtures(layer, handlers, multiKeys, state.selectedFixture, handleRadius, state.labelScales)}
+            ${renderFixtures(layer, handlers, multiKeys, state.selectedFixture, handleRadius, state.labelScales, screenUnits(1, state.pxPerMeter))}
             ${renderDimensions(state)}
             ${layer.rooms.map((room) => renderRoomLabelFor(room, state))}`
           : nothing}

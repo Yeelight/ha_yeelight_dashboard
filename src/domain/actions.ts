@@ -30,11 +30,26 @@ export function navigateToDashboardView(viewPath: string): void {
 }
 
 export function navigateToTarget(target: NavigationTarget): void {
-  if (target.nativePath) {
-    navigateToNativePath(target.nativePath);
+  const current = currentDashboardViewPath();
+  // 不在本仪表盘的视图里（比如卡片被放进别的仪表盘）：目标路径在这个仪表盘里不存在，只能去原生页面。
+  if (current === undefined) {
+    if (target.nativePath) navigateToNativePath(target.nativePath);
+    else navigateToDashboardView(target.viewPath);
     return;
   }
+  // 已经在目标视图上：再点一次就往下一层，打开对应的 HA 原生页面。
+  if (current === target.viewPath) {
+    if (target.nativePath) navigateToNativePath(target.nativePath);
+    return;
+  }
+  // 在本仪表盘的其他视图：留在仪表盘里切视图，不要把用户甩去设置页。
   navigateToDashboardView(target.viewPath);
+}
+
+/** 当前地址是否停在本仪表盘的某个视图上；是就返回视图路径，否则 undefined。 */
+export function currentDashboardViewPath(): string | undefined {
+  const last = window.location.pathname.split("/").filter(Boolean).pop();
+  return last && DASHBOARD_VIEW_PATHS.has(last) ? last : undefined;
 }
 
 export function navigateToNativePath(path: string): void {
@@ -62,6 +77,26 @@ export async function executeEntityAction(
   }
   if (action === "press" && entity.domain === "button") return call(hass, "button", "press", entity.entityId);
   throw new Error(localize(hass, "error.unsupported_action"));
+}
+
+/**
+ * 直接按描述发一次服务调用（户型图的快捷操作面板用）。
+ *
+ * 与 executeEntityAction 的区别：那个按"实体 + 动作名"推断该调什么，
+ * 这里调用方已经把 domain / service / data 算好了（见 domain/floorplan/controls.ts）。
+ * entity_id 始终带 target，避免多实体同名服务时作用范围不明。
+ */
+export async function callEntityService(
+  hass: HomeAssistant | undefined,
+  entityId: string,
+  spec: { domain: string; service: string; data?: Record<string, unknown> }
+): Promise<void> {
+  if (!hass || hass.connected === false) throw new Error(localize(hass, "error.not_connected"));
+  const state = hass.states?.[entityId];
+  if (!state) throw new Error(localize(hass, "error.entity_missing"));
+  if (state.state === "unavailable") throw new Error(localize(hass, "error.entity_unavailable"));
+  if (!hass.callService) throw new Error(localize(hass, "error.not_connected"));
+  await hass.callService(spec.domain, spec.service, spec.data ?? {}, { entity_id: entityId });
 }
 
 export async function turnOffLights(hass: HomeAssistant | undefined, entityIds: string[]): Promise<number> {

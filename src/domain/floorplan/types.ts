@@ -19,6 +19,18 @@
  */
 
 import type { AreaRegistryEntry } from "../../types";
+import type {
+  DoorState,
+  FurnitureStyle,
+  OpeningMaterial,
+  RoomFloorStyle,
+  RoomWallStyle
+} from "./appearance";
+
+export type FloorplanFurnitureStyle = FurnitureStyle;
+export type FloorplanOpeningMaterial = OpeningMaterial;
+export type FloorplanRoomFloorStyle = RoomFloorStyle;
+export type FloorplanRoomWallStyle = RoomWallStyle;
 
 
 /**
@@ -48,6 +60,10 @@ export type FloorplanDocRoom = {
   outdoor?: boolean;
   /** 本房间标注字号的单独倍率（缺省 1）：小房间不想被名字糊满时按间调 */
   labelScale?: number;
+  /** 地板样式（类型 / 颜色）；不填走主题默认 */
+  floor?: FloorplanRoomFloorStyle;
+  /** 墙面样式（类型 / 颜色）；不填走主题默认 */
+  wall?: FloorplanRoomWallStyle;
   points: FloorplanPoint[];
 };
 
@@ -76,15 +92,21 @@ export type FloorplanDocDoor = {
   labelScale?: number;
   /** 门上装的智能设备（门磁/智能锁），与家具的 entity 同义 */
   entity?: string;
+  /** 门扇开启状态（立体视图用），缺省 closed；平面图始终按制图习惯画开启线 */
+  state?: DoorState;
+  /** 门板材质，缺省按门型（推拉门玻璃，其余木质） */
+  material?: FloorplanOpeningMaterial;
+  /** 门板 / 门套颜色；不填走主题默认 */
+  color?: string;
 };
 
 export type FloorplanDocWindow = {
   id?: string;
   at: FloorplanPoint;
   width: number;
-  /** 窗高（米），立面/3D 用，2D 渲染忽略 */
+  /** 窗高（米），立面/3D 用；2D 不标数值 */
   height?: number;
-  /** 窗台离地高（米），立面/3D 用，2D 渲染忽略 */
+  /** 窗台离地高（米），立面/3D 用；2D 按它区分高窗（虚线）与落地窗（加粗） */
   sill?: number;
   /** 开启形式，缺省 fixed */
   kind?: FloorplanWindowKind;
@@ -94,6 +116,10 @@ export type FloorplanDocWindow = {
   labelScale?: number;
   /** 窗上装的智能设备（窗帘电机/窗磁） */
   entity?: string;
+  /** 窗框材质，缺省 paint（白色烤漆） */
+  material?: FloorplanOpeningMaterial;
+  /** 窗框颜色；不填走主题默认 */
+  color?: string;
 };
 
 export type FloorplanDocFurniture = {
@@ -128,14 +154,25 @@ export type FloorplanDocFurniture = {
   light?: string;
   /** 尺寸单位是米；灯具的 height 表示离地安装高度，默认按类型推断 */
   mountHeight?: number;
+  /**
+   * 离地高度覆盖（米）：物件底边（顶部悬挂件为顶边）离地多高。
+   * 不填 = 跟随类型默认（目录 mountHeight / 0）。
+   */
+  baseHeightM?: number;
+  /** 自身高度覆盖（米）：不填 = 按类型默认高度 */
+  heightM?: number;
   /** 本物件标注字号的单独倍率（缺省跟随类别设置） */
   labelScale?: number;
+  /** 分部件的颜色与材质；没写的部件走默认 */
+  style?: FloorplanFurnitureStyle;
 };
 
 export type FloorplanDocFloor = {
   id: string;
   /** 相对 HA floor registry 匹配失败时的兜底键 */
   level?: number;
+  /** 层高（米），立体视图「全高」按它画，缺省 2.7 */
+  ceilingHeight?: number;
   /** 楼层显示名（如 "1F" / "二层"）；编辑器页签与楼层下拉用它 */
   name?: string;
   rooms: FloorplanDocRoom[];
@@ -177,6 +214,9 @@ export type FloorplanRoomGeometry = {
   outdoor: boolean;
   /** 本房间标注字号倍率（文档值，未填为 null） */
   labelScale: number | null;
+  /** 地板 / 墙面样式；null = 走主题默认 */
+  floor: FloorplanRoomFloorStyle | null;
+  wall: FloorplanRoomWallStyle | null;
   polygon: FloorplanPoint[];
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 };
@@ -204,12 +244,22 @@ export type FloorplanDoorGeometry = FloorplanWallFixture & {
   hinge: "start" | "end";
   swing: "in" | "out";
   height: number | null;
+  /** 门扇开启状态（已折算默认值） */
+  state: DoorState;
+  /** 门板材质（已折算默认值） */
+  material: FloorplanOpeningMaterial;
+  /** 门板 / 门套颜色；null = 主题默认 */
+  color: string | null;
 };
 
 export type FloorplanWindowGeometry = FloorplanWallFixture & {
   kind: FloorplanWindowKind;
   height: number | null;
   sill: number | null;
+  /** 窗框材质（已折算默认值） */
+  material: FloorplanOpeningMaterial;
+  /** 窗框颜色；null = 主题默认 */
+  color: string | null;
 };
 
 export type FloorplanFurnitureGeometry = {
@@ -226,14 +276,22 @@ export type FloorplanFurnitureGeometry = {
   lightKind: string | null;
   /** 离地安装高度（米）；null = 按 lightKind 推断 */
   mountHeight: number | null;
+  /** 离地高度覆盖（米）；null / 缺省 = 跟随类型默认（目录 mountHeight / 0） */
+  baseHeightM?: number | null;
+  /** 自身高度覆盖（米）；null / 缺省 = 按类型默认高度 */
+  heightM?: number | null;
   /** 本物件标注字号倍率；null = 跟随类别设置 */
   labelScale: number | null;
+  /** 分部件的颜色与材质；null = 全部走默认 */
+  style: FloorplanFurnitureStyle | null;
 };
 
 export type FloorplanGeometryLayer = {
   docFloorId: string;
   haFloorId: string | null;
   haFloorName: string | null;
+  /** 层高（米），已折算默认值 */
+  ceilingHeight: number;
   rooms: FloorplanRoomGeometry[];
   doors: FloorplanDoorGeometry[];
   windows: FloorplanWindowGeometry[];

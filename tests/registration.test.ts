@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { DASHBOARD_CARD_TAGS } from "../src/features/cards/register";
@@ -6,11 +9,47 @@ import { CANVAS_VIEW_TAG } from "../src/features/dashboard/views/canvas-view";
 import { entity, hass } from "./fixtures";
 import "../src/index";
 
+type StrategyClass = CustomElementConstructor & {
+  configRequired?: boolean;
+  getCreateSuggestions: () => { title: string; icon: string };
+  getConfigElement: () => HTMLElement | Promise<HTMLElement>;
+  generate: (config: Record<string, unknown>, hass?: unknown) => Promise<{ views: Array<{ type?: string; cards?: unknown[] }> }>;
+};
+
 describe("registration", () => {
-  beforeAll(() => {
+  beforeAll(async () => {
     if (!customElements.get("ha-form")) {
       customElements.define("ha-form", class extends HTMLElement {});
     }
+    // 入口是异步加载主包的：这里等主包注册完再断言
+    await import("../src/register");
+  });
+
+  it("入口没有静态 import：策略元素在主包下载完之前就已注册", () => {
+    const source = readFileSync(resolve(__dirname, "../src/index.ts"), "utf8");
+    // import type 编译后不存在，允许；其余任何静态 import / re-export 都会把注册时刻拖到依赖下载完之后
+    const staticImports =
+      source.match(/^\s*(?:import(?!\s+type\b)|export)\s[^;]*?\sfrom\s/mg) ?? [];
+    expect(staticImports).toEqual([]);
+    // 入口里的标签名不能和 config.ts 走样（走样就是注册了一个 HA 永远不会去找的元素）
+    expect(source).toContain(`const STRATEGY_TAG = "${STRATEGY_TAG}";`);
+    expect(source).toContain(`const STRATEGY_TYPE = "${STRATEGY_TYPE}";`);
+  });
+
+  it("首屏先注册的是转发加载器，generate 与 getConfigElement 都转交给主包", async () => {
+    const loader = customElements.get(STRATEGY_TAG) as StrategyClass;
+    expect(loader.name).toBe("YeelightDashboardStrategyLoader");
+    expect(loader.configRequired).toBe(false);
+    const editor = await loader.getConfigElement();
+    expect(editor.tagName.toLowerCase()).toBe(EDITOR_TAG);
+    const ha = hass({ "light.office": entity("light.office", "on", { friendly_name: "Office" }) });
+    const dashboard = await loader.generate({ profile: "standard", views: { lighting: true } }, ha);
+    expect(Array.isArray(dashboard.views)).toBe(true);
+    expect(dashboard.views.length).toBeGreaterThan(0);
+    // 转发到的就是那个真正的策略类
+    const real = (await import("../src/features/dashboard/strategy")).YeelightDashboardStrategy;
+    const direct = await real.generate({ profile: "standard", views: { lighting: true } } as Parameters<typeof real.generate>[0], ha);
+    expect(dashboard).toEqual(direct);
   });
 
   it("registers the dashboard strategy, editor and editable product cards", () => {
@@ -22,7 +61,7 @@ describe("registration", () => {
     }
     expect(window.customStrategies?.some((item) => item.type === STRATEGY_TYPE && item.strategyType === "dashboard")).toBe(true);
     expect(window.customCards?.filter((item) => String(item.type).startsWith("yeelight-dashboard-")).map((item) => item.type)).toEqual(DASHBOARD_CARD_TAGS);
-    const strategy = customElements.get(STRATEGY_TAG) as typeof import("../src/features/dashboard/strategy").YeelightDashboardStrategy;
+    const strategy = customElements.get(STRATEGY_TAG) as StrategyClass;
     expect(strategy.getCreateSuggestions()).toEqual({ title: "Yeelight Dashboard", icon: "mdi:view-dashboard" });
   });
 

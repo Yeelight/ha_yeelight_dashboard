@@ -13,6 +13,8 @@ import { EN_SETUP } from "./locales/en/setup";
 import { EN_VIEW } from "./locales/en/view";
 import { EN_ACTION } from "./locales/en/action";
 import { EN_ERROR } from "./locales/en/error";
+import { EN_CONTROL } from "./locales/en/control";
+import { EN_WIDGET } from "./locales/en/widget";
 
 // 翻译表按命名空间拆分到 locales/<语言>/<命名空间>.ts，本文件只做汇总。
 // 新增文案时改对应命名空间的文件，避免单文件持续膨胀。
@@ -32,4 +34,6 @@ export const EN = {
   ...EN_VIEW,
   ...EN_ACTION,
   ...EN_ERROR,
+  ...EN_CONTROL,
+  ...EN_WIDGET,
 } as const;

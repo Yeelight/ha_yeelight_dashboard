@@ -1,8 +1,12 @@
 import { css, type CSSResultGroup } from "lit";
 
 import { floorplanCanvasStyles } from "./geometry-canvas.styles";
+import { floorplanDeviceSheetStyles } from "./geometry-device.styles";
+import { floorplanEnvbarStyles } from "./geometry-envbar.styles";
 import { floorplanToolbarStyles } from "./geometry-toolbar.styles";
+import { floorplanSheetStyles } from "./geometry-sheet.styles";
 import { floorplanViewbarStyles } from "./geometry-viewbar.styles";
+import { floorplanWidgetStyles } from "./geometry-widget.styles";
 
 /**
  * 户型图卡（2D 平面 / 3D 轴测）的外框：卡壳四行栅格、标题与图例、小屏收敛。
@@ -15,6 +19,21 @@ const floorplanShellStyles = css`
        ============================================================ */
     .card.floorplan-geometry {
       grid-template-rows: auto auto minmax(0, 1fr) auto;
+      /* 视角控件展开时多占一行：否则它会挤进「画布」那一行，被压成 22px 并盖在画布上 */
+      &.has-viewbar {
+        grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+      }
+      /* 环境面板同理；两个面板同时展开就多占两行 */
+      &.has-envbar {
+        grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+      }
+      &.has-viewbar.has-envbar {
+        grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+      }
+      /* 高度跟着内容走，但不超过一屏：上限由卡片按它在页面上的起点写进 --fp-card-max-h。
+         没有它时上游整条链都是内容撑高，svg 按 viewBox 固有比例把卡顶到 1100px。 */
+      height: auto;
+      max-height: var(--fp-card-max-h, calc(100dvh - 72px));
       gap: 12px;
       padding: 15px;
       /* 三层明度关系：画布最深（承托纸面）→ 房间地面最亮（主体）→ 家具居中。
@@ -34,6 +53,20 @@ const floorplanShellStyles = css`
       --fp-wall-solid: color-mix(in srgb, var(--primary-text-color, #212121) 34%, var(--yd-surface));
       --fp-lit-soft: color-mix(in srgb, var(--fp-lit) 26%, transparent);
       --fp-accent: var(--yd-accent);
+      /* 主题里的 --yl-* 语义色（文字 / 次级文字 / 抬起面 / 柔和底 / 状态色）：
+         户型图卡与挂件抽屉真正消费它们，主题换色时这里的浮层和条形一起跟着走；
+         主题没定义时退回 HA 原生 token，再退回固定色。 */
+      --fp-text: var(--yl-text, var(--primary-text-color, #212121));
+      /* 平面图的墨色：自定义颜色的描边由锚色掺它得到（plan-appearance.ts），深浅主题各自跟着文字色走 */
+      --fp-ink: var(--primary-text-color, #212121);
+      --fp-text-muted: var(--yl-muted, var(--secondary-text-color, #727272));
+      --fp-surface-raised: var(--yl-surface-elevated, var(--yd-surface));
+      --fp-surface-soft: var(--yl-surface-soft, var(--yd-surface-muted));
+      --fp-accent-soft: var(--yl-accent-soft, var(--yd-accent-soft));
+      --fp-border: var(--yl-border, var(--yd-border));
+      --fp-good: var(--yl-state-good-color, var(--success-color, #0f9d58));
+      --fp-warn: var(--yl-state-warn-color, var(--warning-color, #f29900));
+      --fp-danger: var(--yl-state-danger-color, var(--error-color, #db4437));
     }
 
     .fp-head {
@@ -64,9 +97,12 @@ const floorplanShellStyles = css`
       font-size: 12.5px;
       line-height: 1.45;
       color: var(--secondary-text-color, #727272);
+      /* 手势提示有一整句，单行省略会把"怎么操作"切掉：允许两行，再长才省略 */
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
       overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      white-space: normal;
     }
 
     .fp-legend {
@@ -99,7 +135,8 @@ const floorplanShellStyles = css`
         display: none;
       }
 
-      .fp-viewbar {
+      .fp-viewbar,
+      .fp-envbar {
         grid-template-columns: minmax(0, 1fr);
       }
 
@@ -113,5 +150,9 @@ export const floorplanGeometryStyles: CSSResultGroup = [
   floorplanShellStyles,
   floorplanToolbarStyles,
   floorplanViewbarStyles,
-  floorplanCanvasStyles
+  floorplanEnvbarStyles,
+  floorplanCanvasStyles,
+  floorplanSheetStyles,
+  floorplanDeviceSheetStyles,
+  floorplanWidgetStyles
 ];

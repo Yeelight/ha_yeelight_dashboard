@@ -23,6 +23,8 @@ const RECT_ROOM: FloorplanRoomGeometry = {
   areaId: null,
   outdoor: false,
   labelScale: null,
+  floor: null,
+  wall: null,
   polygon: [
     [0, 0],
     [4, 0],
@@ -95,7 +97,7 @@ describe("roomFaces", () => {
 describe("furnitureFaces", () => {
   it("emits four sides plus a top face", () => {
     const faces = furnitureFaces(
-      { id: "f1", type: "sofa", name: null, at: [2, 2], rotation: 0, size: [2.2, 0.9], entityId: null, lightKind: null, mountHeight: null, labelScale: null },
+      { id: "f1", type: "sofa", name: null, at: [2, 2], rotation: 0, size: [2.2, 0.9], entityId: null, lightKind: null, mountHeight: null, labelScale: null, style: null },
       0
     );
     expect(faces).toHaveLength(5);
@@ -105,7 +107,7 @@ describe("furnitureFaces", () => {
 
   it("places the top face at the furniture height", () => {
     const faces = furnitureFaces(
-      { id: "f1", type: "sofa", name: null, at: [2, 2], rotation: 0, size: [2.2, 0.9], entityId: null, lightKind: null, mountHeight: null, labelScale: null },
+      { id: "f1", type: "sofa", name: null, at: [2, 2], rotation: 0, size: [2.2, 0.9], entityId: null, lightKind: null, mountHeight: null, labelScale: null, style: null },
       0
     );
     const top = faces.find((f) => f.kind === "top")!;
@@ -117,7 +119,7 @@ describe("furnitureFaces", () => {
   });
 
   it("defaults missing size to a 0.8 m box", () => {
-    const faces = furnitureFaces({ id: "f2", type: "table", name: null, at: [1, 1], rotation: 0, size: null, entityId: null, lightKind: null, mountHeight: null, labelScale: null }, 0);
+    const faces = furnitureFaces({ id: "f2", type: "table", name: null, at: [1, 1], rotation: 0, size: null, entityId: null, lightKind: null, mountHeight: null, labelScale: null, style: null }, 0);
     const top = faces.find((f) => f.kind === "top")!;
     const xs = top.points.map((p) => p.sx);
     // 0.8×0.8 方块顶面在 yaw 0 下水平投影宽 = 0.8（x 轴 1:1）

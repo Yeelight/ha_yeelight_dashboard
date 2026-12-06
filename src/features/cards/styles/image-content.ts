@@ -32,19 +32,19 @@ export const dashboardCardImageStyles = css`
 
   .image-counter {
     justify-self: start;
-    padding: 5px 8px;
+    padding: 4px 8px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--yd-accent) 12%, transparent);
-    color: var(--yd-accent);
+    background: var(--yd-accent-soft);
+    color: var(--yd-accent-ink);
     font-size: 12px;
     font-weight: 600;
   }
 
   .image-progress {
     position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 10px;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
     height: 3px;
     border-radius: 999px;
     background: color-mix(in srgb, black 24%, transparent);
@@ -68,7 +68,7 @@ export const dashboardCardImageStyles = css`
   }
 
   .image-caption {
-    padding: 10px;
+    padding: 12px;
   }
 
   .image-strip {
@@ -80,7 +80,7 @@ export const dashboardCardImageStyles = css`
   .image-dots {
     display: flex;
     justify-content: center;
-    gap: 5px;
+    gap: 4px;
     min-height: 8px;
   }
 
@@ -88,12 +88,12 @@ export const dashboardCardImageStyles = css`
     width: 6px;
     height: 6px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--secondary-text-color, #727272) 34%, transparent);
+    background: color-mix(in srgb, var(--yd-text-muted) 34%, transparent);
   }
 
   .image-dots span.active {
     width: 18px;
-    background: var(--yd-accent);
+    background: var(--yd-selected-color);
   }
 
   .image-thumb {
@@ -101,8 +101,8 @@ export const dashboardCardImageStyles = css`
   }
 
   .image-thumb span {
-    padding: 7px 8px;
-    color: var(--secondary-text-color, #727272);
+    padding: 8px 12px;
+    color: var(--yd-text-muted);
     font-size: 12px;
   }
 `;

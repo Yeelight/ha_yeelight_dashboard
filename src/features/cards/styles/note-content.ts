@@ -7,12 +7,10 @@ import { css } from "lit";
 export const dashboardCardNoteStyles = css`
   .note-content {
     display: grid;
-    gap: 6px;
+    gap: 8px;
     padding: 12px;
     white-space: pre-wrap;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 5%, transparent), transparent 64%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
+    background: var(--yd-surface-muted);
   }
 
   .note-content > strong {
@@ -22,21 +20,21 @@ export const dashboardCardNoteStyles = css`
   }
 
   .note-kicker {
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .note-lines {
     display: grid;
-    gap: 5px;
+    gap: 4px;
   }
 
   .note-content p {
     display: grid;
     grid-template-columns: 18px minmax(0, 1fr);
     align-items: start;
-    gap: 5px;
+    gap: 4px;
     margin: 0;
     line-height: 1.45;
   }
@@ -44,7 +42,7 @@ export const dashboardCardNoteStyles = css`
   .note-content p ha-icon {
     width: 18px;
     height: 18px;
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
   }
 
   .note-content p span {
@@ -53,7 +51,7 @@ export const dashboardCardNoteStyles = css`
   }
 
   .note-content p.done {
-    color: var(--secondary-text-color, #727272);
+    color: var(--yd-text-muted);
   }
 
   .note-content p.done span {
@@ -66,15 +64,15 @@ export const dashboardCardNoteStyles = css`
     grid-auto-flow: column;
     justify-content: start;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
-    margin-top: 2px;
-    padding: 5px 8px;
+    margin-top: 4px;
+    padding: 4px 8px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--yd-accent) 10%, transparent);
-    color: var(--yd-accent);
+    background: var(--yd-accent-soft);
+    color: var(--yd-accent-ink);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .note-summary ha-icon {
@@ -83,7 +81,7 @@ export const dashboardCardNoteStyles = css`
   }
 
   .note-content.muted {
-    color: var(--secondary-text-color, #727272);
+    color: var(--yd-text-muted);
   }
 
   .note-links {
@@ -92,7 +90,6 @@ export const dashboardCardNoteStyles = css`
   }
 
   @container (max-width: 430px) {
-    .panel-actions-grid,
     .image-strip {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }

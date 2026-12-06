@@ -34,6 +34,8 @@ export const CARD_SUBTYPES: Partial<Record<DashboardCardKind, DashboardCardSubty
   ],
   routines: [
     { value: "quick", legacyIds: ["quick-scenes"] },
+    // overview：一张卡分「场景 / 脚本 / 自动化 / 日程 / 按钮」五个分区（配方用；默认子类型仍是 quick）。
+    { value: "overview", legacyIds: ["scene-list"] },
     { value: "list", legacyIds: ["scene-list"] },
     { value: "commands", legacyIds: ["quick-command-card"] },
     { value: "scripts", legacyIds: ["script-panel"] },
@@ -86,7 +88,9 @@ export const CARD_SUBTYPES: Partial<Record<DashboardCardKind, DashboardCardSubty
     { value: "nas", legacyIds: ["nas-card"] },
     { value: "pve", legacyIds: ["pve-card"] },
     { value: "server-list", legacyIds: ["server-devices"] },
-    { value: "pve-list", legacyIds: ["pve-devices"] }
+    { value: "pve-list", legacyIds: ["pve-devices"] },
+    // overview：主机与网络的全部实体（健康页「网络与主机」卡用）。
+    { value: "overview", legacyIds: ["server-devices"] }
   ],
   security: [
     { value: "overview", legacyIds: ["security"] },
@@ -98,7 +102,9 @@ export const CARD_SUBTYPES: Partial<Record<DashboardCardKind, DashboardCardSubty
     { value: "motion", legacyIds: ["motion-card"] },
     { value: "people", legacyIds: ["people"] },
     { value: "family", legacyIds: ["family-card"] },
-    { value: "tracker", legacyIds: ["device-tracker-card"] }
+    { value: "tracker", legacyIds: ["device-tracker-card"] },
+    // overview：人员与在场的全部实体（健康页「人员」卡用）。
+    { value: "overview", legacyIds: ["people"] }
   ],
   panelActions: [{ value: "standard", legacyIds: ["panel-actions"] }],
   image: [

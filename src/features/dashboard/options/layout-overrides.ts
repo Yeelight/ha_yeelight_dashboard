@@ -29,12 +29,12 @@ export type LayoutOverrideStatus = {
 
 const DEFAULT_LAYOUT_KEYS: Partial<Record<DashboardViewKey, string[]>> = {
   overview: ["overview.hero", "overview.status", "overview.lights", "overview.rooms", "overview.routines", "overview.notice", "overview.ecosystem", "overview.health"],
-  lighting: ["lighting.overview", "lighting.status", "lighting.devices", "lighting.rooms", "lighting.native.light"],
+  lighting: ["lighting.overview", "lighting.rooms"],
   areas: ["areas.devices", "areas.devices_list", "areas.devices_universal", "areas.device_focus", "areas.rooms"],
-  routines: ["routines.panel_actions", "routines.summary", "routines.quick", "routines.commands", "routines.scripts", "routines.automations"],
+  routines: ["routines.summary"],
   environment: ["environment.summary", "environment.climate", "environment.air", "environment.power", "environment.energy", "environment.water"],
   media: ["media.hub", "media.players", "media.cameras", "media.camera_single", "media.camera_wall", "media.image_carousel"],
-  health: ["health.ecosystem", "health.notices", "health.security", "health.presence", "health.infrastructure", "health.summary"],
+  health: ["health.summary", "health.security", "health.presence", "health.infrastructure"],
   floorplan: ["floorplan.core"]
 };
 

@@ -225,24 +225,28 @@ export function sirenModel(size: ModelSize): Part[] {
   ];
 }
 
-/** 电动卷帘：顶部的圆辊 + 垂下的帘布（布的高度按 depth 给）。 */
+/** 电动卷帘：顶部的圆辊 + 垂下的帘布（布的高度按 depth 给）。帘布与底杆是"布"，开合时绕辊轴向上卷。 */
 export function blindModel({ width, height, depth }: ModelSize): Part[] {
   const rollR = Math.min(0.05, height * 0.3);
+  const cloth: Pick<Part, "cloth"> = { cloth: { axis: "y", origin: [0, height - rollR, 0] } };
   return [
     alongX(rollR, width, 0, height - rollR, 0, "body"),
-    P(box(width * 0.96, height - rollR * 2 - 0.02, 0.008), 0, (height - rollR * 2) / 2 + 0.01, 0, "soft"),
-    P(box(width * 0.96, 0.02, 0.012), 0, 0.012, 0, "accent"),
-    P(box(0.01, height - rollR * 2, 0.012), -width / 2 + 0.005, (height - rollR * 2) / 2, 0, "accent"),
-    P(box(0.01, height - rollR * 2, 0.012), width / 2 - 0.005, (height - rollR * 2) / 2, 0, "accent")
+    P(box(width * 0.96, height - rollR * 2 - 0.02, 0.008), 0, (height - rollR * 2) / 2 + 0.01, 0, "soft", cloth),
+    P(box(width * 0.96, 0.02, 0.012), 0, 0.012, 0, "accent", cloth),
+    P(box(0.01, height - rollR * 2, 0.012), -width / 2 + 0.005, (height - rollR * 2) / 2, 0, "accent", cloth),
+    P(box(0.01, height - rollR * 2, 0.012), width / 2 - 0.005, (height - rollR * 2) / 2, 0, "accent", cloth)
   ];
 }
 
-/** 电动百叶：顶盒 + 一排斜叶片 + 底杆。 */
+/** 电动百叶：顶盒 + 一排斜叶片 + 底杆。叶片与底杆是"布"，开合时向上收进顶盒。 */
 export function shutterModel({ width, height }: ModelSize): Part[] {
+  const cloth: Pick<Part, "cloth"> = { cloth: { axis: "y", origin: [0, height - 0.06, 0] } };
   const parts: Part[] = [P(box(width, 0.06, 0.06), 0, height - 0.03, 0, "body")];
   const n = Math.max(6, Math.round((height - 0.08) / 0.05));
-  for (let i = 0; i < n; i++) parts.push(P(box(width * 0.96, 0.004, 0.045), 0, 0.04 + (i / (n - 1)) * (height - 0.12), 0, "accent", { rotationX: 0.5 }));
-  parts.push(P(box(width * 0.96, 0.02, 0.03), 0, 0.01, 0, "body"));
+  for (let i = 0; i < n; i++) {
+    parts.push(P(box(width * 0.96, 0.004, 0.045), 0, 0.04 + (i / (n - 1)) * (height - 0.12), 0, "accent", { rotationX: 0.5, ...cloth }));
+  }
+  parts.push(P(box(width * 0.96, 0.02, 0.03), 0, 0.01, 0, "body", cloth));
   return parts;
 }
 

@@ -2,9 +2,12 @@
  * 户型图里的实体状态层：把绑定的 HA 实体折成"这个物件长什么样、能点什么"。
  *
  * 为什么单独一层：
- * 2D 渲染、3D 渲染、控制面板三处都要知道"这盏灯亮不亮、什么颜色、能调什么"，
- * 如果各自去读 hass.states 并各自推断能力，三边迟早不一致（比如 2D 认为能调色
- * 而 3D 认为不能）。这里统一推断一次，其余地方只消费结果。
+ * 2D 渲染、3D 渲染、区域清单三处都要知道"这盏灯亮不亮、这个传感器读数是多少"，
+ * 如果各自去读 hass.states 并各自推断能力，三边迟早不一致（比如 2D 认为亮着
+ * 而 3D 认为没亮）。这里统一推断一次，其余地方只消费结果。
+ *
+ * 这一层只管"长什么样"；"能点什么"交给 HA 原生详情对话框（hass-more-info），
+ * 不在这里维护域白名单——白名单永远追不上 HA 的集成数量。
  *
  * 纯函数、无副作用：输入 hass.states 与绑定关系，输出状态对象，便于单测。
  */
@@ -40,6 +43,18 @@ export type BoundEntityState = {
   isScene: boolean;
   /** 友好名，控制面板标题用 */
   name: string;
+  /** HA 原始 state 字符串（"on" / "23.5" / "locked"…）；实体不存在时为空串 */
+  state: string;
+  /**
+   * 数值类实体的当前读数（"23.5 °C"、"45 %"），直接画在图上的徽标里。
+   * 开关型实体为 null：它们的状态用色点表达，再叠一行 "on" 只是噪音。
+   */
+  valueText: string | null;
+  /**
+   * 开合位置 0–100（100 = 全开），仅 cover 域且实体报告了 current_position；其余为 null。
+   * 门窗 / 窗帘按它转扇、收布：没报位置的 cover（只有 open/closed 字符串）退回文档里的静态开合状态。
+   */
+  position: number | null;
 };
 
 /** hass.states 的最小结构（只取用得到的部分，便于测试时构造）。 */
@@ -60,7 +75,7 @@ export type HassLike = {
   ) => Promise<unknown> | void;
 };
 
-const EMPTY_STATE: BoundEntityState = {
+export const EMPTY_STATE: BoundEntityState = {
   entityId: "",
   available: false,
   domain: "",
@@ -74,7 +89,10 @@ const EMPTY_STATE: BoundEntityState = {
   canColor: false,
   colorMode: null,
   isScene: false,
-  name: ""
+  name: "",
+  state: "",
+  valueText: null,
+  position: null
 };
 
 /**
@@ -128,6 +146,66 @@ function parseRgb(value: unknown): [number, number, number] | null {
 /** 灯的 supported_color_modes 里有没有某个能力。 */
 function supportsMode(modes: unknown, mode: string): boolean {
   return Array.isArray(modes) && modes.includes(mode);
+}
+
+/**
+ * 数值类实体的当前读数："23.5 °C"、"45 %"、"3 档"。
+ *
+ * 温控器取当前室温而不是设定值：用户看户型图想知道"这个房间现在多热"，
+ * 设定值要点开详情才关心。窗帘停在半开时给出百分比，全开/全关不叠字。
+ */
+function readValueText(domain: string, rawState: string, attributes: Record<string, unknown>): string | null {
+  if (rawState === "" || rawState === "unavailable" || rawState === "unknown") return null;
+  const unit = typeof attributes.unit_of_measurement === "string" ? attributes.unit_of_measurement.trim() : "";
+  if (domain === "sensor" || domain === "number" || domain === "input_number") {
+    return unit ? `${rawState} ${unit}` : rawState;
+  }
+  if (domain === "climate" || domain === "water_heater") {
+    const current = typeof attributes.current_temperature === "number" ? attributes.current_temperature : null;
+    if (current !== null) return `${current}°`;
+    return null;
+  }
+  if (domain === "cover") {
+    const position = typeof attributes.current_position === "number" ? attributes.current_position : null;
+    if (position !== null && position > 0 && position < 100) return `${Math.round(position)}%`;
+    return null;
+  }
+  return null;
+}
+
+/**
+ * cover 的当前开合位置（0–100）：只认 current_position 数值；
+ * 没有这个属性的 cover（只知道 open / closed）返回 null，由渲染层退回文档里的静态状态。
+ */
+function readCoverPosition(domain: string, attributes: Record<string, unknown>): number | null {
+  if (domain !== "cover") return null;
+  const position = attributes.current_position;
+  if (typeof position !== "number" || !Number.isFinite(position)) return null;
+  return Math.max(0, Math.min(100, Math.round(position)));
+}
+
+/**
+ * 非灯实体的"亮 / 开"语义按域解释：
+ * 锁看是否上锁、人在看是否在家、温控看是否关机、窗帘含"正在开"。
+ * 这些域没有统一的 on/off 字符串，按字面比较会把上锁的门画成"关"。
+ */
+function isDomainOn(domain: string, rawState: string): boolean {
+  switch (domain) {
+    case "lock":
+      return rawState === "locked";
+    case "cover":
+      return rawState === "open" || rawState === "opening";
+    case "climate":
+    case "water_heater":
+      return rawState !== "off" && rawState !== "";
+    case "person":
+    case "device_tracker":
+      return rawState === "home";
+    case "alarm_control_panel":
+      return rawState.startsWith("armed");
+    default:
+      return rawState === "on";
+  }
 }
 
 /**
@@ -195,7 +273,10 @@ export function resolveBoundEntity(hass: HassLike | undefined, entityId: string 
       canColor,
       colorMode,
       isScene: false,
-      name
+      name,
+      state: rawState,
+      valueText: null,
+      position: null
     };
   }
 
@@ -210,17 +291,9 @@ export function resolveBoundEntity(hass: HassLike | undefined, entityId: string 
       available: rawState !== "unavailable",
       domain,
       isScene: true,
-      name
+      name,
+      state: rawState
     };
-  }
-
-  if (domain === "switch" || domain === "fan" || domain === "input_boolean") {
-    return { ...EMPTY_STATE, entityId, available: rawState !== "unavailable", domain, on: rawState === "on", name };
-  }
-
-  if (domain === "cover") {
-    // 窗帘/卷帘：open 视为展开，配色仍按中性处理
-    return { ...EMPTY_STATE, entityId, available: rawState !== "unavailable", domain, on: rawState === "open", name };
   }
 
   if (domain === "media_player") {
@@ -230,25 +303,25 @@ export function resolveBoundEntity(hass: HassLike | undefined, entityId: string 
       available: rawState !== "unavailable",
       domain,
       on: rawState === "playing",
-      name
+      name,
+      state: rawState
     };
   }
 
-  // 其它域（sensor/binary_sensor 等）：只读，on 表示"有值/已触发"
+  // 其它域：开关语义按域解释（见 isDomainOn），数值类再带一行读数。
+  // 这里不再区分"可控 / 只读"：图上点任何实体都打开 HA 原生详情，
+  // 能不能控、能控什么由 HA 按真实能力决定，白名单在这里只会把能控的域挡在外面。
   return {
     ...EMPTY_STATE,
     entityId,
     available: rawState !== "unavailable" && rawState !== "",
     domain,
-    on: rawState === "on",
-    name
+    on: isDomainOn(domain, rawState),
+    name,
+    state: rawState,
+    valueText: readValueText(domain, rawState, attributes),
+    position: readCoverPosition(domain, attributes)
   };
-}
-
-/** 该实体能不能被点击控制（只读实体不给点）。 */
-export function isControllable(state: BoundEntityState | null): boolean {
-  if (!state || !state.available) return false;
-  return ["light", "switch", "fan", "input_boolean", "cover", "media_player", "scene"].includes(state.domain);
 }
 
 /** 该实体是不是灯（决定 3D 里要不要发光的几何）。 */

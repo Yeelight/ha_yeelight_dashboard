@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { CANVAS_VIEW_TAG } from "../src/features/dashboard/views/canvas-view";
 import { hass } from "./fixtures";
-import "../src/index";
+import "../src/register";
 
 describe("canvas view", () => {
   it("lays out Home Assistant-created card elements from view_layout", async () => {

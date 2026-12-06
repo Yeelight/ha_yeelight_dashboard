@@ -5,6 +5,7 @@
  * 所有成熟画布工具（excalidraw / tldraw / SVG-Edit / HA 社区 NextFloor）的指针锚定缩放
  * 都是同一个公式 `origin' = p − (p − origin) · (newScale / oldScale)`，这里不另起炉灶。
  */
+import { CAMERA_FIT_SPAN } from "../../../domain/floorplan/projection";
 export type CanvasView = { x: number; y: number; w: number; h: number };
 export type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
 export type PixelSize = { w: number; h: number };
@@ -14,6 +15,47 @@ export const ZOOM_MIN = 0.1;
 export const ZOOM_MAX = 8;
 /** 按钮 / 快捷键单步倍率。 */
 export const ZOOM_STEP = 1.5;
+
+/**
+ * 3D 相机的共享手感常量：仪表盘立体视图与编辑器 3D 预览都从这里取，
+ * 免得两边各写一份魔法数字、拖起来一个转得快一个转得慢。
+ * 缩放上限相对"整层刚好装进画面"，下限 1（再缩小只会看到户型外的空地）。
+ */
+export const ZOOM3D_MAX = 4;
+/** 平移硬上限（占画面宽/高的比例）。 */
+export const PAN3D_LIMIT = 1.2;
+/** 拖动超过这个像素才算"拖"，否则松手照常当点选。 */
+export const DRAG_SLOP_PX = 6;
+
+/**
+ * 平移上限随缩放走：整层入画（zoom = 1）时不许平移，放大到 zoom 才允许把画面拖到
+ * "户型边缘贴住画布边缘"为止。
+ *
+ * 以前是一个固定的 1.2：放大后拖到一边、再缩回最小，平移量原样留着，户型偏在
+ * 角落里被裁掉一截，而缩放已经到底、退无可退——看起来就是"缩到最小也显示不全"。
+ * 上限 = (入画占比 × zoom − 1) ÷ 2（入画占比 = 内容宽占画布宽的比例）：zoom = 1 时为 0，
+ * 之后每放大一点放开一点。
+ */
+export function clampPan3d(value: number, zoom: number = ZOOM3D_MAX): number {
+  const limit = Math.min(PAN3D_LIMIT, Math.max(0, (CAMERA_FIT_SPAN * zoom - 1) / 2));
+  const clamped = Math.min(limit, Math.max(-limit, value));
+  // 夹到 0 时统一返回 +0（Math.max(-0, -0) 会得到 -0）
+  return clamped === 0 ? 0 : clamped;
+}
+export const clampZoom3d = (value: number): number => Math.min(ZOOM3D_MAX, Math.max(1, value));
+
+/**
+ * 双指捏合的增量倍率。
+ *
+ * 手势天然给的是「相对起点的总比例」：startZoom × dist/startDist 是这一刻的目标 zoom；
+ * 而 zoom3dAt / zoomAt 收的是「相对当前值的倍率」。直接把目标值当倍率传进去，
+ * 第二帧起会指数累积（1 → 1.1 → 1.32 → 1.72…），起始 zoom 不是 1 时第一帧就爆表。
+ * 这里显式换算一次，仪表盘与编辑器 3D 预览共用，免得两侧各错各的。
+ */
+export function pinchZoomFactor(startZoom: number, currentZoom: number, startDist: number, dist: number): number {
+  const target = startZoom * (dist / Math.max(1, startDist));
+  return currentZoom > 0 ? target / currentZoom : 1;
+}
 /** 适配视图四周留白（米）。 */
 export const FIT_PADDING_M = 0.5;
 /** 无任何内容时的默认世界范围。 */

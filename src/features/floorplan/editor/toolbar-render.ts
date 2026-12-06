@@ -1,14 +1,8 @@
-// 编辑器顶部工具条：工具切换、闭合房间、家具类型、撤销。
+// 编辑器顶部工具条：工具切换、闭合房间、当前家具类型、撤销。
 // 纯模板，状态与回调都由面板传入。
 import { html, nothing, type TemplateResult } from "lit";
 
-import {
-  furnitureCategory,
-  furnitureLibrary,
-  isLightKey,
-  LIGHT_CATALOG,
-  similarFurniture
-} from "../../../domain/floorplan/catalog";
+import { furnitureCategory, isLightKey, similarFurniture } from "../../../domain/floorplan/catalog";
 import type { Tool } from "./types";
 
 /** 工具快捷键和 Figma / excalidraw 一致：V 选择、R 矩形/房间、D 门、W 窗、F 家具。 */
@@ -23,13 +17,11 @@ const TOOLS: Array<{ key: Tool; label: string; hotkey: string }> = [
 export type ToolbarState = {
   tool: Tool;
   furnitureType: string;
+  /** 当前家具类型的中文名：显示在「当前类型」胶囊上 */
+  furnitureLabel: string;
   canUndo: boolean;
   canRedo: boolean;
   hasFurnitureSelection: boolean;
-  /** 主选中房间名：家具下拉按它推荐分组；null 不推荐 */
-  roomName: string | null;
-  /** 只显示推荐分组（按房间类型过滤）；房间认不出时恒为 false */
-  onlyRecommended: boolean;
   /** 是否开了 3D 弹窗（按钮高亮） */
   preview3d: boolean;
 };
@@ -38,50 +30,20 @@ export type ToolbarHandlers = {
   onPickTool: (tool: Tool) => void;
   onFinishRoom: () => void;
   onPickFurnitureType: (type: string) => void;
+  /** 「当前类型」胶囊：点一下跳到素材库搜索框 */
+  onFocusLibrary: () => void;
   onRotateFurniture: () => void;
   onUndo: () => void;
   onRedo: () => void;
-  /** 切换「只看适合这间房的」 */
-  onToggleOnlyRecommended: () => void;
   /** 打开 3D 预览弹窗 */
   onOpen3d: () => void;
 };
 
 /**
- * 家具下拉的主体。
- *
- * 三档形态，按"能帮到多少"递进：
- * 1. 认得出房间 + 只看推荐：只剩 4~7 组（约 40~90 项），这是"按房间过滤"的完整形态；
- * 2. 认得出房间 + 看全部：推荐组在前（每组建 optgroup 带「适合」前缀），其余按装修动线在后，
- *    每组只出现一次——早先是推荐组和全量组各渲染一遍，同一套床具在 300 项里出现两次；
- * 3. 认不出房间：纯全量，和以前一样，不假装知道这间房是干什么的。
- */
-function renderFurnitureOptions(state: ToolbarState): TemplateResult {
-  const { hint, sections } = furnitureLibrary(state.roomName, { onlyRecommended: state.onlyRecommended });
-  const pick = (key: string) => state.furnitureType === key;
-  return html`
-    ${sections.map(
-      (section) => html`<optgroup label=${section.recommended ? `适合 · ${section.label}` : section.label}>
-        ${section.items.map(
-          (item) => html`<option value=${item.key} ?selected=${pick(item.key)}>${item.label}</option>`
-        )}
-      </optgroup>`
-    )}
-    ${hint && state.onlyRecommended
-      ? nothing
-      : html`<optgroup label="灯具">
-          ${LIGHT_CATALOG.map(
-            (item) => html`<option value=${item.key} ?selected=${pick(item.key)}>${item.label}</option>`
-          )}
-        </optgroup>`}
-  `;
-}
-
-/**
  * 同尺寸家族胶囊：当前类型同组 ±20% 尺寸的候选，一点就换。
  *
  * 只在"用户已经有一个具体类型"时才有意义：
- * 选了床却发现床具里还有榻榻米/沙发床同尺寸，点一下就换，不用回下拉里翻。
+ * 选了床却发现床具里还有榻榻米/沙发床同尺寸，点一下就换，不用回素材库里找。
  */
 function renderSimilarChips(state: ToolbarState, handlers: ToolbarHandlers): TemplateResult {
   if (!furnitureCategory(state.furnitureType) || state.furnitureType === "other") return html``;
@@ -96,23 +58,6 @@ function renderSimilarChips(state: ToolbarState, handlers: ToolbarHandlers): Tem
   </span>`;
 }
 
-/** 「只看适合」开关：房间认不出时不渲染，避免一个按不动的按钮。 */
-function renderRoomFilter(state: ToolbarState, handlers: ToolbarHandlers): TemplateResult {
-  const { hint, sections } = furnitureLibrary(state.roomName, { onlyRecommended: state.onlyRecommended });
-  if (!hint) return html``;
-  const total = sections.reduce((sum, section) => sum + section.items.length, 0);
-  return html`<button
-    class=${state.onlyRecommended ? "active" : ""}
-    title=${state.onlyRecommended
-      ? `正在只看「${hint.label}」常用的 ${total} 项，点一下看全部品类`
-      : `只看「${hint.label}」常用的品类（房间已识别为${hint.label}）`}
-    @click=${() => handlers.onToggleOnlyRecommended()}
-  >
-    <ha-icon icon=${state.onlyRecommended ? "mdi:filter-variant" : "mdi:filter-variant-minus"}></ha-icon>
-    只看适合<span class="filter-room">${hint.label}</span>
-  </button>`;
-}
-
 export function renderToolbar(state: ToolbarState, handlers: ToolbarHandlers): TemplateResult {
   return html`
     ${TOOLS.map(
@@ -125,14 +70,9 @@ export function renderToolbar(state: ToolbarState, handlers: ToolbarHandlers): T
     ${state.tool === "room" ? html`<button class="primary" title="Enter" @click=${() => handlers.onFinishRoom()}>闭合房间 <kbd>⏎</kbd></button>` : nothing}
     ${state.tool === "furniture"
       ? html`
-          <select
-            .value=${state.furnitureType}
-            title="选择要放置的家具类型"
-            @change=${(event: Event) => handlers.onPickFurnitureType((event.target as HTMLSelectElement).value)}
-          >
-            ${renderFurnitureOptions(state)}
-          </select>
-          ${renderRoomFilter(state, handlers)}
+          <button class="current-type" title="当前要放置的类型：点一下去素材库搜索、换类型" @click=${() => handlers.onFocusLibrary()}>
+            <ha-icon icon="mdi:shape-outline"></ha-icon>${state.furnitureLabel}
+          </button>
           ${state.hasFurnitureSelection
             ? html`<button @click=${() => handlers.onRotateFurniture()}>旋转选中 +15°</button>`
             : nothing}

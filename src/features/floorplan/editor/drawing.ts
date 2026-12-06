@@ -8,8 +8,26 @@
  */
 
 import { FloorplanDocDoor, FloorplanDocFloor, FloorplanDocFurniture, FloorplanDocument, FloorplanDocRoom, FloorplanDocWindow, FloorplanPoint } from "../../../domain/floorplan/types";
-import { FURNITURE_CATALOG, isLightKey } from "../../../domain/floorplan/catalog";
+import { FURNITURE_CATALOG, fixtureFootprint, isLightKey } from "../../../domain/floorplan/catalog";
 import { SNAP_TOLERANCE_M } from "../../../domain/floorplan/layer";
+import { clampFurnitureBaseHeight, clampFurnitureHeight } from "../../../domain/floorplan/parse";
+import {
+  CEILING_HEIGHT_DEFAULT_M,
+  CEILING_HEIGHT_MAX_M,
+  CEILING_HEIGHT_MIN_M,
+  type DoorState,
+  type FurnitureStyle,
+  type OpeningMaterial,
+  type RoomFloorStyle,
+  type RoomWallStyle,
+  parseDoorState,
+  parseFurnitureStyle,
+  parseHexColor,
+  parseOpeningMaterial,
+  parseRoomFloorStyle,
+  parseRoomWallStyle,
+  parseWindowFrameMaterial
+} from "../../../domain/floorplan/appearance";
 
 const r3 = (n: number): number => Math.round(n * 1000) / 1000;
 
@@ -479,7 +497,7 @@ export function addFixtureFurniture(
     type,
     at: [at[0], at[1]],
     rotation: 0,
-    size: [...(FURNITURE_DEFAULT_SIZES[type] || FURNITURE_DEFAULT_SIZES.other)] as [number, number],
+    size: fixtureFootprint({ type, light: isLightKey(type) ? type : null }),
     ...(typeof entity === "string" && entity.length > 0 ? { entity } : {}),
     // 家具 key 本身就是灯具键时自动补 light，省得用户放个吸顶灯还要再选一次类型
     ...(isLightKey(type) ? { light: type } : {})
@@ -545,17 +563,24 @@ export function nearestEdge(polygon: FloorplanPoint[], point: FloorplanPoint, to
 // 门窗属性编辑、家具缩放、标注字号
 // ---------------------------------------------------------------------------
 
-/** 门窗共同的可编辑属性（name/labelScale/entity 是两者共有的）。 */
+/**
+ * 门窗共同的可编辑属性（name/labelScale/entity 是两者共有的）。
+ * 外观三项：`state` 只对门有意义（窗会忽略）；`color` 传 null 表示恢复默认。
+ */
 export type FixturePatch = {
   name?: string;
   width?: number;
-  height?: number;
-  sill?: number;
+  /** 门高 / 窗高 / 窗台高：null = 清掉覆盖、回到默认值 */
+  height?: number | null;
+  sill?: number | null;
   kind?: string;
   hinge?: "start" | "end";
   swing?: "in" | "out";
   labelScale?: number;
   entity?: string;
+  state?: DoorState;
+  material?: OpeningMaterial;
+  color?: string | null;
 };
 
 /** 文字类字段：空串表示"清除这个键"，不留空字符串在文档里。 */
@@ -594,15 +619,22 @@ export function updateDoor(doc: FloorplanDocument, floorId: string, id: string, 
     if (door.id !== id) return door;
     const name = optionalText(patch.name);
     const entity = optionalText(patch.entity);
+    const state = patch.state === undefined ? undefined : parseDoorState(patch.state);
+    const material = patch.material === undefined ? undefined : parseOpeningMaterial(patch.material);
+    const color = patch.color === null ? null : patch.color === undefined ? undefined : parseHexColor(patch.color);
     const merged: FloorplanDocDoor = {
       ...door,
       ...(patch.width !== undefined && Number.isFinite(patch.width)
         ? { width: r3(clamp(patch.width, MIN_DOOR_WIDTH_M, MAX_DOOR_WIDTH_M)) }
         : {}),
-      ...(patch.height !== undefined && Number.isFinite(patch.height) ? { height: r3(clamp(patch.height, 1.6, 3)) } : {}),
+      ...(patch.height !== undefined && patch.height !== null && Number.isFinite(patch.height)
+        ? { height: r3(clamp(patch.height, 1.6, 3)) }
+        : {}),
       ...(patch.kind !== undefined ? { kind: patch.kind as FloorplanDocDoor["kind"] } : {}),
       ...(patch.hinge !== undefined ? { hinge: patch.hinge } : {}),
       ...(patch.swing !== undefined ? { swing: patch.swing } : {}),
+      ...(state !== undefined ? { state } : {}),
+      ...(material !== undefined ? { material } : {}),
       ...(patch.labelScale !== undefined && Number.isFinite(patch.labelScale)
         ? { labelScale: r3(clamp(patch.labelScale, 0.5, 2.5)) }
         : {})
@@ -611,6 +643,9 @@ export function updateDoor(doc: FloorplanDocument, floorId: string, id: string, 
     else if (typeof name === "string") merged.name = name;
     if (entity === null) delete merged.entity;
     else if (typeof entity === "string") merged.entity = entity;
+    if (color === null) delete merged.color;
+    else if (color) merged.color = color;
+    if (patch.height === null) delete merged.height;
     return dropUndefined(merged);
   });
   return [withFloor(doc, next)];
@@ -625,14 +660,22 @@ export function updateWindow(doc: FloorplanDocument, floorId: string, id: string
     if (win.id !== id) return win;
     const name = optionalText(patch.name);
     const entity = optionalText(patch.entity);
+    // 窗框没有玻璃这个选项：材质只认烤漆 / 木质 / 金属
+    const material = patch.material === undefined ? undefined : parseWindowFrameMaterial(patch.material);
+    const color = patch.color === null ? null : patch.color === undefined ? undefined : parseHexColor(patch.color);
     const merged: FloorplanDocWindow = {
       ...win,
       ...(patch.width !== undefined && Number.isFinite(patch.width)
         ? { width: r3(clamp(patch.width, MIN_WINDOW_WIDTH_M, MAX_WINDOW_WIDTH_M)) }
         : {}),
-      ...(patch.height !== undefined && Number.isFinite(patch.height) ? { height: r3(clamp(patch.height, 0.3, 3)) } : {}),
-      ...(patch.sill !== undefined && Number.isFinite(patch.sill) ? { sill: r3(clamp(patch.sill, 0, 2.2)) } : {}),
+      ...(patch.height !== undefined && patch.height !== null && Number.isFinite(patch.height)
+        ? { height: r3(clamp(patch.height, 0.3, 3)) }
+        : {}),
+      ...(patch.sill !== undefined && patch.sill !== null && Number.isFinite(patch.sill)
+        ? { sill: r3(clamp(patch.sill, 0, 2.2)) }
+        : {}),
       ...(patch.kind !== undefined ? { kind: patch.kind as FloorplanDocWindow["kind"] } : {}),
+      ...(material !== undefined ? { material } : {}),
       ...(patch.labelScale !== undefined && Number.isFinite(patch.labelScale)
         ? { labelScale: r3(clamp(patch.labelScale, 0.5, 2.5)) }
         : {})
@@ -641,9 +684,170 @@ export function updateWindow(doc: FloorplanDocument, floorId: string, id: string
     else if (typeof name === "string") merged.name = name;
     if (entity === null) delete merged.entity;
     else if (typeof entity === "string") merged.entity = entity;
+    if (color === null) delete merged.color;
+    else if (color) merged.color = color;
+    if (patch.height === null) delete merged.height;
+    if (patch.sill === null) delete merged.sill;
     return dropUndefined(merged);
   });
   return [withFloor(doc, next)];
+}
+
+// ---------------------------------------------------------------------------
+// 外观：家具分部件样式、房间地板与墙面、层高
+// ---------------------------------------------------------------------------
+
+/**
+ * 改一件家具的外观（逐材质槽的颜色 / 材质）。
+ *
+ * 整件替换而不是逐槽合并：侧栏每次提交的都是完整的一份，合并反而会让「恢复默认」删不掉槽位。
+ * `style` 为 null、空对象或全是坏值时清掉外观，回到目录默认。
+ */
+export function updateFurnitureStyle(
+  doc: FloorplanDocument,
+  floorId: string,
+  id: string,
+  style: FurnitureStyle | null
+): [FloorplanDocument] {
+  const floor = doc.floors.find((candidate) => candidate.id === floorId);
+  if (!floor) return [doc];
+  const next = cloneFloor(doc, floorId)!;
+  const cleaned = parseFurnitureStyle(style);
+  next.furniture = (next.furniture || []).map((item) => {
+    if (item.id !== id) return item;
+    const merged: FloorplanDocFurniture = { ...item };
+    if (cleaned) merged.style = cleaned;
+    else delete merged.style;
+    return merged;
+  });
+  return [withFloor(doc, next)];
+}
+
+/** 家具高度覆盖的改动：`null` = 清除覆盖（跟随类型默认），缺省的键不动。 */
+export type FurnitureHeightPatch = {
+  baseHeightM?: number | null;
+  heightM?: number | null;
+};
+
+/**
+ * 改一件家具的离地高度 / 自身高度覆盖（随文档保存）。
+ * 数值按解析层同一套范围夹紧（baseHeightM 0–4.5、heightM 0.02–4.5），传 null 清掉覆盖；
+ * 两个键都清掉时等于回到"跟随类型默认"。
+ */
+export function updateFurnitureHeight(
+  doc: FloorplanDocument,
+  floorId: string,
+  id: string,
+  patch: FurnitureHeightPatch
+): [FloorplanDocument] {
+  const floor = doc.floors.find((candidate) => candidate.id === floorId);
+  if (!floor) return [doc];
+  const target = (floor.furniture ?? []).find((item) => item.id === id);
+  // 没这件家具（或两个键都没给）：文档原样返回，别往撤销栈里推一张一样的快照
+  if (!target || (!("baseHeightM" in patch) && !("heightM" in patch))) return [doc];
+  const next = cloneFloor(doc, floorId)!;
+  next.furniture = (next.furniture || []).map((item) => {
+    if (item.id !== id) return item;
+    const merged: FloorplanDocFurniture = { ...item };
+    if ("baseHeightM" in patch) {
+      const value = patch.baseHeightM === null ? null : clampFurnitureBaseHeight(patch.baseHeightM ?? NaN);
+      if (value === null) delete merged.baseHeightM;
+      else merged.baseHeightM = value;
+    }
+    if ("heightM" in patch) {
+      const value = patch.heightM === null ? null : clampFurnitureHeight(patch.heightM ?? NaN);
+      if (value === null) delete merged.heightM;
+      else merged.heightM = value;
+    }
+    return merged;
+  });
+  return [withFloor(doc, next)];
+}
+
+/** 房间外观补丁：地板与墙面各管各的，传 null 表示恢复默认；未传的不动。 */
+export type RoomStylePatch = { floor?: RoomFloorStyle | null; wall?: RoomWallStyle | null };
+
+/**
+ * 改一间房的地板 / 墙面样式。
+ *
+ * 只动了传进来的那一项：调地板颜色不该把已经配好的墙面冲掉。
+ */
+export function updateRoomStyle(doc: FloorplanDocument, roomId: string, patch: RoomStylePatch): [FloorplanDocument] {
+  const floor = doc.floors.find((candidate) => candidate.rooms.some((room) => room.id === roomId));
+  if (!floor) return [doc];
+  const next = cloneFloor(doc, floor.id)!;
+  next.rooms = next.rooms.map((room) => {
+    if (room.id !== roomId) return room;
+    const merged: FloorplanDocRoom = { ...room };
+    if (patch.floor !== undefined) {
+      const cleaned = parseRoomFloorStyle(patch.floor);
+      if (cleaned) merged.floor = cleaned;
+      else delete merged.floor;
+    }
+    if (patch.wall !== undefined) {
+      const cleaned = parseRoomWallStyle(patch.wall);
+      if (cleaned) merged.wall = cleaned;
+      else delete merged.wall;
+    }
+    return merged;
+  });
+  return [withFloor(doc, next)];
+}
+
+/**
+ * 把一间房的地板与墙面样式套到整个户型的所有房间（含其它楼层）。
+ *
+ * 家装里全屋同一种地板、同一桶墙漆是常态，一间间点过去太啰嗦。
+ * 户外区域不参与：它们的"墙面"是栏杆，地板多半也不是室内材质。
+ * 返回 `[新文档, 改动的房间数]`；样板间自己不计入。
+ */
+export function applyRoomStyleToAll(doc: FloorplanDocument, roomId: string): [FloorplanDocument, number] {
+  let sample: { floor?: RoomFloorStyle; wall?: RoomWallStyle } | null = null;
+  for (const floor of doc.floors) {
+    const room = floor.rooms.find((candidate) => candidate.id === roomId);
+    if (room) {
+      sample = room;
+      break;
+    }
+  }
+  if (!sample) return [doc, 0];
+  let changed = 0;
+  const floors = doc.floors.map((floor) => ({
+    ...floor,
+    rooms: floor.rooms.map((room) => {
+      if (room.id === roomId || room.outdoor) return room;
+      const sameFloor = JSON.stringify(room.floor ?? null) === JSON.stringify(sample!.floor ?? null);
+      const sameWall = JSON.stringify(room.wall ?? null) === JSON.stringify(sample!.wall ?? null);
+      if (sameFloor && sameWall) return room;
+      changed += 1;
+      const merged: FloorplanDocRoom = { ...room };
+      if (sample!.floor) merged.floor = { ...sample!.floor };
+      else delete merged.floor;
+      if (sample!.wall) merged.wall = { ...sample!.wall };
+      else delete merged.wall;
+      return merged;
+    })
+  }));
+  return changed === 0 ? [doc, 0] : [{ ...doc, floors }, changed];
+}
+
+/** 设置某一层的层高（米）；超出合理区间的输入夹回去。 */
+export function setFloorCeilingHeight(doc: FloorplanDocument, floorId: string, height: number): [FloorplanDocument] {
+  if (!Number.isFinite(height)) return [doc];
+  const next = r3(clamp(height, CEILING_HEIGHT_MIN_M, CEILING_HEIGHT_MAX_M));
+  return [
+    {
+      ...doc,
+      floors: doc.floors.map((floor) => {
+        if (floor.id !== floorId) return floor;
+        const merged: FloorplanDocFloor = { ...floor };
+        // 等于默认值时不落键：文档里只留用户真正改过的东西
+        if (Math.abs(next - CEILING_HEIGHT_DEFAULT_M) < 1e-9) delete merged.ceilingHeight;
+        else merged.ceilingHeight = next;
+        return merged;
+      })
+    }
+  ];
 }
 
 /** 家具最小外形（米）：比这小就只剩一个抓不住的点。 */

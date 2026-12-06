@@ -1,6 +1,11 @@
 import { html, type TemplateResult } from "lit";
 
-import { PROFILE_OPTIONS, VIEW_OPTIONS, normalizeConfig } from "../config";
+import {
+  FOLLOW_USER_THEME,
+  PROFILE_OPTIONS,
+  VIEW_OPTIONS,
+  normalizeConfig
+} from "../config";
 import { localize, type TranslationKey } from "../../../shared/i18n/index";
 import type { DashboardProfile, HomeAssistant, YeelightDashboardConfig } from "../../../types";
 
@@ -45,7 +50,7 @@ function renderProfilePreset(
         <span>${localize(hass, `editor.strategy.profile_hint.${profile}` as TranslationKey)}</span>
       </span>
       <span class="profile-preset-facts">
-        ${renderFact(hass, "editor.strategy.profile_fact_theme", preview.theme)}
+        ${renderFact(hass, "editor.strategy.profile_fact_theme", themeLabel(hass, preview.theme))}
         ${renderFact(hass, "editor.strategy.profile_fact_scope", localize(hass, `editor.strategy.scope.${preview.scope}` as TranslationKey))}
         ${renderFact(hass, "editor.strategy.profile_fact_layout", localize(hass, `editor.strategy.layout.${preview.layout_mode}` as TranslationKey))}
         ${renderFact(hass, "editor.strategy.profile_fact_views", viewSummary(hass, preview))}
@@ -71,4 +76,9 @@ function viewSummary(hass: HomeAssistant | undefined, config: YeelightDashboardC
   const visible = views.slice(0, 3).join(" / ");
   const extra = views.length - 3;
   return extra > 0 ? localize(hass, "editor.strategy.profile_views_more", { views: visible, count: extra }) : visible;
+}
+
+/** 主题在界面上的叫法：「跟随用户主题」不是一个真实主题名，是一句给用户看的话。 */
+export function themeLabel(hass: HomeAssistant | undefined, theme: string): string {
+  return theme === FOLLOW_USER_THEME ? localize(hass, "editor.strategy.theme_follow_user") : theme;
 }

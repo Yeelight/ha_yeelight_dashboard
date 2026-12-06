@@ -33,4 +33,7 @@ export const ZH_METRIC: Record<keyof typeof EN_METRIC, string> = {
   "metric.unknown":                    "未知",
   "metric.updates":                    "更新",
   "metric.weather":                    "天气",
+  "metric.scripts":         "脚本",
+  "metric.automations":     "自动化",
+  "metric.buttons":         "按钮",
 } as const;

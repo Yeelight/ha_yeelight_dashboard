@@ -102,15 +102,31 @@ function curtainMotorModel({ width, height, depth }: ModelSize): Part[] {
   return parts;
 }
 
-/** 窗帘轨道：细长条。 */
+/**
+ * 窗帘轨道：细长条 + 两端堵头，轨下挂一道帘幔。
+ * 帘幔是示意高度（不画到地，免得在剖切视图里穿过地板），开合时横向收向两端——
+ * 轨道本身没有"开合"可看，拖了滑杆立体图里得有东西动。
+ */
 function curtainTrackModel({ width, height, depth }: ModelSize): Part[] {
   // 轨道主体 + 两端堵头：单根盒子在 3D 里就是一条塑料条，堵头让它读成"轨道"
   const cap = 0.03;
-  return [
+  const parts: Part[] = [
     { geometry: box(width, height * 0.7, depth * 0.8), position: [0, height / 2, 0], slot: "body" },
     { geometry: box(cap, height, depth), position: [-width / 2 + cap / 2, height / 2, 0], slot: "accent" },
     { geometry: box(cap, height, depth), position: [width / 2 - cap / 2, height / 2, 0], slot: "accent" }
   ];
+  const folds = 6;
+  const foldW = width / folds;
+  const drapeH = 0.32;
+  for (let index = 0; index < folds; index += 1) {
+    parts.push({
+      geometry: box(foldW * 0.92, drapeH, depth * 0.5),
+      position: [-width / 2 + foldW / 2 + index * foldW, -drapeH / 2, 0],
+      slot: "soft",
+      cloth: { axis: "x", origin: [index < folds / 2 ? -width / 2 : width / 2, 0, 0] }
+    });
+  }
+  return parts;
 }
 
 /** 门锁：锁体条 + 把手 + 键盘面。 */
@@ -327,7 +343,7 @@ function projectorModel({ width, depth, height }: ModelSize): Part[] {
   return parts;
 }
 
-/** 窗帘：波褶的垂布。 */
+/** 窗帘：波褶的垂布（对开：左半收向左端、右半收向右端）+ 窗帘盒。 */
 function curtainModel({ width, height, depth }: ModelSize): Part[] {
   const parts: Part[] = [];
   const folds = 6;
@@ -335,7 +351,12 @@ function curtainModel({ width, height, depth }: ModelSize): Part[] {
   for (let index = 0; index < folds; index += 1) {
     const x = -width / 2 + foldW / 2 + index * foldW;
     const bulge = depth * (index % 2 === 0 ? 0.9 : 0.6);
-    parts.push({ geometry: box(foldW * 0.92, height, bulge), position: [x, height / 2, 0], slot: "soft" });
+    parts.push({
+      geometry: box(foldW * 0.92, height, bulge),
+      position: [x, height / 2, 0],
+      slot: "soft",
+      cloth: { axis: "x", origin: [index < folds / 2 ? -width / 2 : width / 2, 0, 0] }
+    });
   }
   // 窗帘盒
   parts.push({ geometry: box(width + 0.08, height * 0.06, depth * 1.3), position: [0, height, 0], slot: "body" });

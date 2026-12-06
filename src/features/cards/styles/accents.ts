@@ -5,6 +5,7 @@ import { css } from "lit";
  *
  * 早期叫 product-polish（"打磨"是过程词，不是职责），
  * 实际承担的是「让各板细节语气一致」这件事，改名 accents 更说明它是什么。
+ * 强调色只有琥珀一个来源（--yd-accent-ink / --yd-accent-soft）；ok / warn 用语义色。
  */
 export const dashboardCardAccentStyles = css`
   .device-feature ha-icon,
@@ -16,24 +17,25 @@ export const dashboardCardAccentStyles = css`
   .presence-summary ha-icon,
   .health-hero ha-icon,
   .health-group ha-icon {
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
   }
 
   .device-feature small {
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .device-feature strong {
-    color: var(--primary-text-color, #212121);
-    font-size: 18px;
-    line-height: 1.15;
+    color: var(--yd-text);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
   }
 
   .device-feature em {
-    color: var(--secondary-text-color, #727272);
-    font-size: 13px;
+    color: var(--yd-text-muted);
+    font-size: 14px;
     font-style: normal;
   }
 
@@ -41,15 +43,12 @@ export const dashboardCardAccentStyles = css`
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: stretch;
-    gap: 10px;
+    gap: 12px;
     min-height: 96px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 12%, transparent), transparent 70%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
   }
 
-  .device-feature.muted {
-    opacity: 0.7;
+  .device-feature.muted ha-icon {
+    color: var(--yd-icon-unavailable);
   }
 
   .device-feature-main {
@@ -62,32 +61,27 @@ export const dashboardCardAccentStyles = css`
     padding: 0;
     color: inherit;
     background: transparent;
+    font: inherit;
     text-align: left;
     cursor: pointer;
   }
 
+  .device-feature-main > ha-icon {
+    color: var(--yd-accent-ink);
+  }
+
   .device-feature-main > span {
     display: grid;
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
   }
 
   .device-feature-action {
     align-self: center;
-    min-height: 40px;
-    border: 1px solid color-mix(in srgb, var(--yd-accent) 25%, var(--yd-border));
-    border-radius: 8px;
-    padding: 0 12px;
-    color: var(--yd-accent);
-    background: color-mix(in srgb, var(--yd-accent) 9%, transparent);
-    font: inherit;
-    font-weight: 650;
     white-space: nowrap;
-    cursor: pointer;
   }
 
   .device-lanes,
-  .routine-type-chips,
   .environment-zones,
   .health-groups {
     display: grid;
@@ -95,15 +89,42 @@ export const dashboardCardAccentStyles = css`
     gap: 8px;
   }
 
-  .routine-type-chips,
   .environment-zones,
   .health-groups {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
-  .device-lane,
+  /* 类型小计是入口不是数据块：做成一行胶囊，不和下面的场景抢高度。 */
+  .routine-type-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
   .routine-type-chips button,
-  .routine-type-chips span,
+  .routine-type-chips span {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 999px;
+    color: var(--yd-text);
+    background: var(--yd-surface-muted);
+    font: inherit;
+    text-align: left;
+  }
+
+  .routine-type-chips button {
+    cursor: pointer;
+  }
+
+  .routine-type-chips button:hover {
+    background: var(--yd-surface-hover);
+  }
+
+  .device-lane,
   .environment-zones button,
   .environment-zone,
   .health-group {
@@ -113,107 +134,109 @@ export const dashboardCardAccentStyles = css`
     gap: 4px;
     min-width: 0;
     min-height: 72px;
-    background: color-mix(in srgb, var(--yd-surface-muted) 86%, transparent);
   }
 
-  .device-lane strong,
-  .routine-type-chips button strong,
   .routine-type-chips strong,
+  .device-lane strong,
   .environment-zones button strong,
   .environment-zone strong,
   .health-group strong {
-    color: var(--primary-text-color, #212121);
+    color: var(--yd-text);
     font-size: 20px;
-    line-height: 1;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
   }
 
-  .device-lane span,
-  .routine-type-chips button small,
+  .routine-type-chips strong {
+    font-size: 16px;
+  }
+
   .routine-type-chips small,
+  .device-lane span,
   .environment-zones button span,
   .environment-zone span,
   .health-group small,
   .health-group em {
     min-width: 0;
     overflow: hidden;
-    color: var(--secondary-text-color, #727272);
+    color: var(--yd-text-muted);
     font-size: 12px;
     font-style: normal;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .routine-type-chips button:hover {
+    background: var(--yd-surface-hover);
+  }
+
+  .routine-type-chips button strong {
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .routine-type-chips button small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .device-lane.hot ha-icon {
-    color: var(--yl-warm, #f5a623);
+    color: var(--yd-accent-ink);
   }
 
   .device-lane.ok ha-icon,
   .health-hero.ok ha-icon,
   .health-group.ok ha-icon {
-    color: var(--success-color, #0f9d58);
+    color: var(--yd-ok);
   }
 
   .device-lane.warn ha-icon,
   .health-hero.warn ha-icon,
   .health-group.warn ha-icon {
-    color: var(--warning-color, #f29900);
+    color: var(--yd-warn);
   }
 
-  .routine-hero-action.domain-scene {
-    --yd-routine-tone: var(--yd-accent);
+  .routine-feature-main ha-icon {
+    color: var(--yd-accent-ink);
   }
 
-  .routine-hero-action.domain-script {
-    --yd-routine-tone: #5e7ce2;
-  }
-
-  .routine-hero-action.domain-automation {
-    --yd-routine-tone: #00a37a;
-  }
-
-  .routine-hero-action.domain-button,
-  .routine-hero-action.domain-schedule {
-    --yd-routine-tone: var(--primary-color, #1976d2);
-  }
-
-  .routine-hero-action {
-    border-color: color-mix(in srgb, var(--yd-routine-tone, var(--yd-accent)) 24%, var(--yd-border));
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-routine-tone, var(--yd-accent)) 13%, transparent), transparent 68%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
-  }
-
-  .routine-feature-main ha-icon,
   .routine-feature-main span {
-    color: var(--yd-routine-tone, var(--yd-accent));
+    color: var(--yd-accent-ink);
+    font-size: 12px;
+    font-weight: 600;
   }
 
-  .routine-feature-action {
-    color: var(--yd-routine-tone, var(--yd-accent));
-    border-color: color-mix(in srgb, var(--yd-routine-tone, var(--yd-accent)) 26%, var(--yd-border));
-    background: color-mix(in srgb, var(--yd-routine-tone, var(--yd-accent)) 10%, transparent);
-    font-weight: 650;
+  .routine-disabled ha-icon {
+    color: var(--yd-icon-unavailable);
   }
 
-  .routine-disabled {
-    opacity: 0.76;
-  }
-
-  .routine-type-chips button,
   .environment-zones button {
     color: inherit;
     font: inherit;
     text-align: left;
+    cursor: pointer;
+    transition: background 120ms ease;
   }
 
-  .routine-type-chips span.active,
+  .environment-zones button:hover {
+    background: var(--yd-surface-hover);
+  }
+
+  /* 选中态走 accent：浅琥珀底 + 一圈选中环（环和卡面 ≥ 3:1，一眼看得出选的是哪个）。 */
   .routine-type-chips button.active,
   .environment-zones button.active,
   .environment-zone.active {
-    border-color: color-mix(in srgb, var(--yd-accent) 28%, var(--yd-border));
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 7%, transparent), transparent 70%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
+    color: var(--yd-primary-text);
+    background: var(--yd-accent-soft);
+    box-shadow: inset 0 0 0 1.5px var(--yd-selected-ring);
+  }
+
+  .routine-type-chips button.active strong {
+    color: var(--yd-primary-text);
   }
 
   .device-feature strong,
@@ -233,34 +256,24 @@ export const dashboardCardAccentStyles = css`
     align-items: center;
     gap: 12px;
     min-height: 84px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 10%, transparent), transparent 70%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
-  }
-
-  .health-hero.warn {
-    --yd-accent: var(--warning-color, #f29900);
-  }
-
-  .health-hero.ok {
-    --yd-accent: var(--success-color, #0f9d58);
   }
 
   .health-hero span {
     display: grid;
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
   }
 
   .health-hero strong {
-    color: var(--primary-text-color, #212121);
-    font-size: 18px;
-    line-height: 1.15;
+    color: var(--yd-text);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
   }
 
   .health-hero small {
-    color: var(--secondary-text-color, #727272);
-    font-size: 13px;
+    color: var(--yd-text-muted);
+    font-size: 14px;
   }
 
   .health-group {
@@ -284,28 +297,30 @@ export const dashboardCardAccentStyles = css`
       "icon value"
       "icon label";
     align-items: center;
-    gap: 2px 8px;
+    gap: 4px 12px;
     min-width: 0;
     min-height: 60px;
-    padding: 9px;
-    border: 1px solid var(--yd-border);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--yd-surface-muted) 86%, transparent);
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--yd-surface-muted);
   }
 
   .media-context ha-icon,
   .security-groups ha-icon,
   .presence-summary ha-icon {
     grid-area: icon;
+    color: var(--yd-accent-ink);
   }
 
   .media-context strong,
   .security-groups strong,
   .presence-summary strong {
     grid-area: value;
-    color: var(--primary-text-color, #212121);
-    font-size: 18px;
-    line-height: 1.05;
+    color: var(--yd-text);
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
   }
 
   .media-context small,
@@ -314,7 +329,7 @@ export const dashboardCardAccentStyles = css`
     grid-area: label;
     min-width: 0;
     overflow: hidden;
-    color: var(--secondary-text-color, #727272);
+    color: var(--yd-text-muted);
     font-size: 12px;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -322,12 +337,12 @@ export const dashboardCardAccentStyles = css`
 
   .security-groups .warn ha-icon,
   .presence-summary .warn ha-icon {
-    color: var(--warning-color, #f29900);
+    color: var(--yd-warn);
   }
 
   .security-groups .ok ha-icon,
   .presence-summary .ok ha-icon {
-    color: var(--success-color, #0f9d58);
+    color: var(--yd-ok);
   }
 
   .media-art {
@@ -344,7 +359,7 @@ export const dashboardCardAccentStyles = css`
   }
 
   .media-art.has-image {
-    background: color-mix(in srgb, var(--yd-accent) 6%, #000);
+    background: #000;
   }
 
   .camera-preview {
@@ -363,20 +378,21 @@ export const dashboardCardAccentStyles = css`
 
   .camera-preview > span {
     position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 10px;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
     display: inline-grid;
     grid-auto-flow: column;
     justify-content: start;
     align-items: center;
-    gap: 5px;
-    max-width: calc(100% - 20px);
-    padding: 5px 8px;
+    gap: 4px;
+    max-width: calc(100% - 24px);
+    padding: 4px 8px;
     border-radius: 999px;
     color: white;
     background: color-mix(in srgb, black 52%, transparent);
     font-size: 12px;
+    line-height: 16px;
   }
 
   .camera-preview > span ha-icon {
@@ -391,8 +407,8 @@ export const dashboardCardAccentStyles = css`
     width: 100%;
     min-height: 58px;
     overflow: hidden;
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--yd-accent) 9%, var(--yd-surface-muted));
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--yd-text) 8%, var(--yd-surface-muted));
   }
 
   .camera-thumb-frame ha-icon {
@@ -409,7 +425,6 @@ export const dashboardCardAccentStyles = css`
 
   @container (max-width: 420px) {
     .device-lanes,
-    .routine-type-chips,
     .environment-zones,
     .media-context,
     .security-groups,

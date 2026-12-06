@@ -1,168 +1,87 @@
 import { css } from "lit";
 
+import { colorTextTokens, dashboardColorTokens } from "./tokens";
+
 export const dashboardCardBaseStyles = css`
+  /* 颜色令牌在 tokens.ts：看板视图（canvas）和卡片共用同一份。 */
+  ${dashboardColorTokens}
+  ${colorTextTokens}
+
   :host {
     display: block;
     height: 100%;
     container-type: inline-size;
-    font-family: var(--paper-font-body1_-_font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
-    --yd-accent: var(--yl-accent, var(--primary-color, #1976d2));
-    --yd-accent-soft: color-mix(in srgb, var(--yd-accent) 9%, transparent);
-    --yd-surface: var(--yl-surface, var(--ha-card-background, var(--card-background-color, #fff)));
-    --yd-surface-muted: color-mix(in srgb, var(--secondary-background-color, #f3f3f3) 74%, var(--yd-surface));
-    --yd-border: color-mix(in srgb, var(--divider-color, rgba(0, 0, 0, 0.12)) 72%, transparent);
-    --yd-shadow: var(--yl-card-shadow, 0 6px 22px rgba(18, 24, 38, 0.075));
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
 
+  /* 影子树里默认是 content-box：写了 width: 100% 的块再加上内边距，就会超出卡片右侧被裁掉
+     （「推荐操作」的执行按钮原来就是被这样切掉的）。统一按 border-box 算尺寸。 */
+  :host,
+  :host *,
+  :host *::before,
+  :host *::after {
+    box-sizing: border-box;
+  }
+
+  /* 一张卡只有 ha-card 这一层边框和阴影；里面全是实色内层面，不再套细线框。 */
   ha-card {
     display: block;
     box-sizing: border-box;
     height: 100%;
     overflow: hidden;
-    background:
-      linear-gradient(180deg, color-mix(in srgb, var(--yd-surface) 96%, white), var(--yd-surface)),
-      var(--yd-surface);
-    color: var(--primary-text-color, #212121);
-    border-radius: var(--yl-radius-card, var(--ha-card-border-radius, 8px));
+    background: var(--yd-surface);
+    color: var(--yd-text);
+    border-radius: var(--yd-radius-card);
     border: 1px solid var(--yd-border);
     box-shadow: var(--yd-shadow);
   }
 
   .card {
+    --yd-card-gap: 12px;
     display: grid;
     grid-template-rows: auto auto minmax(0, 1fr) auto;
-    gap: 13px;
+    gap: var(--yd-card-gap);
     box-sizing: border-box;
     min-width: 0;
     height: 100%;
     min-height: 0;
     overflow: hidden;
-    padding: 15px;
+    padding: 16px;
     position: relative;
-    isolation: isolate;
   }
 
   .card.density-compact {
-    gap: 9px;
+    --yd-card-gap: 8px;
     padding: 12px;
   }
 
   .card.variant-panel {
-    gap: 16px;
-    padding: 18px;
+    --yd-card-gap: 16px;
+    padding: 20px;
   }
 
-  .card::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 4%, transparent), transparent 46%),
-      linear-gradient(180deg, transparent, color-mix(in srgb, var(--yd-surface-muted) 16%, transparent));
+  /* 正文是卡片栅格里的一个整体：里面的“小标题 + 列表”保持自己的节奏，
+     不会再被拆成两行、让小标题那一行被拉伸成一片空白。 */
+  .card-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--yd-card-gap);
+    min-height: 0;
+    /* 负外边距配等量内边距：给内部按钮的焦点环留余量，视觉位置不变 */
+    margin: -4px;
+    padding: 4px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--yd-text-muted) 45%, transparent) transparent;
   }
 
   .card.hero {
-    --yd-accent: var(--yl-warm, #f6a400);
     gap: 16px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 6%, transparent), transparent 44%),
-      linear-gradient(90deg, color-mix(in srgb, var(--secondary-background-color, #f3f3f3) 78%, transparent), transparent);
   }
 
-  .card.light {
-    --yd-accent: var(--yl-warm, #f6a400);
-  }
-
-  .card.status {
-    --yd-accent: #2f7dcd;
-  }
-
-  .card.notice {
-    --yd-accent: var(--warning-color, #f29900);
-  }
-
-  .card.rooms,
-  .card.room {
-    --yd-accent: #20a67a;
-  }
-
-  .card.devices {
-    --yd-accent: #2276d2;
-  }
-
-  .card.routines {
-    --yd-accent: #7a64d6;
-  }
-
-  .card.environment {
-    --yd-accent: #00a1a7;
-  }
-
-  .card.climate {
-    --yd-accent: #0086c9;
-  }
-
-  .card.air {
-    --yd-accent: #00a37a;
-  }
-
-  .card.water {
-    --yd-accent: #0d8bd8;
-  }
-
-  .card.power {
-    --yd-accent: #f29900;
-  }
-
-  .card.energy {
-    --yd-accent: #7cb342;
-  }
-
-  .card.infrastructure {
-    --yd-accent: #5e7ce2;
-  }
-
-  .card.media {
-    --yd-accent: #4b7bec;
-  }
-
-  .card.camera,
-  .card.cameraWall {
-    --yd-accent: #44546a;
-  }
-
-  .card.security {
-    --yd-accent: #d35400;
-  }
-
-  .card.presence {
-    --yd-accent: #0f9d8a;
-  }
-
-  .card.panelActions {
-    --yd-accent: #7a64d6;
-  }
-
-  .card.image {
-    --yd-accent: #2f7dcd;
-  }
-
-  .card.note {
-    --yd-accent: #8a6d3b;
-  }
-
-  .card.health {
-    --yd-accent: var(--success-color, #0f9d58);
-  }
-
-  .card.ecosystem {
-    --yd-accent: #00897b;
-  }
-
-  .header,
-  .entity-row {
+  .header {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
@@ -174,21 +93,18 @@ export const dashboardCardBaseStyles = css`
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
   }
 
   .header-icon {
     display: grid;
     place-items: center;
-    width: 38px;
-    height: 38px;
-    border-radius: 8px;
-    color: var(--yd-accent);
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 18%, transparent), color-mix(in srgb, var(--yd-accent) 6%, transparent)),
-      var(--yd-surface-muted);
-    border: 1px solid color-mix(in srgb, var(--yd-accent) 22%, transparent);
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    color: var(--yd-accent-ink);
+    background: var(--yd-accent-soft);
   }
 
   .title,
@@ -200,22 +116,22 @@ export const dashboardCardBaseStyles = css`
   }
 
   .title {
+    color: var(--yd-text);
     font-size: 16px;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.25;
   }
 
   .variant-panel .title {
-    font-size: 18px;
+    font-size: 20px;
   }
 
   .subtitle,
-  .metric span,
-  .metric small,
   .entity-text span,
   .empty {
-    color: var(--secondary-text-color, #727272);
-    font-size: 13px;
+    color: var(--yd-text-muted);
+    font-size: 14px;
+    line-height: 20px;
   }
 
   .metrics {
@@ -224,17 +140,30 @@ export const dashboardCardBaseStyles = css`
     gap: 8px;
   }
 
+  .metrics.count-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .metrics.count-4 {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
+  /* 只有一个指标时数字和名称并排，不占满一格留两格空白。 */
+  .metrics.count-1 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metrics.count-1 .metric {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  /* 内层块：实色内层面、无边框、10px 圆角（胶囊类各自改成 999px）。 */
   .metric,
-  .entity-row,
-  .device-row,
   .device-feature,
   .device-lane,
-  .routine-type-chips button,
-  .routine-type-chips span,
   .environment-zones button,
   .environment-zone,
   .health-hero,
@@ -242,47 +171,40 @@ export const dashboardCardBaseStyles = css`
   .area-card,
   .area-pill,
   .entity-tile,
-  .action-tile,
-    .routine-hero-action,
-    .environment-primary,
-    .environment-stat,
-    .media-feature,
-    .media-row,
-    .camera-feature,
-    .camera-thumb,
-    .security-feature,
-    .security-row,
-    .presence-row,
-    .presence-person,
-    .status-group,
-    .health-ok {
-    border: 1px solid var(--yd-border);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--yd-surface-muted) 86%, transparent);
+  .entity-row,
+  .device-row,
+  .routine-hero-action,
+  .environment-primary,
+  .environment-stat,
+  .media-feature,
+  .media-row,
+  .camera-feature,
+  .camera-thumb,
+  .security-feature,
+  .security-row,
+  .presence-row,
+  .presence-person,
+  .status-group,
+  .health-ok {
+    min-width: 0;
+    border: 0;
+    border-radius: 10px;
+    background: var(--yd-surface-muted);
   }
 
   .metric {
     display: block;
-    min-width: 0;
     width: 100%;
-    padding: 9px 10px;
-    border-color: color-mix(in srgb, var(--yd-border) 84%, transparent);
-    background:
-      linear-gradient(180deg, color-mix(in srgb, var(--yd-surface) 96%, white), color-mix(in srgb, var(--yd-surface-muted) 64%, transparent));
-    color: inherit;
+    padding: 12px;
+    color: var(--yd-text);
     font: inherit;
+    font-variant-numeric: tabular-nums;
     text-align: left;
-  }
-
-  .density-compact .metric {
-    padding: 7px 8px;
   }
 
   .metric strong,
   .metric span,
-  .metric small,
-  .entity-text strong,
-  .entity-text span {
+  .metric small {
     display: block;
     min-width: 0;
     overflow: hidden;
@@ -290,28 +212,84 @@ export const dashboardCardBaseStyles = css`
     white-space: nowrap;
   }
 
-  .metric small {
-    margin-top: 5px;
-    color: color-mix(in srgb, var(--yd-accent) 70%, var(--secondary-text-color, #727272));
-    font-size: 11px;
-    font-weight: 650;
-  }
-
+  /* 指标数字默认正文色，只有 ok / warn / danger 语义才着色；标签固定 12px 纯 muted。 */
   .metric strong {
-    color: var(--yd-accent);
-    font-size: 22px;
-    line-height: 1.05;
+    color: var(--yd-text);
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.1;
   }
 
-  .metric.hot strong {
-    color: var(--yl-warm, #f5a623);
+  .metric span {
+    margin-top: 4px;
+    color: var(--yd-text-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .metric small {
+    margin-top: 4px;
+    color: var(--yd-text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
   }
 
   .metric.ok strong {
-    color: var(--success-color, #0f9d58);
+    color: var(--yd-good-text);
   }
 
   .metric.warn strong {
-    color: var(--warning-color, #f29900);
+    color: var(--yd-warn-text);
+  }
+
+  .metric.danger strong {
+    color: var(--yd-danger-text);
+  }
+
+  /* 实体行状态圆：默认「关」；.active 取 HA 主题的域状态色；不可用时只让图标变灰，文字不降透明度。 */
+  .entity-tile,
+  .entity-row,
+  .device-row {
+    --yd-state-color: var(--yd-text);
+    --yd-state-fill: color-mix(in srgb, var(--yd-state-color) 8%, var(--yd-surface-muted));
+    --yd-state-ink: var(--yd-text-muted);
+  }
+
+  .entity-tile.active,
+  .entity-row.active,
+  .device-row.active {
+    --yd-state-color: var(--state-active-color, var(--yd-accent));
+    --yd-state-fill: color-mix(in srgb, var(--yd-state-color) 18%, var(--yd-surface-muted));
+    --yd-state-ink: color-mix(in srgb, var(--yd-state-color) 60%, var(--yd-text));
+  }
+
+  /* 亮灯 / 通电走琥珀暖色（--yl-warm），和「选中」（走 accent）不是一回事；
+     状态文字用文字级主色：浅色下把淡琥珀直接当字只有 3 点多的对比度，读不清。 */
+  .active.domain-light,
+  .active.domain-switch {
+    --yd-state-color: var(--yd-lit-color);
+    --yd-state-ink: var(--yd-primary-text);
+  }
+
+  .active.domain-fan,
+  .active.domain-media_player {
+    --yd-state-color: var(--state-fan-active-color, var(--yd-accent));
+  }
+
+  .active.domain-cover {
+    --yd-state-color: var(--state-cover-active-color, var(--yd-accent));
+  }
+
+  .active.domain-climate,
+  .active.domain-water_heater {
+    --yd-state-color: var(--state-climate-active-color, var(--yd-accent));
+  }
+
+  .entity-tile.muted,
+  .entity-row.muted,
+  .device-row.muted {
+    --yd-state-fill: color-mix(in srgb, var(--yd-text) 8%, var(--yd-surface-muted));
+    --yd-state-ink: var(--yd-icon-unavailable);
   }
 `;

@@ -22,7 +22,7 @@ describe("dashboard recipe variants", () => {
         "fan.ceiling": entity("fan.ceiling", "on", { friendly_name: "Ceiling Fan" }),
         "humidifier.room": entity("humidifier.room", "off", { friendly_name: "Room Humidifier" }),
         "sensor.lux": entity("sensor.lux", "410", { friendly_name: "Living Illuminance", device_class: "illuminance", unit_of_measurement: "lx" }),
-        "sensor.temperature": entity("sensor.temperature", "24", { friendly_name: "Temperature", device_class: "temperature", unit_of_measurement: "°C" }),
+        "sensor.temperature": entity("sensor.temperature", "24", { friendly_name: "Temperature", device_class: "temperature", unit_of_measurement: "°C", state_class: "measurement" }),
         "sensor.plug_power": entity("sensor.plug_power", "42", { friendly_name: "Plug Power", device_class: "power", unit_of_measurement: "W" }),
         "sensor.home_energy": entity("sensor.home_energy", "12.5", { friendly_name: "Home Energy", device_class: "energy", unit_of_measurement: "kWh" }),
         "media_player.speaker": entity("media_player.speaker", "playing", { friendly_name: "Speaker", media_title: "Morning Mix" }),
@@ -32,7 +32,7 @@ describe("dashboard recipe variants", () => {
         "camera.door": entity("camera.door", "streaming", { friendly_name: "Door Camera" }),
         "alarm_control_panel.home": entity("alarm_control_panel.home", "armed_home", { friendly_name: "Home Alarm" }),
         "lock.front": entity("lock.front", "locked", { friendly_name: "Front Lock" }),
-        "binary_sensor.front_door": entity("binary_sensor.front_door", "off", { friendly_name: "Front Door", device_class: "door" }),
+        "binary_sensor.front_door": { ...entity("binary_sensor.front_door", "off", { friendly_name: "Front Door", device_class: "door" }), last_changed: new Date().toISOString() },
         "person.dong": entity("person.dong", "home", { friendly_name: "Dong" }),
         "device_tracker.phone": entity("device_tracker.phone", "home", { friendly_name: "Phone" }),
         "sensor.server_cpu": entity("sensor.server_cpu", "32", { friendly_name: "Server CPU", unit_of_measurement: "%" }),
@@ -91,20 +91,52 @@ describe("dashboard recipe variants", () => {
     );
 
     expect(subtypes(cardsFor(dashboard, "areas"), "custom:yeelight-dashboard-devices-card")).toEqual(expect.arrayContaining(["activity", "list", "universal", "single"]));
-    expect(subtypes(cardsFor(dashboard, "scenes"), "custom:yeelight-dashboard-routines-card")).toEqual(
-      expect.arrayContaining(["list", "commands", "scripts", "automations", "schedule", "button"])
+    // 场景页进阶档也只铺一张场景卡：五个分区在卡内，不再按子类型各出一张。
+    expect(subtypes(cardsFor(dashboard, "scenes"), "custom:yeelight-dashboard-routines-card")).toEqual(["overview"]);
+    const sceneCard = cardsFor(dashboard, "scenes").find((card) => card.type === "custom:yeelight-dashboard-routines-card")!;
+    expect(sceneCard.zones).toEqual(["scenes", "scripts", "automations", "schedule", "buttons"]);
+    expect(sceneCard.entities).toEqual(expect.arrayContaining(["scene.movie", "script.goodnight", "automation.away", "schedule.wake", "button.find"]));
+    // 同一类自定义卡里，实体全被前面同类卡列过的不再出卡：天气 / 照度 / 温控单卡 / 加湿器 / 用电 / 能耗趋势
+    // 都是前面那张卡的子集，环境页从十几张收到五张（同一个实体一个视图只出现一次）。
+    expect(subtypes(cardsFor(dashboard, "environment"), "custom:yeelight-dashboard-environment-card")).toEqual(["overview"]);
+    expect(subtypes(cardsFor(dashboard, "environment"), "custom:yeelight-dashboard-climate-card")).toEqual(["overview"]);
+    expect(subtypes(cardsFor(dashboard, "environment"), "custom:yeelight-dashboard-air-card")).toEqual(["fan"]);
+    expect(subtypes(cardsFor(dashboard, "environment"), "custom:yeelight-dashboard-power-card")).toEqual(["socket"]);
+    expect(subtypes(cardsFor(dashboard, "environment"), "custom:yeelight-dashboard-energy-card")).toEqual(["summary"]);
+    // 媒体中枢卡已经列了全部播放器，单台播放器卡是它的子集，不再单独出卡；头部指标只在第一张同类卡上（见 balance-sections 用例）。
+    const mediaCards = cardsFor(dashboard, "media").filter((card) => card.type === "custom:yeelight-dashboard-media-card");
+    expect(mediaCards.map((card) => card.subtype)).toEqual(["hub"]);
+    expect(mediaCards[0].metrics).toBeUndefined();
+    // 只有一台摄像头时「单摄」卡与摄像头总览是同一批实体，只留总览。
+    expect(subtypes(cardsFor(dashboard, "media"), "custom:yeelight-dashboard-camera-card")).toEqual(["overview"]);
+    // 健康页进阶档收敛为 4 张易来卡：设备健康（五个分区）/ 安防 / 人员 / 网络与主机，各一张总览卡；
+    // 后面紧跟 5 种 HA 原生卡（报警面板 / 地图 / 日志簿 / 历史与统计曲线）。
+    const healthCards = cardsFor(dashboard, "health");
+    // 三列按高度均衡后卡在列间混排，先后顺序由高度决定，这里比集合。
+    expect([...healthCards.map((card) => card.type)].sort()).toEqual(
+      [
+        "custom:yeelight-dashboard-health-card",
+        "custom:yeelight-dashboard-security-card",
+        "custom:yeelight-dashboard-presence-card",
+        "custom:yeelight-dashboard-infrastructure-card",
+        "alarm-panel",
+        "map",
+        "logbook",
+        "history-graph",
+        "statistics-graph"
+      ].sort()
     );
-    expect(subtypes(cardsFor(dashboard, "scenes"), "custom:yeelight-dashboard-routines-card")).not.toContain("quick");
-    expect(subtypes(cardsFor(dashboard, "environment"), "custom:yeelight-dashboard-environment-card")).toEqual(expect.arrayContaining(["overview", "weather", "sensors", "illuminance"]));
-    expect(subtypes(cardsFor(dashboard, "environment"), "custom:yeelight-dashboard-air-card")).toEqual(expect.arrayContaining(["fan", "humidifier"]));
-    expect(subtypes(cardsFor(dashboard, "environment"), "custom:yeelight-dashboard-power-card")).toEqual(expect.arrayContaining(["socket", "electricity"]));
-    expect(subtypes(cardsFor(dashboard, "environment"), "custom:yeelight-dashboard-energy-card")).toEqual(expect.arrayContaining(["summary", "insights"]));
-    expect(subtypes(cardsFor(dashboard, "media"), "custom:yeelight-dashboard-media-card")).toEqual(expect.arrayContaining(["hub", "player", "max-player", "broadcast", "voice", "remote"]));
-    expect(subtypes(cardsFor(dashboard, "media"), "custom:yeelight-dashboard-camera-card")).toEqual(expect.arrayContaining(["overview", "single"]));
-    expect(subtypes(cardsFor(dashboard, "health"), "custom:yeelight-dashboard-security-card")).toEqual(expect.arrayContaining(["overview", "alarm", "lock", "binary-sensor"]));
-    expect(subtypes(cardsFor(dashboard, "health"), "custom:yeelight-dashboard-presence-card")).toEqual(expect.arrayContaining(["motion", "people", "family", "tracker"]));
-    expect(subtypes(cardsFor(dashboard, "health"), "custom:yeelight-dashboard-infrastructure-card")).toEqual(expect.arrayContaining(["server", "router", "nas", "pve", "server-list", "pve-list"]));
-    expect(subtypes(cardsFor(dashboard, "health"), "custom:yeelight-dashboard-health-card")).toEqual(expect.arrayContaining(["overview", "updates", "repairs-backup", "network", "events", "history"]));
+    expect(healthCards.filter((card) => String(card.type).startsWith("custom:")).map((card) => String(card.subtype))).toEqual([
+      "overview",
+      "overview",
+      "overview",
+      "overview"
+    ]);
+    expect(healthCards[0].zones).toEqual(["hero", "issues", "updates", "repairs", "network", "events"]);
+    expect(healthCards.find((card) => card.type === "custom:yeelight-dashboard-presence-card")?.entities).toEqual(expect.arrayContaining(["person.dong", "device_tracker.phone"]));
+    expect(healthCards.find((card) => card.type === "custom:yeelight-dashboard-infrastructure-card")?.entities).toEqual(
+      expect.arrayContaining(["sensor.server_cpu", "sensor.router_wan", "sensor.nas_disk", "sensor.pve_cpu"])
+    );
   });
 });
 

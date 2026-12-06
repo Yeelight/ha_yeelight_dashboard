@@ -1,3 +1,13 @@
+import {
+  CEILING_HEIGHT_DEFAULT_M,
+  CEILING_HEIGHT_MAX_M,
+  CEILING_HEIGHT_MIN_M,
+  parseDoorState,
+  parseFurnitureStyle,
+  parseHexColor,
+  parseOpeningMaterial,
+  parseRoomFloorStyle,
+  parseRoomWallStyle, parseWindowFrameMaterial } from "./appearance";
 import type {
   FloorplanDocDoor,
   FloorplanDocFloor,
@@ -23,6 +33,31 @@ export const LABEL_SCALE_MAX = 3;
 /** 数值守卫：非有限数（NaN/Infinity/字符串）一律视为缺省，让坏字段降级而不是整块崩。 */
 export function asFinite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * 家具高度覆盖的合法区间（米）：离地与自身高度都不该超过层高上限，
+ * 自身高度再矮也得剩 2cm，否则 3D 里是一张看不见的纸。
+ */
+export const FURNITURE_BASE_HEIGHT_MIN_M = 0;
+export const FURNITURE_BASE_HEIGHT_MAX_M = 4.5;
+export const FURNITURE_HEIGHT_MIN_M = 0.02;
+export const FURNITURE_HEIGHT_MAX_M = 4.5;
+
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+/** 离地高度夹到合法区间；NaN 等坏值返回 null（= 跟随类型默认）。 */
+export function clampFurnitureBaseHeight(value: number): number | null {
+  if (!Number.isFinite(value)) return null;
+  return round3(Math.min(Math.max(value, FURNITURE_BASE_HEIGHT_MIN_M), FURNITURE_BASE_HEIGHT_MAX_M));
+}
+
+/** 自身高度夹到合法区间；NaN 等坏值返回 null（= 跟随类型默认）。 */
+export function clampFurnitureHeight(value: number): number | null {
+  if (!Number.isFinite(value)) return null;
+  return round3(Math.min(Math.max(value, FURNITURE_HEIGHT_MIN_M), FURNITURE_HEIGHT_MAX_M));
 }
 
 /** 标注字号倍率守卫：夹到合法区间，1 视为"默认"不落键。 */
@@ -72,12 +107,16 @@ function parseRooms(raw: unknown, warnings: string[], floorId: string): Floorpla
     }
     seenIds.add(id);
     const roomScale = asLabelScale(source.labelScale);
+    const floor = parseRoomFloorStyle(source.floor);
+    const wall = parseRoomWallStyle(source.wall);
     rooms.push({
       id,
       ...(typeof source.name === "string" && source.name.length > 0 ? { name: source.name } : {}),
       ...(typeof source.area === "string" && source.area.length > 0 ? { area: source.area } : {}),
       ...(source.outdoor === true ? { outdoor: true } : {}),
       ...(roomScale !== null ? { labelScale: roomScale } : {}),
+      ...(floor ? { floor } : {}),
+      ...(wall ? { wall } : {}),
       points
     });
   });
@@ -133,6 +172,21 @@ function sharedFixtureFields(source: Record<string, unknown>): {
   };
 }
 
+/** 门窗共用的外观字段：开启状态（仅门有意义，窗上出现也不保留）、材质、颜色。 */
+function openingStyleFields(
+  source: Record<string, unknown>,
+  kind: "door" | "window"
+): Pick<FloorplanDocDoor, "state" | "material" | "color"> {
+  const state = kind === "door" ? parseDoorState(source.state) : undefined;
+  const material = kind === "door" ? parseOpeningMaterial(source.material) : parseWindowFrameMaterial(source.material);
+  const color = parseHexColor(source.color);
+  return {
+    ...(state ? { state } : {}),
+    ...(material ? { material } : {}),
+    ...(color ? { color } : {})
+  };
+}
+
 const DOOR_KINDS = new Set(["single", "double", "sliding", "opening"]);
 const WINDOW_KINDS = new Set(["fixed", "sliding", "casement", "opening"]);
 
@@ -148,6 +202,7 @@ function parseDoor(source: Record<string, unknown>): FloorplanDocDoor | null {
     ...(typeof source.kind === "string" && DOOR_KINDS.has(source.kind) ? { kind: source.kind as FloorplanDocDoor["kind"] } : {}),
     ...(source.hinge === "start" || source.hinge === "end" ? { hinge: source.hinge } : {}),
     ...(source.swing === "in" || source.swing === "out" ? { swing: source.swing } : {}),
+    ...openingStyleFields(source, "door"),
     ...sharedFixtureFields(source)
   };
 }
@@ -162,6 +217,7 @@ function parseWindow(source: Record<string, unknown>): FloorplanDocWindow | null
     ...(asFinite(source.height) ? { height: source.height } : {}),
     ...(asFinite(source.sill) ? { sill: source.sill } : {}),
     ...(typeof source.kind === "string" && WINDOW_KINDS.has(source.kind) ? { kind: source.kind as FloorplanDocWindow["kind"] } : {}),
+    ...openingStyleFields(source, "window"),
     ...sharedFixtureFields(source)
   };
 }
@@ -171,6 +227,9 @@ function parseFurniture(source: Record<string, unknown>): FloorplanDocFurniture 
   const type = typeof source.type === "string" && source.type.length > 0 ? source.type : "other";
   if (!at) return null;
   const labelScale = asLabelScale(source.labelScale);
+  // 高度覆盖：白名单里必须点名，否则 parse 时被静默丢掉；超范围的夹回去而不是丢弃用户意图
+  const baseHeightM = asFinite(source.baseHeightM) ? clampFurnitureBaseHeight(source.baseHeightM) : null;
+  const heightM = asFinite(source.heightM) ? clampFurnitureHeight(source.heightM) : null;
   return {
     ...(typeof source.id === "string" ? { id: source.id } : {}),
     type,
@@ -185,7 +244,13 @@ function parseFurniture(source: Record<string, unknown>): FloorplanDocFurniture 
     ...(typeof source.entity === "string" && source.entity.length > 0 ? { entity: source.entity } : {}),
     ...(typeof source.light === "string" && source.light.length > 0 ? { light: source.light } : {}),
     ...(asFinite(source.mountHeight) ? { mountHeight: source.mountHeight } : {}),
-    ...(labelScale !== null ? { labelScale } : {})
+    ...(baseHeightM !== null ? { baseHeightM } : {}),
+    ...(heightM !== null ? { heightM } : {}),
+    ...(labelScale !== null ? { labelScale } : {}),
+    ...(() => {
+      const style = parseFurnitureStyle(source.style);
+      return style ? { style } : {};
+    })()
   };
 }
 
@@ -221,6 +286,13 @@ export function parseFloorplanDocument(raw: unknown): FloorplanDocParseResult {
         id: floorId,
         ...(typeof floorSource.name === "string" && floorSource.name.length > 0 ? { name: floorSource.name } : {}),
         ...(asFinite(floorSource.level) ? { level: floorSource.level } : {}),
+        ...(() => {
+          if (!asFinite(floorSource.ceilingHeight)) return {};
+          const meters = Math.round(
+            Math.min(Math.max(floorSource.ceilingHeight, CEILING_HEIGHT_MIN_M), CEILING_HEIGHT_MAX_M) * 100
+          ) / 100;
+          return meters === CEILING_HEIGHT_DEFAULT_M ? {} : { ceilingHeight: meters };
+        })(),
         rooms: parseRooms(floorSource.rooms, warnings, floorId),
         ...(Array.isArray(floorSource.doors) ? { doors: parseFixtures<FloorplanDocDoor>(floorSource.doors, parseDoor, "door") } : {}),
         ...(Array.isArray(floorSource.windows) ? { windows: parseFixtures<FloorplanDocWindow>(floorSource.windows, parseWindow, "window") } : {}),

@@ -304,6 +304,15 @@ export const ISO_PRESET = {
 export type IsoViewPreset = "iso" | "top" | "elevation";
 
 /**
+ * 立体视图"整层入画"时，取景盒占画面半宽/半高的比例。
+ *
+ * 取景盒 = 房间外接盒 + 墙厚与户外余量。留 12% 给四角：墙体、窗台、立在墙边的家具
+ * 都比房间轮廓多出一圈，贴着 94% 取景时它们正好压在画布边缘上，读作"户型被裁掉了"。
+ * 平移上限（clampPan3d）按同一个数算，两处必须一致。
+ */
+export const CAMERA_FIT_SPAN = 0.88;
+
+/**
  * 预设切换：等轴测固定 yaw+pitch；正俯视/立面只改 pitch、保留当前 yaw。
  * 返回值会 clamp 进滑杆量程。
  */

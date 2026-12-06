@@ -1,8 +1,9 @@
 import { html, nothing, type TemplateResult } from "lit";
 
-import { localize, stateText, type TranslationKey } from "../../../shared/i18n/index";
+import { entityStateText, localize, type TranslationKey } from "../../../shared/i18n/index";
 import { actionFor, actionLabel, fireMoreInfo, type EntityAction } from "../../../domain/actions";
 import { preferMeaningfulEntities } from "../../../domain/entity-priority";
+import { excludeConfigEntities } from "../../../domain/entities";
 import type { DashboardCardSummary, HomeAssistant, NormalizedEntity } from "../types";
 
 export type OperationsRenderHost = HTMLElement & {
@@ -61,7 +62,7 @@ export function renderEnergyBoard(host: OperationsRenderHost, summary: Dashboard
 }
 
 export function renderInfrastructureBoard(host: OperationsRenderHost, summary: DashboardCardSummary, subtype: string | undefined, limit: number): TemplateResult {
-  const entities = preferMeaningfulEntities(infrastructureEntities(summary.entities, subtype)).slice(0, limit);
+  const entities = preferMeaningfulEntities(infrastructureEntities(excludeConfigEntities(summary).entities, subtype)).slice(0, limit);
   if (!entities.length) return empty(host, "empty.no_infrastructure");
   const primary = entities[0];
   const groups = infrastructureGroups(host, entities);
@@ -164,13 +165,13 @@ function bestSensor(host: OperationsRenderHost, entities: NormalizedEntity[], pa
 
 function readingText(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
   if (entity.domain === "sensor") return readingValue(hass, entity);
-  return stateText(hass, entity.state);
+  return entityStateText(hass, entity);
 }
 
 function readingValue(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
   const unit = typeof entity.attributes.unit_of_measurement === "string" ? entity.attributes.unit_of_measurement : "";
-  if (entity.state === "unknown" || entity.state === "unavailable") return stateText(hass, entity.state);
-  return entity.domain === "sensor" && unit ? `${entity.state}${unit}` : stateText(hass, entity.state);
+  if (entity.state === "unknown" || entity.state === "unavailable") return entityStateText(hass, entity);
+  return entity.domain === "sensor" && unit ? `${entity.state}${unit}` : entityStateText(hass, entity);
 }
 
 function infrastructureLabel(hass: HomeAssistant | undefined, subtype: string | undefined): string {

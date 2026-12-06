@@ -1,24 +1,37 @@
 /**
- * 编辑器侧栏的"选中设备"面板：给家具/设备绑定 HA 实体、切换灯具类型。
+ * 编辑器侧栏的"选中设备"面板：给家具/设备/门窗绑定 HA 实体、切换灯具类型。
  *
  * 设计原则（这是整个户型图"像不像一个产品"的关键）：
  * 1. 候选实体按"与当前房间的关系"分层推荐，而不是把全部实体平铺到一个下拉里。
  *    用户在客厅放了一盏灯，最想绑的就是客厅的灯；跨房间的实体要能找到，但排在后面。
- * 2. 品类决定候选域：灯具只推荐 light/switch，窗帘电机只推荐 cover，
- *    传感器只推荐 sensor/binary_sensor。放一个传感器却看见一堆灯，就是"撕裂感"的来源。
+ * 2. 品类决定**推荐**域，而不是**允许**域：灯具先推 light/switch，窗帘电机先推 cover。
+ *    但任何 HA 实体都能绑——天气、摄像头、能源表、日历，摆进户型图都是合法需求，
+ *    白名单永远追不上 HA 的集成数量。所以品类外的域只是排在后面，不被丢弃。
  * 3. 已绑定的实体要"锁定"：同一盏灯绑到两件家具上，在 3D 里会同时点亮两处，
  *    这是真实数据错误，所以候选里标出来并默认不选。
+ * 4. 实体多了（真实家庭常有 800+ 实体）就必须能搜、能按域筛：一个装满 800 项的
+ *    <select> 既卡又没法用。
  *
  * 单独成文件的原因：这段逻辑要读 hass.states 与 registry 做实体推荐，
  * 与户型几何无关；混在 side-render 里会让那个文件继续膨胀。
  */
 import { html, nothing, type TemplateResult } from "lit";
 
-import { LIGHT_CATALOG, lightCategory } from "../../../domain/floorplan/catalog";
+import { LIGHT_CATALOG, furnitureCategory, lightCategory } from "../../../domain/floorplan/catalog";
+import { DOMAIN_BY_KIND, kindGroupOf } from "../../../domain/floorplan/entity-kinds";
+import {
+  FURNITURE_BASE_HEIGHT_MAX_M,
+  FURNITURE_BASE_HEIGHT_MIN_M,
+  FURNITURE_HEIGHT_MAX_M,
+  FURNITURE_HEIGHT_MIN_M
+} from "../../../domain/floorplan/parse";
+import { defaultFurnitureHeight } from "../../../domain/floorplan/fixture-heights";
 import { tip } from "./tip";
 import type { FloorplanDocFurniture } from "../../../domain/floorplan/types";
+import type { FurnitureHeightPatch } from "./drawing";
+import { heightField } from "./height-field";
 
-/** 实体候选项：只取"能被控制"的域，避免列表里塞满 sensor。 */
+/** 实体候选项。 */
 export type EntityOption = {
   entityId: string;
   name: string;
@@ -29,26 +42,34 @@ export type EntityOption = {
   yeelight: boolean;
   /** 已被户型里另一件家具绑定 */
   takenBy: string | null;
+  /** HA 内置集成产出的系统实体（备份状态、日出日落…）：能绑，但排在最后 */
+  system: boolean;
 };
 
 /**
  * 会产出"非物理设备"传感器的 HA 内置集成。
- * 这些实体会进 registry、也可能挂 device，但用户不会把"备份管理器状态"摆进客厅。
+ *
+ * 这些实体不是"摆进客厅的设备"，混进推荐里会把真正的人体传感器淹没。
+ * 现在它们仍然可以绑（用户想看日出日落时间也没人拦着），只是排序垫底。
  */
 const SYSTEM_SENSOR_PLATFORMS = new Set(["template", "sun", "backup", "demo", "hue", "google", "openai", "met", "nws", "time_date", "workday", "holiday"]);
 
-/** 可绑定的域。传感器也能绑，但只用来显示（比如温度），不控制。 */
-const BINDABLE_DOMAINS = [
+/**
+ * 常见域：只用来给域筛选下拉排序（常见域在前，其余按数量排），不再用来过滤候选。
+ * 保留这份名单是因为"灯光 / 开关 / 窗帘"这些域在筛选里应该出现在最上面。
+ */
+const COMMON_DOMAINS = [
   "light",
   "switch",
   "fan",
   "cover",
   "media_player",
   "scene",
+  "script",
+  "automation",
   "binary_sensor",
   "sensor",
   "input_boolean",
-  // 2026-12 模型库扩到 HA 全部设备品类后补进来的域
   "climate",
   "lock",
   "camera",
@@ -60,56 +81,85 @@ const BINDABLE_DOMAINS = [
   "valve",
   "humidifier",
   "water_heater",
-  "button"
+  "button",
+  "weather",
+  "person",
+  "device_tracker"
 ];
 
-/** 品类 → 推荐域。候选列表先按这个过滤，再按房间关系排序。 */
-const DOMAIN_BY_KIND: Record<string, string[]> = {
-  light: ["light", "switch", "scene"],
-  cover: ["cover"],
-  sensor: ["binary_sensor", "sensor"],
-  media: ["media_player"],
-  climate: ["climate", "water_heater", "humidifier", "switch"],
-  switch: ["switch", "light", "input_boolean", "scene"],
-  lock: ["lock"],
-  camera: ["camera"],
-  vacuum: ["vacuum"],
-  alarm: ["alarm_control_panel"],
-  siren: ["siren", "switch"],
-  mower: ["lawn_mower"],
-  valve: ["valve"],
-  remote: ["remote", "button"],
-  button: ["button", "sensor", "binary_sensor"]
+/** 域 → 中文名。未知域直接显示域名本身（HA 新增的域也不会变成"未翻译"）。 */
+const DOMAIN_LABEL: Record<string, string> = {
+  light: "灯光",
+  switch: "开关",
+  fan: "风扇",
+  cover: "窗帘",
+  media_player: "媒体播放",
+  scene: "情景",
+  script: "脚本",
+  automation: "自动化",
+  binary_sensor: "二进制传感器",
+  sensor: "传感器",
+  input_boolean: "辅助开关",
+  input_number: "辅助数值",
+  input_select: "辅助下拉",
+  input_text: "辅助文本",
+  input_datetime: "辅助日期时间",
+  climate: "空调",
+  water_heater: "热水器",
+  humidifier: "加湿器",
+  dehumidifier: "除湿机",
+  lock: "门锁",
+  camera: "摄像头",
+  vacuum: "扫地机",
+  alarm_control_panel: "安防面板",
+  siren: "警报器",
+  lawn_mower: "割草机",
+  remote: "遥控",
+  valve: "阀门",
+  button: "按钮",
+  weather: "天气",
+  person: "人员",
+  device_tracker: "设备追踪",
+  number: "数值",
+  select: "选项",
+  text: "文本",
+  date: "日期",
+  time: "时间",
+  datetime: "日期时间",
+  calendar: "日历",
+  todo: "待办",
+  update: "更新",
+  zone: "区域",
+  sun: "太阳",
+  group: "分组",
+  event: "事件",
+  counter: "计数器",
+  timer: "计时器",
+  schedule: "日程",
+  notify: "通知",
+  tts: "语音播报",
+  stt: "语音识别",
+  conversation: "对话助手",
+  ai_task: "AI 任务",
+  image: "图片",
+  water: "水",
+  gas: "燃气",
+  energy: "能源",
+  assist_satellite: "语音卫星",
+  tag: "标签",
+  device_automation: "设备自动化"
 };
 
 /**
- * 品类键 → 推荐域分组的映射键。
- * 覆盖 HA 全部设备品类：窗帘/卷帘/百叶/车库→cover，门锁→lock，摄像头→camera，
- * 扫地机→vacuum，安防面板→alarm，警报器→siren，割草机→lawn_mower，水/气阀→valve，红外→remote。
+ * 从 hass.states 与 registry 里挑出可绑定实体，并带上区域/归属/占用信息。
+ *
+ * 不做域白名单过滤：HA 支持的每个实体都能绑到户型图上（点开就是 HA 原生详情）。
+ * 只跳过 registry 里被禁用 / 隐藏的实体——那些在 HA 界面里本来也看不见。
  */
-function kindGroupOf(type: string, isLight: boolean): string {
-  if (isLight) return "light";
-  if (type === "curtain" || type === "curtain-motor" || type === "curtain-track" || type === "curtain-bot" || type === "blind" || type === "shutter" || type === "garage-opener") return "cover";
-  if (type.endsWith("-sensor") || type === "smoke-alarm" || type === "gas-alarm" || type === "energy-monitor" || type === "irrigation-controller") return "sensor";
-  if (type === "tv" || type === "speaker" || type === "projector" || type === "smart-panel" || type === "full-screen-panel" || type === "smart-speaker" || type === "smart-display") return "media";
-  if (type === "air-conditioner" || type === "ac-companion" || type === "water-heater" || type === "thermostat" || type === "boiler" || type === "radiator" || type === "electric-heater" || type === "oil-heater" || type === "heat-pump" || type === "ac-outdoor" || type === "fan-coil" || type === "bathroom-heater") return "climate";
-  if (type === "smart-lock") return "lock";
-  if (type === "camera") return "camera";
-  if (type === "vacuum" || type === "vacuum-dock") return "vacuum";
-  if (type === "alarm-panel") return "alarm";
-  if (type === "siren") return "siren";
-  if (type === "robot-mower") return "mower";
-  if (type === "water-valve" || type === "gas-valve") return "valve";
-  if (type === "ir-hub" || type === "intercom") return "remote";
-  if (type === "emergency-button" || type === "wireless-switch" || type === "cube-controller" || type === "knob-controller") return "button";
-  return "switch";
-}
-
-/** 从 hass.states 与 registry 里挑出可绑定实体，并带上区域/归属/占用信息。 */
 export function collectEntityOptions(
   hass: { states?: Record<string, { attributes?: Record<string, unknown> }> } | undefined,
   registry?: {
-    entities?: Array<{ entity_id: string; area_id?: string | null; device_id?: string | null; platform?: string; disabled_by?: string | null }>;
+    entities?: Array<{ entity_id: string; area_id?: string | null; device_id?: string | null; platform?: string; disabled_by?: string | null; hidden_by?: string | null }>;
     devices?: Array<{ id: string; area_id?: string | null; manufacturer?: string | null; model?: string | null; name?: string | null }>;
   },
   /** 当前文档里已被绑定的实体 → 家具 id */
@@ -121,18 +171,16 @@ export function collectEntityOptions(
   const options: EntityOption[] = [];
   for (const [entityId, state] of Object.entries(states)) {
     const domain = entityId.split(".")[0];
-    if (!BINDABLE_DOMAINS.includes(domain)) continue;
+    if (!domain) continue;
     const registryEntity = entitiesById.get(entityId);
-    if (registryEntity?.disabled_by) continue;
-    // 传感器/二进制传感器只收"物理设备"的实体。
-    // HA 自己会生成几十个系统 sensor（备份状态、日出日落、模板自动化产出的
-    // "已启用定时数"…），它们不是用户能摆进房间的设备；混进来会把真正的
-    // 人体传感器淹没，用户要翻三十项才找到想绑的那个。
-    // 判据两条：platform 不在系统名单里，且挂在某个设备下。
-    // 不能只看 device_id：HA 的 backup 集成也会给自己建 device。
+    if (registryEntity?.disabled_by || registryEntity?.hidden_by) continue;
     const deviceId = registryEntity?.device_id ?? null;
-    if ((domain === "sensor" || domain === "binary_sensor") && (SYSTEM_SENSOR_PLATFORMS.has(registryEntity?.platform ?? "") || !deviceId)) continue;
-    const device = devicesById.get(registryEntity?.device_id ?? "");
+    // 系统传感器：HA 自己会生成几十个（备份状态、日出日落、模板自动化产出的"已启用定时数"…）。
+    // 它们仍然可选，但排序垫底，否则会把真正的人体传感器淹没。
+    const system =
+      (domain === "sensor" || domain === "binary_sensor") &&
+      (SYSTEM_SENSOR_PLATFORMS.has(registryEntity?.platform ?? "") || !deviceId);
+    const device = devicesById.get(deviceId ?? "");
     const friendly = state?.attributes?.friendly_name;
     const areaId = registryEntity?.area_id || device?.area_id || null;
     const yeelight =
@@ -144,10 +192,248 @@ export function collectEntityOptions(
       domain,
       areaId,
       yeelight,
-      takenBy: boundEntities.get(entityId) ?? null
+      takenBy: boundEntities.get(entityId) ?? null,
+      system
     });
   }
   return options;
+}
+
+/** 实体选择器的搜索/筛选状态（按选中对象分别存，切到另一个对象不会带着上一个的搜索词）。 */
+export type EntityFilter = {
+  query: string;
+  domain: string;
+};
+
+export const EMPTY_ENTITY_FILTER: EntityFilter = { query: "", domain: "" };
+
+/** 候选分层的结果：推荐（品类域 ∧ 本房间/易来）、其它（全部剩余）、过滤后的总数。 */
+export type RankedEntities = {
+  recommended: EntityOption[];
+  others: EntityOption[];
+  /** 通过搜索/域筛选的条数 */
+  matched: number;
+  /** 候选总数 */
+  total: number;
+};
+
+function normalizeText(value: string): string {
+  return value.trim().toLocaleLowerCase();
+}
+
+/**
+ * 候选分层 + 过滤。
+ *
+ * 排序规则（分数越低越靠前）：
+ * - 品类外的域 +100：能选，但永远不会进"推荐胶囊"；
+ * - 品类内的域：light/cover/scene 不加，其余 +1；
+ * - 同房间 −10、易来 −3、系统实体 +5。
+ * 分数 < 0 归入 recommended（胶囊区），其余归 others（下拉区）。
+ *
+ * 阈值为什么必须是 < 0：胶囊区的标题是「本房间的设备」。放宽到"品类内即可"会
+ * 把别的房间的灯也塞进来，标题就成了假话；家里没给实体分区域时推荐区为空是
+ * 如实的——那种情况下用户本来就该用搜索框和类型筛选。
+ *
+ * 易来的 −3 只在**同区域或没分区域**时才生效：易来设备在别的房间时照样不该
+ * 出现在"本房间的设备"里（否则绑上去点的是另一间房的灯）。所以它是一个
+ * 「本房间的易来设备优先」的加分，不是"易来一律进胶囊"。
+ */
+export function rankEntityOptions(
+  entities: EntityOption[],
+  options: {
+    /** 该品类推荐的域（DOMAIN_BY_KIND 的一个值） */
+    domains: string[];
+    /** 物件所在房间的 HA 区域 id */
+    roomAreaId: string | null;
+    /** 当前已绑定的实体 id（它即使被别的物件占用也要留在候选里） */
+    current?: string;
+    filter?: EntityFilter;
+    areaNames?: Map<string, string>;
+  }
+): RankedEntities {
+  const filter = options.filter ?? EMPTY_ENTITY_FILTER;
+  const query = normalizeText(filter.query);
+  const matched = entities.filter((option) => {
+    if (option.takenBy !== null && option.entityId !== options.current) return false;
+    if (filter.domain && option.domain !== filter.domain) return false;
+    if (!query) return true;
+    const area = option.areaId ? options.areaNames?.get(option.areaId) ?? "" : "";
+    // 域的中文名也算搜索目标：实体名常是英文（Demo Weather South），
+    // 用户搜「天气」时不该因为 friendly_name 是英文就搜不到。
+    const domainLabel = DOMAIN_LABEL[option.domain] ?? option.domain;
+    return normalizeText(`${option.name} ${option.entityId} ${area} ${domainLabel}`).includes(query);
+  });
+  const scored = matched
+    .map((option) => {
+      let score = 0;
+      if (!options.domains.includes(option.domain)) score += 100;
+      else if (option.domain !== "light" && option.domain !== "cover" && option.domain !== "scene") score += 1;
+      const sameRoom = option.areaId !== null && option.areaId === options.roomAreaId;
+      if (sameRoom) score -= 10;
+      // 易来加分只在"不违背本房间"的前提下给：分在别的房间里的易来设备不给。
+      if (option.yeelight && (sameRoom || option.areaId === null)) score -= 3;
+      if (option.system) score += 5;
+      return { option, score };
+    })
+    .sort((a, b) => a.score - b.score || a.option.name.localeCompare(b.option.name, "zh-CN"));
+  return {
+    recommended: scored.filter((item) => item.score < 0).map((item) => item.option),
+    others: scored.filter((item) => item.score >= 0).map((item) => item.option),
+    matched: matched.length,
+    total: entities.length
+  };
+}
+
+/** 域筛选下拉的选项：常见域按固定顺序在前，其余按数量降序。 */
+export function entityDomainOptions(entities: EntityOption[]): Array<{ domain: string; label: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const option of entities) counts.set(option.domain, (counts.get(option.domain) ?? 0) + 1);
+  const rank = (domain: string): number => {
+    const index = COMMON_DOMAINS.indexOf(domain);
+    return index === -1 ? COMMON_DOMAINS.length : index;
+  };
+  return [...counts.entries()]
+    .map(([domain, count]) => ({ domain, label: DOMAIN_LABEL[domain] ?? domain, count }))
+    .sort((a, b) => rank(a.domain) - rank(b.domain) || b.count - a.count || a.domain.localeCompare(b.domain));
+}
+
+/** 下拉里最多放多少项：真实家庭 800+ 实体全塞进 <select> 会明显卡顿，超出部分靠搜索/域筛选找。 */
+const PICKER_LIMIT = 300;
+/** 推荐胶囊最多显示多少个：再多就成了一堵墙。 */
+const CHIP_LIMIT = 12;
+
+export type EntityPickerState = {
+  /** 当前已绑定的实体 id（未绑为 undefined / 空串） */
+  current?: string;
+  ranked: RankedEntities;
+  /** 全部候选（用来算域筛选项与解析当前绑定的名字） */
+  entities: EntityOption[];
+  filter: EntityFilter;
+  areaNames: Map<string, string>;
+};
+
+export type EntityPickerHandlers = {
+  onBind: (entityId: string) => void;
+  onFilter: (patch: Partial<EntityFilter>) => void;
+};
+
+function renderOption(option: EntityOption, areaNames: Map<string, string>, current: string | undefined): TemplateResult {
+  const prefix = option.areaId && areaNames.get(option.areaId) ? `${areaNames.get(option.areaId)} · ` : "";
+  return html`<option value=${option.entityId} ?selected=${current === option.entityId}>
+    ${prefix}${option.name}${option.yeelight ? " ⚡" : ""}（${option.entityId}）
+  </option>`;
+}
+
+/**
+ * 通用实体选择器：搜索框 + 域筛选 + 分组下拉。
+ *
+ * 家具面板与门窗面板共用。`<select class="entity-picker" data-entity-picker>` 这个类名与
+ * 属性被编辑器的右键菜单「绑定设备」动作依赖（它按选择器滚到这里），不要改。
+ */
+export function renderEntityPicker(state: EntityPickerState, handlers: EntityPickerHandlers): TemplateResult {
+  const { ranked, filter, current } = state;
+  const domains = entityDomainOptions(state.entities);
+  const chips = ranked.recommended.slice(0, CHIP_LIMIT);
+  const others = ranked.others.slice(0, PICKER_LIMIT);
+  const truncated = ranked.others.length - others.length;
+  const currentOption = current ? state.entities.find((option) => option.entityId === current) : undefined;
+  // 下拉里**实际渲染出来**的选项里有没有当前绑定：三个来源都要看
+  // （推荐 optgroup 也会被 PICKER_LIMIT 截断，且"当前绑定"可能只存在于还没进
+  // 候选的实体里——被隐藏 / 被禁用 / 已从 hass.states 消失）。
+  const rendered = new Set([...ranked.recommended.slice(0, PICKER_LIMIT), ...others].map((option) => option.entityId));
+  // 当前绑定不在渲染结果里时必须补一个占位项：否则下拉显示成"（不绑定）"，
+  // 用户会以为自己已经解绑了。实体已经不在候选里时只有 id，就显示 id。
+  const currentHidden = Boolean(current) && !rendered.has(current ?? "");
+
+  return html`
+    ${chips.length
+      ? html`
+          <div class="recommend-label">本房间的设备${ranked.recommended.length > chips.length ? `（共 ${ranked.recommended.length} 个）` : ""}</div>
+          <div class="chips">
+            ${chips.map(
+              (option) => html`
+                <button class="chip" title=${option.entityId} @click=${() => handlers.onBind(option.entityId)}>
+                  ${option.yeelight ? "⚡ " : ""}${option.name}
+                </button>
+              `
+            )}
+          </div>
+        `
+      : nothing}
+
+    <div class="row entity-filter-row">
+      <input
+        class="entity-search"
+        type="search"
+        placeholder="搜索名称 / 实体 id / 区域"
+        .value=${filter.query}
+        @input=${(event: Event) => handlers.onFilter({ query: (event.target as HTMLInputElement).value })}
+      />
+      <select
+        class="entity-domain"
+        .value=${filter.domain}
+        @change=${(event: Event) => handlers.onFilter({ domain: (event.target as HTMLSelectElement).value })}
+      >
+        <option value="">全部类型（${ranked.total}）</option>
+        ${domains.map(
+          (item) => html`<option value=${item.domain} ?selected=${filter.domain === item.domain}>${item.label}（${item.count}）</option>`
+        )}
+      </select>
+    </div>
+
+    <select
+      class="entity-picker"
+      data-entity-picker
+      .value=${current ?? ""}
+      @change=${(event: Event) => handlers.onBind((event.target as HTMLSelectElement).value)}
+    >
+      <option value="">（不绑定）</option>
+      ${currentHidden
+        ? html`<option value=${current} selected>当前：${currentOption?.name ?? current}（不在筛选结果里）</option>`
+        : nothing}
+      ${ranked.recommended.length
+        ? html`<optgroup label="本房间 / 易来">${ranked.recommended
+            .slice(0, PICKER_LIMIT)
+            .map((option) => renderOption(option, state.areaNames, current))}</optgroup>`
+        : nothing}
+      ${others.length
+        ? html`<optgroup label="其它">${others.map((option) => renderOption(option, state.areaNames, current))}</optgroup>`
+        : nothing}
+      ${truncated > 0
+        ? html`<option value="" disabled>… 还有 ${truncated} 个，用上面的搜索或类型筛选缩小范围</option>`
+        : nothing}
+    </select>
+
+    ${ranked.matched === 0
+      ? html`<p class="hint">
+          ${filter.query || filter.domain ? "没有匹配的实体，换个关键词或把类型改回「全部类型」。" : "HA 里还没有可绑定的实体。"}
+        </p>`
+      : nothing}
+  `;
+}
+
+/**
+ * 已绑定实体的摘要卡片：名字、区域、域、「解除绑定」。
+ *
+ * 家具与门窗面板共用。哪怕实体被搜索/域筛选挡在外面，这张卡也始终显示——
+ * 否则用户会以为绑定丢了。
+ */
+export function renderBoundCard(
+  entityId: string,
+  option: EntityOption | undefined,
+  areaNames: Map<string, string>,
+  onUnbind: () => void
+): TemplateResult {
+  const area = option?.areaId ? areaNames.get(option.areaId) : null;
+  return html`
+    <div class="bound-card">
+      <div class="bound-name">${option?.name ?? entityId}</div>
+      <div class="bound-meta">
+        ${area ?? "未分配区域"}${option?.yeelight ? " · 易来" : ""}${option ? ` · ${DOMAIN_LABEL[option.domain] ?? option.domain}` : ""}
+      </div>
+      <button class="danger" @click=${() => onUnbind()}>解除绑定</button>
+    </div>
+  `;
 }
 
 export type FixtureGroupState = {
@@ -159,6 +445,8 @@ export type FixtureGroupState = {
   areaNames: Map<string, string>;
   /** 类别级标注字号：家具自己没设时用它做滑杆的起点 */
   labelScale: number;
+  /** 这个物件的搜索/域筛选状态（按物件分别存） */
+  filter: EntityFilter;
 };
 
 export type FixtureGroupHandlers = {
@@ -168,51 +456,38 @@ export type FixtureGroupHandlers = {
   onRename: (name: string) => void;
   onLabelScale: (scale: number) => void;
   onResetSize: () => void;
+  onFilter: (patch: Partial<EntityFilter>) => void;
+  /** 改离地高度 / 自身高度覆盖（null = 清掉、跟随类型默认），未给的键不动 */
+  onSetHeight: (patch: FurnitureHeightPatch) => void;
 };
-
-/** 把候选实体分成三档：本房间推荐 / 易来其它 / 其它。同档内按名称排。 */
-function rankEntities(state: FixtureGroupState, isLight: boolean): { recommended: EntityOption[]; others: EntityOption[] } {
-  const group = kindGroupOf(state.furniture.type, isLight);
-  const domains = DOMAIN_BY_KIND[group] ?? BINDABLE_DOMAINS;
-  const current = state.furniture.entity;
-  const scored = state.entities
-    .filter((option) => option.takenBy === null || option.entityId === current)
-    .filter((option) => domains.includes(option.domain))
-    .map((option) => {
-      let score = 0;
-      if (option.domain === "light" || option.domain === "cover" || option.domain === "scene") score += 0;
-      else score += 1;
-      if (option.areaId && option.areaId === state.roomAreaId) score -= 10;
-      if (option.yeelight) score -= 3;
-      return { option, score };
-    })
-    .sort((a, b) => a.score - b.score || a.option.name.localeCompare(b.option.name, "zh-CN"));
-  const recommended = scored.filter((item) => item.score < 0).map((item) => item.option);
-  const others = scored.filter((item) => item.score >= 0).map((item) => item.option);
-  return { recommended, others };
-}
-
-function renderEntityOption(option: EntityOption, state: FixtureGroupState, current: string | undefined): TemplateResult {
-  const prefix = option.areaId && state.areaNames.get(option.areaId) ? `${state.areaNames.get(option.areaId)} · ` : "";
-  return html`<option value=${option.entityId} ?selected=${current === option.entityId}>
-    ${prefix}${option.name}${option.yeelight ? " ⚡" : ""}（${option.entityId}）
-  </option>`;
-}
 
 /**
  * 渲染家具/设备的属性面板。
  *
  * 布局：
  * - 顶部一句话说明"这是什么、能绑什么"
- * - 推荐区：本房间的实体（有则显示），直接是几个胶囊按钮，点一下就绑
- * - 全部实体：下拉，按推荐分组用 optgroup 隔开
+ * - 设备区：已绑卡片 / 推荐胶囊 + 搜索 + 域筛选 + 分组下拉
  * - 灯具类型：只对灯具显示
  */
+/** 没有离地高度覆盖时按什么值画：灯具沿用「安装高度」（mountHeight），其余按品类目录。 */
+function defaultBaseHeight(furniture: FloorplanDocFurniture): number {
+  const catalog = furnitureCategory(furniture.type);
+  const mount = typeof furniture.mountHeight === "number" ? furniture.mountHeight : catalog.mountHeight;
+  return typeof mount === "number" && Number.isFinite(mount) ? mount : 0;
+}
+
 export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGroupHandlers): TemplateResult {
   const { furniture } = state;
   const currentLight = lightCategory(furniture.light ?? (furniture.type.startsWith("light") ? furniture.type : null));
   const isLight = currentLight !== null || Boolean(furniture.light);
-  const { recommended, others } = rankEntities(state, isLight);
+  const domains = DOMAIN_BY_KIND[kindGroupOf(furniture.type, isLight)] ?? COMMON_DOMAINS;
+  const ranked = rankEntityOptions(state.entities, {
+    domains,
+    roomAreaId: state.roomAreaId,
+    current: furniture.entity,
+    filter: state.filter,
+    areaNames: state.areaNames
+  });
   const current = state.entities.find((option) => option.entityId === furniture.entity);
   const labelScale = furniture.labelScale ?? state.labelScale;
 
@@ -222,52 +497,18 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
         设备
         ${tip(isLight
           ? "绑定的灯会在这里直接控制：开关、亮度、色温、颜色；情景也可以绑，点一下就触发。灯具类型决定 3D 里的外形与安装高度。"
-          : "绑定后可以在户型图上直接控制这台设备；不绑定则只作装饰。")}
+          : "绑定后可以在户型图上直接控制这台设备；不绑定则只作装饰。HA 里的任何实体都能绑——包括传感器、天气、摄像头。")}
       </div>
 
-      ${furniture.entity
-        ? html`
-            <div class="bound-card">
-              <div class="bound-name">${current?.name ?? furniture.entity}</div>
-              <div class="bound-meta">
-                ${current?.areaId && state.areaNames.get(current.areaId) ? state.areaNames.get(current.areaId) : "未分配区域"}
-                ${current?.yeelight ? " · 易来" : ""}
-              </div>
-              <button class="danger" @click=${() => handlers.onBindEntity(furniture.id ?? "", "")}>解除绑定</button>
-            </div>
-          `
-        : recommended.length
-          ? html`
-              <div class="recommend-label">本房间的设备</div>
-              <div class="chips">
-                ${recommended.map(
-                  (option) => html`
-                    <button class="chip" title=${option.entityId} @click=${() => handlers.onBindEntity(furniture.id ?? "", option.entityId)}>
-                      ${option.yeelight ? "⚡ " : ""}${option.name}
-                    </button>
-                  `
-                )}
-              </div>
-            `
-          : nothing}
+      ${furniture.entity ? renderBoundCard(furniture.entity, current, state.areaNames, () => handlers.onBindEntity(furniture.id ?? "", "")) : nothing}
 
-      <label class="field-label">${furniture.entity ? "换一个实体" : "全部实体"}
-        <select
-          class="entity-picker"
-          data-entity-picker
-          .value=${furniture.entity ?? ""}
-          @change=${(event: Event) => handlers.onBindEntity(furniture.id ?? "", (event.target as HTMLSelectElement).value)}
-        >
-          <option value="">（不绑定）</option>
-          ${recommended.length
-            ? html`<optgroup label="本房间 / 易来">${recommended.map((option) => renderEntityOption(option, state, furniture.entity))}</optgroup>`
-            : nothing}
-          ${others.length
-            ? html`<optgroup label="其它">${others.map((option) => renderEntityOption(option, state, furniture.entity))}</optgroup>`
-            : nothing}
-        </select>
-      </label>
-      ${!recommended.length && !others.length ? html`<p class="hint">没有可绑定的实体：这个品类对应 HA 里还没有设备。</p>` : nothing}
+      ${renderEntityPicker(
+        { current: furniture.entity, ranked, entities: state.entities, filter: state.filter, areaNames: state.areaNames },
+        {
+          onBind: (entityId) => handlers.onBindEntity(furniture.id ?? "", entityId),
+          onFilter: handlers.onFilter
+        }
+      )}
 
       <label class="field-label">灯具类型
         <select
@@ -302,6 +543,28 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
         />
         <span class="slider-value">${Math.round(labelScale * 100)}%</span>
       </div>
+
+      <!-- 高度：离地高度决定立体图里物件底边（悬挂件是顶边）离地多高；自身高度决定它多高。
+           两个都"默认"时按品类目录画（沙发 0.75m 高、开关 1.3m 高…）。 -->
+      <div class="group-subtitle">高度</div>
+      ${heightField({
+        caption: "离地高度",
+        value: furniture.baseHeightM,
+        fallback: defaultBaseHeight(furniture),
+        min: FURNITURE_BASE_HEIGHT_MIN_M,
+        max: FURNITURE_BASE_HEIGHT_MAX_M,
+        apply: (next) => handlers.onSetHeight({ baseHeightM: next }),
+        tip: "物件底边离地多高（顶部悬挂的卷帘 / 百叶按顶边算）。立体图按它抬升；平面图不表达。"
+      })}
+      ${heightField({
+        caption: "自身高度",
+        value: furniture.heightM,
+        fallback: defaultFurnitureHeight(furniture.type),
+        min: FURNITURE_HEIGHT_MIN_M,
+        max: FURNITURE_HEIGHT_MAX_M,
+        apply: (next) => handlers.onSetHeight({ heightM: next }),
+        tip: "物件自己多高。立体图按它拉伸；贴墙件、悬挂件会被剖切墙高（1.6m）裁掉露出来的那一截。"
+      })}
 
       <div class="actions-row">
         <button class="subtle grow" @click=${() => handlers.onResetSize()}>恢复默认尺寸${furniture.size ? "" : "（已是默认）"}</button>

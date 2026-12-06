@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TemplateResult } from "lit";
 
-import "../src/index";
+import "../src/register";
 
 import {
   ONBOARDING_DONE_ENTITY,

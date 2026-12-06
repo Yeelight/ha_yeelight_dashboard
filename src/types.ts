@@ -1,3 +1,6 @@
+import type { FloorplanEnvironmentConfig } from "./domain/floorplan/environment-config";
+import type { FloorplanWidget } from "./domain/floorplan/widgets-model";
+
 export type DashboardProfile = "standard" | "lighting" | "panel" | "advanced";
 export type DashboardScope = "yeelight_only" | "yeelight_and_area" | "all_area_devices";
 export type LayoutMode = "sections" | "canvas";
@@ -43,6 +46,10 @@ export type YeelightDashboardConfig = {
     hidden: string;
   };
   layout_overrides?: DashboardLayoutOverrides;
+  /** 户型图「家庭看板」挂件：undefined = 用户没配置过（按默认集渲染），[] = 全删了。 */
+  floorplan_widgets?: FloorplanWidget[];
+  /** 3D 户型图的自然光 / 天气设置：默认跟随 HA（sun.sun + weather.*），手动时各项由配置决定。 */
+  floorplan_environment?: FloorplanEnvironmentConfig;
 };
 
 export type HassEntity = {
@@ -56,9 +63,18 @@ export type HassEntity = {
 export type HomeAssistant = {
   states: Record<string, HassEntity>;
   areas?: AreaRegistryEntry[];
+  /** HA 前端自带的设备 / 实体注册表快照（2024.3+ 的 hass 对象上直接挂着），卡片里读厂商 / 型号、entity_category。 */
+  devices?: Record<string, DeviceRegistryEntry>;
+  entities?: Record<string, EntityRegistryEntry>;
+  language?: string;
   connected?: boolean;
   locale?: { language?: string };
-  themes?: { themes?: Record<string, unknown> };
+  themes?: { themes?: Record<string, unknown>; darkMode?: boolean; theme?: string };
+  selectedTheme?: { theme?: string; dark?: boolean };
+  /** 当前登录用户：id 用来认出他自己的 person 实体；is_admin / is_owner 用来判断能不能替全家居改仪表盘配置。 */
+  user?: { id?: string; is_admin?: boolean; is_owner?: boolean };
+  /** HA 自己的文案本地化（预设模式、动作名等由 HA 翻译，不另抄一份词表）。 */
+  localize?: (key: string, values?: Record<string, unknown>) => string;
   callService?: (
     domain: string,
     service: string,
@@ -67,9 +83,18 @@ export type HomeAssistant = {
   ) => Promise<unknown>;
   services?: Record<string, Record<string, unknown>>;
   callWS?: <T = unknown>(message: Record<string, unknown>) => Promise<T>;
+  /** 当前仪表盘的 url_path（如 "yeelight"）：挂件配置保存时要读写它的 lovelace 配置。 */
+  panelUrl?: string;
   /** HA 前端连接对象：只用到 subscribeEvents（户型卡订阅 lucore_floorplan_saved） */
   /** subscribeEvents 是异步的：返回 Promise<unsubscribe>（曾经按同步写，断开时"unsubscribe is not a function"且监听泄漏）。 */
-  connection?: { subscribeEvents?: (callback: (event: unknown) => void, eventType: string) => Promise<() => void> };
+  connection?: {
+    subscribeEvents?: (callback: (event: unknown) => void, eventType: string) => Promise<() => void>;
+    /** 订阅式 WS 命令（天气预报用它）：返回 Promise<unsubscribe>，unsubscribe 可能不是函数。 */
+    subscribeMessage?: (
+      callback: (message: unknown) => void,
+      subscription: Record<string, unknown>
+    ) => Promise<unknown>;
+  };
   auth?: unknown;
   /**
    * HA 前端带鉴权的 fetch。注意：运行时签名只有 (path, auth)，会忽略
@@ -131,6 +156,8 @@ export type LovelaceViewConfig = {
   type?: string;
   theme?: string;
   sections?: LovelaceSectionConfig[];
+  /** sections 视图最多铺几列（HA 默认随内容 1~4 列浮动；固定列数，卡片左缘才不会跳）。 */
+  max_columns?: number;
   cards?: LovelaceCardConfig[];
   style?: Record<string, string>;
   subview?: boolean;

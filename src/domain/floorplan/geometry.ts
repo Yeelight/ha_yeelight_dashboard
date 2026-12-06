@@ -100,6 +100,50 @@ export type WallOpeningSymbol = {
   frames: Array<[number, number, number, number]>;
 };
 
+/** 多边形的有向面积（鞋带公式）：符号给出绕向，用来求每条边的内法向。 */
+function signedArea(polygon: ReadonlyArray<readonly [number, number]>): number {
+  let sum = 0;
+  for (let index = 0; index < polygon.length; index += 1) {
+    const a = polygon[index];
+    const b = polygon[(index + 1) % polygon.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return sum / 2;
+}
+
+/**
+ * 房间第 edgeIndex 条边的内法向。
+ *
+ * 不用「指向包围盒中心」来判断：L 形房间的包围盒中心可能落在墙的另一侧，
+ * 甚至正好落在墙上（内凹角）。按多边形绕向求出来，再用一个内点探针兜底。
+ */
+export function edgeInwardNormal(
+  room: { polygon: ReadonlyArray<readonly [number, number]> },
+  edgeIndex: number
+): [number, number] | null {
+  const polygon = room.polygon;
+  const count = polygon.length;
+  if (count < 3 || edgeIndex < 0 || edgeIndex >= count) return null;
+  const a = polygon[edgeIndex];
+  const b = polygon[(edgeIndex + 1) % count];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const length = Math.hypot(dx, dy);
+  if (length < 1e-6) return null;
+  const clockwise = signedArea(polygon) < 0;
+  let nx = clockwise ? dy / length : -dy / length;
+  let ny = clockwise ? -dx / length : dx / length;
+  // 探针：法向是从边中点往房间里戳 3 cm，戳不到里面就说明绕向判断被自相交或脏数据带偏了
+  const mx = (a[0] + b[0]) / 2;
+  const my = (a[1] + b[1]) / 2;
+  if (!pointInPolygon([mx + nx * 0.03, my + ny * 0.03], polygon)) {
+    nx = -nx;
+    ny = -ny;
+  }
+  // `|| 0` 把 −0 归成 0：轴对齐的边算出来常是 −0，断言和序列化都嫌它
+  return [nx || 0, ny || 0];
+}
+
 /**
  * 门窗的平面符号：单开/双开/推拉/纯洞口，铰链端与内外开向都参与计算。
  *
@@ -132,17 +176,10 @@ function openingBasis(
   const dy = b[1] - a[1];
   const edgeLen = Math.hypot(dx, dy);
   if (edgeLen === 0) return null;
-  // 内法向 = 边向量旋转 90° 后朝房间质心的一侧
-  const cx = room.bounds.minX + (room.bounds.maxX - room.bounds.minX) / 2;
-  const cy = room.bounds.minY + (room.bounds.maxY - room.bounds.minY) / 2;
-  const mx = (a[0] + b[0]) / 2;
-  const my = (a[1] + b[1]) / 2;
-  let nx = -dy / edgeLen;
-  let ny = dx / edgeLen;
-  if (nx * (cx - mx) + ny * (cy - my) < 0) {
-    nx = -nx;
-    ny = -ny;
-  }
+  // 内法向按多边形绕向求（见 edgeInwardNormal），不再指向包围盒中心——L 形房间会指到墙外
+  const inward = edgeInwardNormal(room, fixture.edgeIndex % polygon.length);
+  if (!inward) return null;
+  const [nx, ny] = inward;
   const seg = edgeSegmentAt(room, fixture.edgeIndex, fixture.offsetRatio, fixture.width);
   const len = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
   if (len === 0) return null;
@@ -236,6 +273,147 @@ export function doorSymbol(room: FloorplanRoomGeometry, door: FloorplanWallFixtu
   };
 }
 
+/** 平面图上「半开」的门扇从关闭位置转出的角度；与立体（opening-models.ts 的 OPENING_AJAR_DEG）同值，两处读起来才是同一扇门。 */
+export const DOOR_PLAN_AJAR_DEG = 55;
+
+/** 门扇 / 窗扇全开时从关闭位置转出的角度（与墙垂直）。 */
+export const OPENING_SWING_MAX_DEG = 90;
+
+/** 开合比例夹到 0–1；坏值（NaN / 非数）视为"没有实时数据"。 */
+export function clampOpenRatio(value: number | null | undefined): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.max(0, Math.min(1, value));
+}
+
+/**
+ * 实时开合位置（0–100，HA cover 的 current_position 口径：100 = 全开）→ 开合比例 0–1。
+ * 没报位置返回 null，调用方退回文档里的静态开合状态。
+ */
+export function openRatioFromPosition(position: number | null | undefined): number | null {
+  const ratio = clampOpenRatio(position === null || position === undefined ? NaN : position / 100);
+  return ratio;
+}
+
+/**
+ * 把全开的扇线（枢轴 p → 扇尖 t）折回到 `angleDeg`，同时给出从关闭位置扫到当前扇尖的弧。
+ *
+ * 枢轴落在洞口哪一端，关闭后的扇尖就往另一端量一个扇长；折回去的角度 0 = 关闭、90 = 全开。
+ * 平开门（doorPlanSymbol）与平开窗（windowSymbol）共用这一段，平面图上两种扇才转得一样。
+ */
+function foldLeaf(
+  px: number,
+  py: number,
+  tx: number,
+  ty: number,
+  cut: { x1: number; y1: number; x2: number; y2: number },
+  angleDeg: number
+): { leaf: [number, number, number, number]; arc: string } {
+  const length = Math.hypot(cut.x2 - cut.x1, cut.y2 - cut.y1);
+  const ux = length === 0 ? 1 : (cut.x2 - cut.x1) / length;
+  const uy = length === 0 ? 0 : (cut.y2 - cut.y1) / length;
+  const pivot: [number, number] = [r7(px), r7(py)];
+  // 枢轴在洞口的哪一端，关闭后的扇尖就往另一端量一个扇长
+  const fromStart = Math.hypot(px - cut.x1, py - cut.y1) <= Math.hypot(px - cut.x2, py - cut.y2);
+  const direction = fromStart ? 1 : -1;
+  const radius = Math.hypot(tx - px, ty - py);
+  const closedX = r7(px + ux * direction * radius);
+  const closedY = r7(py + uy * direction * radius);
+  if (angleDeg === 0) {
+    // 关闭：扇平贴洞口线，但仍画一条从关闭位置扫到全开的弧——
+    // 平面图里靠这条弧才认得出「这是一樘平开门」，否则关着的门只是墙缝里一根线，和窗分不开
+    return {
+      leaf: [pivot[0], pivot[1], closedX, closedY],
+      arc: arcPath(pivot, [closedX, closedY], [tx, ty], radius)
+    };
+  }
+  const theta = (angleDeg * Math.PI) / 180;
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  const tipX = r7(px + (closedX - px) * cos + (tx - px) * sin);
+  const tipY = r7(py + (closedY - py) * cos + (ty - py) * sin);
+  return {
+    leaf: [pivot[0], pivot[1], tipX, tipY],
+    arc: arcPath(pivot, [closedX, closedY], [tipX, tipY], radius)
+  };
+}
+
+/** 开合角度：实时比例（0–1）优先，否则按文档里的静态状态折算。 */
+function planSwingDegrees(openRatio: number | null, state: string): number {
+  if (openRatio !== null) return openRatio * OPENING_SWING_MAX_DEG;
+  return state === "open" ? OPENING_SWING_MAX_DEG : state === "ajar" ? DOOR_PLAN_AJAR_DEG : 0;
+}
+
+/**
+ * 平面图上的门：在 doorSymbol（门扇转到与墙垂直）的基础上按开启状态折回去。
+ * 关闭 = 扇落回洞口线、不画弧；半开 = 从关闭位置转出 DOOR_PLAN_AJAR_DEG、弧只画这一段；全开 = doorSymbol 原样。
+ * 推拉门关闭时两扇错位叠合，打开后有一扇完全拉到一端（铰链端 = 停靠端）。
+ *
+ * `openRatio`（0–1）是实时开合比例：仪表盘上拖了滑杆、或绑了报位置的 cover 时传入，
+ * 它覆盖文档里的静态 state；不传则按 state 画（编辑器画布走这条）。
+ *
+ * 立体不在这里取值——它要的是全开时的枢轴与扇尖，再自己按状态转（见 opening-models.ts）。
+ */
+export function doorPlanSymbol(
+  room: FloorplanRoomGeometry,
+  door: FloorplanWallFixture,
+  openRatio?: number | null
+): WallOpeningSymbol | null {
+  const symbol = doorSymbol(room, door);
+  if (!symbol) return null;
+  const props = door as typeof door & { kind?: string; hinge?: "start" | "end"; state?: string };
+  const kind = props.kind ?? "single";
+  const state = props.state ?? "closed";
+  const { cut } = symbol;
+  if (kind === "opening") return symbol;
+  const live = clampOpenRatio(openRatio);
+
+  if (kind === "sliding") {
+    // 实时比例：0 = 两扇叠合（关），1 = 一扇完全拉到停靠端（开）；没有实时数据时按静态状态二选一
+    const ratio = live !== null ? live : state === "closed" ? 0 : 1;
+    if (ratio <= 0) return symbol;
+    const first = symbol.leaves[0];
+    const second = symbol.leaves[1];
+    if (!first || !second) return symbol;
+    // 两轨相对洞口线的偏移直接从现有两扇上量出来，不重算 gap
+    const onFirstRail = (t0: number, t1: number): [number, number, number, number] => {
+      const ox = first[0] - cut.x1;
+      const oy = first[1] - cut.y1;
+      return [
+        r7(cut.x1 + (cut.x2 - cut.x1) * t0 + ox),
+        r7(cut.y1 + (cut.y2 - cut.y1) * t0 + oy),
+        r7(cut.x1 + (cut.x2 - cut.x1) * t1 + ox),
+        r7(cut.y1 + (cut.y2 - cut.y1) * t1 + oy)
+      ];
+    };
+    const onSecondRail = (t0: number, t1: number): [number, number, number, number] => {
+      const ox = second[2] - cut.x2;
+      const oy = second[3] - cut.y2;
+      return [
+        r7(cut.x1 + (cut.x2 - cut.x1) * t0 + ox),
+        r7(cut.y1 + (cut.y2 - cut.y1) * t0 + oy),
+        r7(cut.x1 + (cut.x2 - cut.x1) * t1 + ox),
+        r7(cut.y1 + (cut.y2 - cut.y1) * t1 + oy)
+      ];
+    };
+    // 行程 = 0.44 个洞口长：关时扇占 [0, 0.56]，开时占 [0.44, 1]；中间按比例插值
+    return props.hinge === "end"
+      ? { cut, leaves: [onFirstRail(0.44 * ratio, 0.56 + 0.44 * ratio), second], arcs: [], frames: [] }
+      : { cut, leaves: [first, onSecondRail(0.44 - 0.44 * ratio, 1 - 0.44 * ratio)], arcs: [], frames: [] };
+  }
+
+  const angle = planSwingDegrees(live, state);
+  if (angle === OPENING_SWING_MAX_DEG) return symbol;
+  if (Math.hypot(cut.x2 - cut.x1, cut.y2 - cut.y1) === 0) return symbol;
+  const leaves: Array<[number, number, number, number]> = [];
+  const arcs: string[] = [];
+  for (const [px, py, tx, ty] of symbol.leaves) {
+    const folded = foldLeaf(px, py, tx, ty, cut, angle);
+    leaves.push(folded.leaf);
+    arcs.push(folded.arc);
+  }
+  return { cut, leaves, arcs, frames: [] };
+}
+
 /**
  * 圆弧 path：绕 pivot 从 from 扫到 to（两者到 pivot 等距，夹角 < 180°）。
  *
@@ -250,8 +428,15 @@ function arcPath(pivot: [number, number], from: [number, number], to: [number, n
 /**
  * 窗：`kind` 决定画法——固定窗两条平行双线，推拉窗中间断口，平开窗带开启弧，
  * 纯洞口只抹墙。窗框始终贴墙厚中线两侧，保证"墙被挖开装了玻璃"的观感。
+ *
+ * `openRatio`（0–1）是实时开合比例，只对推拉窗（外轨那扇向洞口起点滑）与平开窗（扇从关闭位置转出）有意义；
+ * 不传 = 两扇叠合 / 扇半开（编辑器画布走这条）。固定窗、纯洞口不响应它。
  */
-export function windowSymbol(room: FloorplanRoomGeometry, win: FloorplanWallFixture): WallOpeningSymbol | null {
+export function windowSymbol(
+  room: FloorplanRoomGeometry,
+  win: FloorplanWallFixture,
+  openRatio?: number | null
+): WallOpeningSymbol | null {
   const basis = openingBasis(room, win);
   if (!basis) return null;
   const { seg, nx, ny, len } = basis;
@@ -263,6 +448,7 @@ export function windowSymbol(room: FloorplanRoomGeometry, win: FloorplanWallFixt
   const half = WALL_THICKNESS_M / 2;
   const inner: [number, number] = [nx * half, ny * half];
   const outer: [number, number] = [-nx * half, -ny * half];
+  const live = clampOpenRatio(openRatio);
 
   if (kind === "casement") {
     // 平开窗：一扇贴墙偏移的玻璃线 + 朝内开启的半弧
@@ -270,20 +456,27 @@ export function windowSymbol(room: FloorplanRoomGeometry, win: FloorplanWallFixt
     const tip: [number, number] = [r7(pivot[0] + nx * len), r7(pivot[1] + ny * len)];
     const [gx1, gy1] = along(seg, 0, inner[0] * 1.6, inner[1] * 1.6);
     const [gx2, gy2] = along(seg, 1, inner[0] * 1.6, inner[1] * 1.6);
-    return {
-      cut,
-      leaves: [[gx1, gy1, gx2, gy2], [pivot[0], pivot[1], tip[0], tip[1]]],
-      arcs: [arcPath(pivot, along(seg, 1), tip, len)],
-      frames: []
-    };
+    // 没有实时数据、或已全开：沿用"半开"的示意扇（平面图上的窗扇只是个符号，不代表真实开度）
+    if (live === null || live >= 1) {
+      return {
+        cut,
+        leaves: [[gx1, gy1, gx2, gy2], [pivot[0], pivot[1], tip[0], tip[1]]],
+        arcs: [arcPath(pivot, along(seg, 1), tip, len)],
+        frames: []
+      };
+    }
+    const folded = foldLeaf(pivot[0], pivot[1], tip[0], tip[1], cut, live * OPENING_SWING_MAX_DEG);
+    return { cut, leaves: [[gx1, gy1, gx2, gy2], folded.leaf], arcs: [folded.arc], frames: [] };
   }
 
   if (kind === "sliding") {
-    // 推拉窗：两扇错位的平行玻璃，中间留一道叠缝，两端各一封口
+    // 推拉窗：两扇错位的平行玻璃，中间留一道叠缝，两端各一封口。
+    // 外轨那扇随开合比例向洞口起点滑：0 = 与内轨扇在中段叠合（关），1 = 完全收进内轨扇后面（开）
+    const ratio = live ?? 0;
     const [ax1, ay1] = along(seg, 0, inner[0], inner[1]);
     const [ax2, ay2] = along(seg, 0.58, inner[0], inner[1]);
-    const [bx1, by1] = along(seg, 0.42, outer[0], outer[1]);
-    const [bx2, by2] = along(seg, 1, outer[0], outer[1]);
+    const [bx1, by1] = along(seg, 0.42 - 0.42 * ratio, outer[0], outer[1]);
+    const [bx2, by2] = along(seg, 1 - 0.42 * ratio, outer[0], outer[1]);
     // 封口线：沿墙厚方向连接内外两条玻璃线的端点
     const cap = (x: number, y: number): [number, number, number, number] => [
       r7(x + inner[0]),
@@ -338,7 +531,10 @@ export function polygonArea(polygon: FloorplanGeometryLayer["rooms"][number]["po
  * 点是否在多边形内（射线法，边界算在内）。
  * 用途：判断一件家具落在哪个房间，从而知道它该推荐哪个 HA 区域的实体。
  */
-export function pointInPolygon(point: FloorplanPoint, polygon: FloorplanPoint[]): boolean {
+export function pointInPolygon(
+  point: FloorplanPoint,
+  polygon: ReadonlyArray<readonly [number, number]>
+): boolean {
   let inside = false;
   for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index++) {
     const [xi, yi] = polygon[index];
@@ -347,6 +543,28 @@ export function pointInPolygon(point: FloorplanPoint, polygon: FloorplanPoint[])
     if (intersects) inside = !inside;
   }
   return inside;
+}
+
+/**
+ * 房间里的设备 = HA 分到这个区域的实体 + 落在这间房里、HA 还没分区域的已绑定设备。
+ *
+ * 按位置归属是对 HA 的补充而不是覆盖：实体只要在 HA 里有区域，就以 HA 为准。
+ * 图上画着一盏床头灯、点开房间却写「0 个设备」，就是因为那盏灯没进任何区域。
+ */
+export function roomEntityIds(
+  areaId: string,
+  areaEntities: ReadonlyArray<string>,
+  layer: Pick<FloorplanGeometryLayer, "rooms" | "furniture">,
+  entityAreaOf: (entityId: string) => string | null | undefined
+): string[] {
+  const room = layer.rooms.find((item) => item.areaId === areaId);
+  if (!room) return [...areaEntities];
+  const placed = layer.furniture
+    .filter((item) => item.entityId && !areaEntities.includes(item.entityId) && pointInPolygon(item.at, room.polygon))
+    .map((item) => item.entityId as string)
+    // 同一个实体绑在两件家具上时只算一次
+    .filter((entityId, index, all) => all.indexOf(entityId) === index && !entityAreaOf(entityId));
+  return [...areaEntities, ...placed];
 }
 
 /** 房间面积（平方米，保留 1 位小数）。 */

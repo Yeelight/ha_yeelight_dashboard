@@ -6,6 +6,7 @@ import type { CanvasLayoutBox } from "../../../shared/layout/types";
 import { layoutFromPointerDelta, normalizeCanvasBox, type CanvasGridMetrics, type CanvasPointerMode } from "../../../shared/layout/canvas-pointer";
 import { localize, type TranslationKey } from "../../../shared/i18n/index";
 import { canvasViewStyles } from "./canvas-view.styles";
+import { cancelColorSchemeSync, scheduleColorSchemeSync, themeChanged, themeSignature, type ThemeSignature } from "../../../shared/styles/scheme";
 
 export const CANVAS_VIEW_TAG = "yeelight-dashboard-canvas-view";
 
@@ -48,10 +49,25 @@ export class YeelightDashboardCanvasView extends LitElement {
   private activeKey = "";
   private pointer?: ActivePointer;
   private studioFeedback = "";
+  private signature: ThemeSignature | undefined;
 
   setConfig(config: LovelaceViewConfig): void {
     this.config = { ...config, cards: Array.isArray(config.cards) ? config.cards : [] };
     this.requestUpdate();
+  }
+
+  protected override updated(): void {
+    // 看板视图没有卡面，按自己的背景判断浅 / 深色（读不到就退回 HA 的深色开关）。
+    const signature = themeSignature(this.hass);
+    if (themeChanged(this.signature, signature)) {
+      this.signature = signature;
+      scheduleColorSchemeSync(this, { probe: this, darkMode: signature.darkMode });
+    }
+  }
+
+  override disconnectedCallback(): void {
+    cancelColorSchemeSync(this);
+    super.disconnectedCallback();
   }
 
   protected override render(): TemplateResult {

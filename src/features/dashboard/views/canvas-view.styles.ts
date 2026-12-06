@@ -1,6 +1,12 @@
 import { css } from "lit";
 
+import { colorTextTokens, dashboardColorTokens } from "../../../shared/styles/tokens";
+
 export const canvasViewStyles = css`
+  /* 和卡片共用同一组颜色令牌（data-scheme 由 canvas-view 按背景亮度标出来）。 */
+  ${dashboardColorTokens}
+  ${colorTextTokens}
+
   :host {
     display: block;
     min-width: 0;
@@ -21,7 +27,7 @@ export const canvasViewStyles = css`
     position: relative;
     min-width: 0;
     min-height: 0;
-    border-radius: var(--ha-card-border-radius, 8px);
+    border-radius: var(--yd-radius-card);
   }
 
   .slot > :not(.slot-toolbar) {
@@ -30,14 +36,14 @@ export const canvasViewStyles = css`
   }
 
   .slot.editing {
-    outline: 1px dashed color-mix(in srgb, var(--primary-color, #03a9f4) 46%, transparent);
+    outline: 1px dashed var(--yd-edge);
     outline-offset: 2px;
   }
 
   .slot.active {
     outline-style: solid;
     outline-width: 2px;
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--yd-selected-color) 18%, transparent);
   }
 
   .slot.dragging {
@@ -54,7 +60,7 @@ export const canvasViewStyles = css`
     gap: 6px;
     padding: 4px;
     border: 1px solid color-mix(in srgb, var(--divider-color, rgba(0, 0, 0, 0.12)) 70%, transparent);
-    border-radius: 8px;
+    border-radius: var(--yd-radius-card);
     background: color-mix(in srgb, var(--ha-card-background, #fff) 94%, transparent);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
     opacity: 0.84;
@@ -107,7 +113,7 @@ export const canvasViewStyles = css`
     margin-block-end: 12px;
     padding: 10px 12px;
     border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
-    border-radius: var(--ha-card-border-radius, 8px);
+    border-radius: var(--yd-radius-card);
     background: color-mix(in srgb, var(--card-background-color, #fff) 92%, var(--secondary-background-color, #f5f5f5));
   }
 
@@ -139,7 +145,7 @@ export const canvasViewStyles = css`
     align-items: center;
     gap: 8px;
     width: fit-content;
-    color: var(--primary-color, #03a9f4);
+    color: var(--yd-primary-text);
     cursor: pointer;
     font-size: 12px;
     font-weight: 650;
@@ -159,9 +165,9 @@ export const canvasViewStyles = css`
     height: 32px;
     min-height: 32px;
     border: 1px solid color-mix(in srgb, var(--divider-color, rgba(0, 0, 0, 0.12)) 70%, transparent);
-    border-radius: 8px;
+    border-radius: var(--yd-radius-card);
     background: var(--card-background-color, #fff);
-    color: var(--primary-color, #03a9f4);
+    color: var(--yd-primary-text);
     cursor: pointer;
   }
 
@@ -191,7 +197,7 @@ export const canvasViewStyles = css`
     min-height: 34px;
     min-width: 0;
     border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
-    border-radius: 8px;
+    border-radius: var(--yd-radius-card);
     padding: 0 8px;
     background: var(--secondary-background-color, #f5f5f5);
     color: var(--primary-text-color, #212121);

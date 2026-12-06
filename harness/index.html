@@ -28,8 +28,8 @@
         margin-top: 16px;
       }
 
+      /* 产品卡不钉高度：分区视图里卡片默认按内容自动撑高，这里验证的正是这一点。 */
       .product-grid > * {
-        height: 360px;
         min-height: 0;
       }
 
@@ -48,6 +48,9 @@
     <div class="product-grid" id="product-cards"></div>
     <yeelight-dashboard-canvas-view></yeelight-dashboard-canvas-view>
     <script type="module">
+      // 资源入口只同步注册 strategy 元素，卡片由主包异步注册（HA 只给 strategy 元素 5 秒）：先等卡片定义好
+      await customElements.whenDefined("yeelight-dashboard-hero-card");
+      await customElements.whenDefined("yeelight-dashboard-canvas-view");
       const card = document.querySelector("#hero");
       card.setConfig({ type: "custom:yeelight-dashboard-hero-card", entities: ["light.ceiling", "scene.movie", "update.gateway"] });
       card.hass = {

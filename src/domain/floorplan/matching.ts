@@ -11,6 +11,7 @@
  * 纯函数、无副作用，便于单测。
  */
 import { furnitureCategory } from "./catalog";
+import { DOMAIN_BY_KIND, kindGroupOf } from "./entity-kinds";
 import type { FloorplanDocFurniture } from "./types";
 
 /** 候选实体的最小描述（与编辑器的 EntityOption 兼容）。 */
@@ -30,24 +31,27 @@ export type MatchSuggestion = {
   score: number;
 };
 
-/** 品类 → 可接受的实体域。与 fixture-group 的推荐域保持一致。 */
-const DOMAINS_BY_KIND: Record<string, string[]> = {
+/**
+ * 自动匹配可接受的域：比编辑器候选的"推荐域"窄一档。
+ *
+ * 手动选实体时可以绑任何域（把天气摆进客厅没人管），但自动绑错比不绑更糟：
+ * 把"空调"绑到同房间的某个开关上，3D 里会在错误的位置冒出一台"开了的空调"。
+ * 所以自动匹配只在"这个域几乎不会认错"的品类上给建议。
+ */
+const AUTO_MATCH_DOMAINS: Record<string, string[]> = {
   light: ["light", "switch"],
   cover: ["cover"],
   sensor: ["binary_sensor", "sensor"],
   media: ["media_player"],
   climate: ["climate", "switch"],
-  switch: ["switch", "light", "input_boolean", "scene"]
+  switch: ["switch", "light", "input_boolean", "scene"],
+  lock: ["lock"],
+  camera: ["camera"],
+  vacuum: ["vacuum"]
 };
 
-function kindOf(item: Pick<FloorplanDocFurniture, "type" | "light">): keyof typeof DOMAINS_BY_KIND {
-  if (item.light) return "light";
-  const type = item.type;
-  if (type === "curtain" || type === "curtain-motor" || type === "curtain-track") return "cover";
-  if (type.endsWith("-sensor") || type === "smoke-alarm" || type === "gas-alarm") return "sensor";
-  if (type === "tv" || type === "speaker" || type === "projector" || type === "smart-panel" || type === "full-screen-panel") return "media";
-  if (type === "air-conditioner" || type === "ac-companion" || type === "water-heater") return "climate";
-  return "switch";
+function domainsOf(item: Pick<FloorplanDocFurniture, "type" | "light">): string[] {
+  return AUTO_MATCH_DOMAINS[kindGroupOf(item.type, Boolean(item.light))] ?? [];
 }
 
 /** 名称相似度：去掉品类词后比较包含关系。0 = 无关，1 = 完全一致。 */
@@ -93,7 +97,7 @@ export function suggestBindings(
   const suggestions: MatchSuggestion[] = [];
   for (const item of items) {
     if (!item.id || item.entity) continue;
-    const domains = DOMAINS_BY_KIND[kindOf(item)];
+    const domains = domainsOf(item);
     const areaId = roomAreaOf(item);
     const scored = candidates
       .filter((candidate) => !used.has(candidate.entityId) && domains.includes(candidate.domain))

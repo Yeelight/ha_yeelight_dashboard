@@ -1,8 +1,9 @@
 import { html, nothing, type TemplateResult } from "lit";
 
-import { localize, stateText, type TranslationKey } from "../../../shared/i18n/index";
+import { entityReadingText, localize, type TranslationKey } from "../../../shared/i18n/index";
 import { actionFor, actionLabel, fireMoreInfo, navigateToTarget, type EntityAction } from "../../../domain/actions";
 import { preferMeaningfulEntities } from "../../../domain/entity-priority";
+import { renderEntityTile, routineReading, routineTrailing } from "./entity-tile";
 import type { DashboardAreaSummary, DashboardCardSummary, HomeAssistant, NormalizedEntity } from "../types";
 
 export type ProductRenderHost = HTMLElement & {
@@ -26,11 +27,13 @@ export function renderDevicesBoard(
   const devices = focusDevices(source, subtype).slice(0, subtype === "single" ? 1 : limit);
   if (!devices.length && !areas.length) return html`<div class="empty">${localize(host.hass, "empty.no_entities")}</div>`;
   const primary = primaryDevice(devices);
+  // 总览 / 列表档：头部指标已经交代了在线、问题和可控数量，正文只留区域与设备本身，避免同一组数字出现两遍。
+  const lean = !subtype || subtype === "activity" || subtype === "list";
   return html`
     <div class="devices-board">
       ${areas.length ? html`<div class="area-strip compact-strip">${areas.slice(0, 3).map(renderAreaPill)}</div>` : nothing}
-      ${primary ? renderDeviceFeature(host, primary, showActions) : nothing}
-      ${devices.length ? renderDeviceLanes(host, devices) : nothing}
+      ${!lean && primary ? renderDeviceFeature(host, primary, showActions) : nothing}
+      ${!lean && devices.length ? renderDeviceLanes(host, devices) : nothing}
       ${devices.length ? html`<div class=${subtype === "list" ? "entity-list compact" : "device-grid"}>${devices.map((entity) => renderDeviceRow(host, entity, showActions))}</div>` : nothing}
     </div>
   `;
@@ -42,10 +45,13 @@ export function renderRoutinesBoard(
   limit: number,
   showActions: boolean,
   renderActionTile: (entity: NormalizedEntity) => TemplateResult,
-  subtype?: string
+  subtype?: string,
+  zones: readonly string[] = []
 ): TemplateResult {
   const routines = focusRoutines(summary.routines, subtype);
   if (!routines.length) return html`<div class="empty">${localize(host.hass, "empty.no_routines")}</div>`;
+  // overview：五个分区各列各的，不再把全部例程塞进一个磁贴网格。
+  if (subtype === "overview") return renderRoutineZones(host, routines, limit, showActions, zones);
   if (isSingleRoutineSubtype(subtype)) {
     return html`
       <div class="section-label">${routineLabel(host.hass, subtype)}</div>
@@ -59,6 +65,44 @@ export function renderRoutinesBoard(
       <div class="routine-feature">${renderRoutineFeature(host, routines[0], showActions)}</div>
       ${renderRoutineChips(host, routines)}
       ${tiles.length ? html`<div class="quick-grid routine-grid">${tiles.map(renderActionTile)}</div>` : nothing}
+    </div>
+  `;
+}
+
+const ROUTINE_ZONES: ReadonlyArray<{ zone: string; domain: string; labelKey: TranslationKey; icon: string }> = [
+  { zone: "scenes", domain: "scene", labelKey: "label.action_scenes", icon: "mdi:movie-open-play" },
+  { zone: "scripts", domain: "script", labelKey: "label.script_actions", icon: "mdi:script-text" },
+  { zone: "automations", domain: "automation", labelKey: "label.automation_actions", icon: "mdi:robot" },
+  { zone: "schedule", domain: "schedule", labelKey: "label.schedule_actions", icon: "mdi:calendar-clock" },
+  { zone: "buttons", domain: "button", labelKey: "label.button_actions", icon: "mdi:button-pointer" }
+];
+
+/** 五个分区：场景 / 脚本 / 自动化 / 日程 / 按钮，各分区只列对应域的例程，空分区不渲染。 */
+function renderRoutineZones(host: ProductRenderHost, routines: NormalizedEntity[], limit: number, showActions: boolean, zones: readonly string[]): TemplateResult {
+  const sections = ROUTINE_ZONES.filter((zone) => (zones.length ? zones.includes(zone.zone) : true))
+    .map((zone) => {
+      const matching = routines.filter((entity) => entity.domain === zone.domain);
+      return { zone, total: matching.length, entities: matching.slice(0, Math.max(1, limit)) };
+    })
+    .filter((section) => section.entities.length > 0);
+  if (!sections.length) return html`<div class="empty">${localize(host.hass, "empty.no_routines")}</div>`;
+  return html`
+    <div class="routine-board routine-zones">
+      ${sections.map(
+        (section) => html`
+          <div class="routine-zone">
+            <div class="routine-zone-head">
+              <ha-icon .icon=${section.zone.icon}></ha-icon>
+              <span class="section-label">${localize(host.hass, section.zone.labelKey)}</span>
+              <small>${section.total > section.entities.length ? `${section.entities.length} / ${section.total}` : section.entities.length}</small>
+            </div>
+            <div class="entity-list compact">${section.entities.map((entity) => renderEntityTile(host, host.hass, entity, showActions ? actionFor(entity) : "", "entity-row", {
+                reading: routineReading(host.hass, entity),
+                trailing: showActions ? routineTrailing(host, host.hass) : undefined
+              }))}</div>
+          </div>
+        `
+      )}
     </div>
   `;
 }
@@ -130,7 +174,7 @@ function renderDeviceFeature(host: ProductRenderHost, entity: NormalizedEntity, 
         <span>
           <small>${localize(host.hass, "label.device_focus")}</small>
           <strong>${entity.name}</strong>
-          <em>${entity.domain} · ${stateText(host.hass, entity.state)}</em>
+          <em>${entityReadingText(host.hass, entity)}</em>
         </span>
       </button>
       ${action
@@ -171,49 +215,39 @@ function renderRoutineChips(host: ProductRenderHost, routines: NormalizedEntity[
     },
     {
       icon: "mdi:script-text",
-      labelKey: "label.script_actions" as TranslationKey,
+      labelKey: "metric.scripts" as TranslationKey,
       entities: routines.filter((entity) => entity.domain === "script"),
       target: { viewPath: "scenes", nativePath: "/config/entities?historyBack=1" }
     },
     {
       icon: "mdi:robot",
-      labelKey: "label.automation_actions" as TranslationKey,
+      labelKey: "metric.automations" as TranslationKey,
       entities: routines.filter((entity) => entity.domain === "automation"),
       target: { viewPath: "scenes", nativePath: "/config/entities?historyBack=1" }
     },
     {
       icon: "mdi:button-pointer",
-      labelKey: "label.button_actions" as TranslationKey,
+      labelKey: "metric.buttons" as TranslationKey,
       entities: routines.filter((entity) => entity.domain === "button"),
       target: { viewPath: "scenes", nativePath: "/config/entities?historyBack=1" }
     }
-  ];
+  ].filter((chip) => chip.entities.length > 0);
   return html`
     <div class="routine-type-chips">
       ${chips.map(
         (chip) => html`
-          ${chip.entities[0]
-            ? html`
-                <button
-                  class=${chip.entities.length ? "active routine-chip-link" : "routine-chip-link"}
-                  type="button"
-                  data-view-path=${chip.target.viewPath}
-                  data-native-path=${chip.target.nativePath}
-                  aria-label=${`${localize(host.hass, chip.labelKey)} · ${localize(host.hass, "action.open_view")}`}
-                  @click=${() => navigateToTarget(chip.target)}
-                >
-                  <ha-icon .icon=${chip.icon}></ha-icon>
-                  <strong>${chip.entities.length}</strong>
-                  <small>${localize(host.hass, chip.labelKey)}</small>
-                </button>
-              `
-            : html`
-                <span>
-                  <ha-icon .icon=${chip.icon}></ha-icon>
-                  <strong>${chip.entities.length}</strong>
-                  <small>${localize(host.hass, chip.labelKey)}</small>
-                </span>
-              `}
+          <button
+            class="routine-chip-link"
+            type="button"
+            data-view-path=${chip.target.viewPath}
+            data-native-path=${chip.target.nativePath}
+            aria-label=${`${localize(host.hass, chip.labelKey)} · ${localize(host.hass, "action.open_view")}`}
+            @click=${() => navigateToTarget(chip.target)}
+          >
+            <ha-icon .icon=${chip.icon}></ha-icon>
+            <strong>${chip.entities.length}</strong>
+            <small>${localize(host.hass, chip.labelKey)}</small>
+          </button>
         `
       )}
     </div>
@@ -283,31 +317,17 @@ function renderRoutineFeature(host: ProductRenderHost, entity: NormalizedEntity,
         <ha-icon .icon=${entity.icon}></ha-icon>
         <span>${localize(host.hass, "label.featured_action")}</span>
         <strong>${entity.name}</strong>
-        <small>${stateText(host.hass, entity.state)}</small>
+        <small>${entityReadingText(host.hass, entity)}</small>
       </button>
       ${action
         ? html`<button class="routine-feature-action" type="button" ?disabled=${disabled} @click=${() => host.runEntityAction(entity, action)}>${actionLabel(host.hass, entity, action)}</button>`
-        : html`<span class="routine-feature-state">${stateText(host.hass, entity.state)}</span>`}
+        : html`<span class="routine-feature-state">${entityReadingText(host.hass, entity)}</span>`}
     </div>
   `;
 }
 
 function renderDeviceRow(host: ProductRenderHost, entity: NormalizedEntity, showActions: boolean): TemplateResult {
-  const action = showActions ? actionFor(entity) : "";
-  return html`
-    <div class=${`device-row ${entity.available ? "" : "muted"}`}>
-      <button class="entity-main entity-row-main" type="button" aria-label=${`${entity.name} · ${localize(host.hass, "action.more_info")}`} @click=${() => fireMoreInfo(host, entity.entityId)}>
-        <ha-icon .icon=${entity.icon}></ha-icon>
-        <span>
-          <strong>${entity.name}</strong>
-          <small>${entity.domain} · ${stateText(host.hass, entity.state)}</small>
-        </span>
-      </button>
-      ${action
-        ? html`<button class="text-action" ?disabled=${!entity.available || entity.readOnly} @click=${() => host.runEntityAction(entity, action)}>${actionLabel(host.hass, entity, action)}</button>`
-        : nothing}
-    </div>
-  `;
+  return renderEntityTile(host, host.hass, entity, showActions ? actionFor(entity) : "", "device-row", { showDevice: true });
 }
 
 function renderEnvironmentFeature(host: ProductRenderHost, entity: NormalizedEntity): TemplateResult {
@@ -316,7 +336,7 @@ function renderEnvironmentFeature(host: ProductRenderHost, entity: NormalizedEnt
       <ha-icon .icon=${entity.icon}></ha-icon>
       <div>
         <span>${localize(host.hass, "label.primary_environment")}</span>
-        <strong>${stateText(host.hass, entity.state)}</strong>
+        <strong>${entityReadingText(host.hass, entity)}</strong>
         <small>${entity.name}</small>
       </div>
     </button>
@@ -327,7 +347,7 @@ function renderEnvironmentStat(host: ProductRenderHost, entity: NormalizedEntity
   return html`
     <button class=${`environment-stat ${entity.available ? "" : "muted"}`} type="button" @click=${() => fireMoreInfo(host, entity.entityId)}>
       <ha-icon .icon=${entity.icon}></ha-icon>
-      <strong>${stateText(host.hass, entity.state)}</strong>
+      <strong>${entityReadingText(host.hass, entity)}</strong>
       <span>${entity.name}</span>
     </button>
   `;

@@ -1,6 +1,6 @@
 import { html, nothing, type TemplateResult } from "lit";
 
-import { localize, stateText, type TranslationKey } from "../../../shared/i18n/index";
+import { domainStateText, entityReadingText, entityStateText, localize, type TranslationKey } from "../../../shared/i18n/index";
 import { actionFor, actionLabel, fireMoreInfo, type EntityAction } from "../../../domain/actions";
 import { preferMeaningfulEntities } from "../../../domain/entity-priority";
 import type { DashboardCardSummary, HomeAssistant, NormalizedEntity } from "../types";
@@ -48,7 +48,7 @@ export function renderAirBoard(host: ComfortRenderHost, summary: DashboardCardSu
           <span class="comfort-copy">
             <small>${localize(host.hass, subtype === "humidifier" ? "label.humidity_focus" : "label.air_focus")}</small>
             <strong>${primary.name}</strong>
-            <span>${stateText(host.hass, primary.state)}</span>
+            <span>${entityStateText(host.hass, primary) || entityReadingText(host.hass, primary)}</span>
           </span>
         </button>
         ${action
@@ -119,24 +119,30 @@ function primaryValue(hass: HomeAssistant | undefined, entity: NormalizedEntity)
   if (entity.domain === "weather" && typeof entity.attributes.temperature !== "undefined") {
     return renderValue(entity.attributes.temperature, entity.attributes.temperature_unit || entity.attributes.unit_of_measurement);
   }
-  return entity.domain === "sensor" ? sensorValue(hass, entity) : stateText(hass, entity.state);
+  return entity.domain === "sensor" ? sensorValue(hass, entity) : entityStateText(hass, entity);
 }
 
+/** 温控副标题：「目标温度 24°C · 制热中 · 节能」——当前动作与预设模式有译文才显示（词表由 HA 提供）。 */
 function climateDetail(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
+  const parts: string[] = [];
   const target = renderValue(entity.attributes.temperature, entity.attributes.temperature_unit || entity.attributes.unit_of_measurement);
-  if (target) return `${localize(hass, "label.target_temperature")} ${target}`;
-  return stateText(hass, entity.state);
+  if (target) parts.push(`${localize(hass, "label.target_temperature")} ${target}`);
+  const action = domainStateText(hass, "climate", "hvac_action", entity.attributes.hvac_action);
+  if (action && action !== localize(hass, "state.idle") && action !== localize(hass, "state.off")) parts.push(action);
+  const preset = domainStateText(hass, "climate", "preset_mode", entity.attributes.preset_mode);
+  if (preset) parts.push(preset);
+  return parts.length ? parts.join(" · ") : entityStateText(hass, entity);
 }
 
 function waterDetail(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
   if (entity.state === "on") return localize(hass, "label.water_attention");
-  return stateText(hass, entity.state);
+  return entityStateText(hass, entity);
 }
 
 function sensorValue(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
   const unit = unitText(entity.attributes.unit_of_measurement);
-  if (entity.state === "unknown" || entity.state === "unavailable") return stateText(hass, entity.state);
-  return unit ? `${entity.state}${unit}` : stateText(hass, entity.state);
+  if (entity.state === "unknown" || entity.state === "unavailable") return entityStateText(hass, entity);
+  return unit ? `${entity.state}${unit}` : entityStateText(hass, entity);
 }
 
 function unitText(unit: unknown): string {

@@ -10,6 +10,8 @@ const ROOM: FloorplanRoomGeometry = {
   areaId: null,
   outdoor: false,
   labelScale: null,
+  floor: null,
+  wall: null,
   polygon: [
     [0, 0],
     [4, 0],

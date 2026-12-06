@@ -2,6 +2,7 @@ import { LitElement, html, nothing, type PropertyValues, type TemplateResult } f
 
 import { navigateToNativePath } from "../../domain/actions";
 import { onboardingCardStyles } from "./onboarding.styles";
+import { cancelColorSchemeSync, scheduleColorSchemeSync } from "../../shared/styles/scheme";
 import { localize, type TranslationKey } from "../../shared/i18n/index";
 import { loadRegistry, buildRegistryIndex } from "../../domain/home/registry";
 import type { HomeAssistant, LovelaceCardConfig } from "../../types";
@@ -149,6 +150,16 @@ export class YeelightDashboardOnboardingCard extends LitElement implements Lovel
     super.connectedCallback();
     // 首帧之前就要有 is-collapsed，否则会先铺开完整面板再收成胶囊，闪一下。
     this.classList.toggle("is-collapsed", this.collapsed);
+  }
+
+  protected override updated(): void {
+    // 悬浮面板跟着卡面判断浅 / 深色，文字级令牌才用对那一组。
+    scheduleColorSchemeSync(this, { darkMode: this.hass?.themes?.darkMode });
+  }
+
+  override disconnectedCallback(): void {
+    cancelColorSchemeSync(this);
+    super.disconnectedCallback();
   }
 
   protected override willUpdate(changed: PropertyValues): void {

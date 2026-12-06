@@ -1,33 +1,28 @@
 import { css } from "lit";
 
+/** 温湿度 / 空气 / 水质：读数优先，动作靠右。 */
 export const dashboardCardComfortStyles = css`
-  .comfort-board,
-  .comfort-grid {
-    display: grid;
-    gap: 8px;
-  }
-
   .comfort-feature {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: stretch;
     gap: 8px;
-    min-width: 0;
-    padding: 10px;
-    border: 1px solid color-mix(in srgb, var(--yd-accent) 18%, var(--yd-border));
-    border-radius: 8px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--yd-accent) 11%, transparent), transparent 68%),
-      color-mix(in srgb, var(--yd-surface-muted) 88%, transparent);
+    width: 100%;
+    padding: 12px;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
 
   .climate-feature,
   .water-feature {
+    display: grid;
     grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
     width: 100%;
     min-height: 112px;
-    text-align: left;
-    cursor: pointer;
   }
 
   .comfort-main {
@@ -36,87 +31,71 @@ export const dashboardCardComfortStyles = css`
     align-items: center;
     gap: 12px;
     min-width: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    text-align: left;
-    cursor: pointer;
-    font: inherit;
+    min-height: 100%;
   }
 
   .comfort-gauge {
     display: grid;
+    place-items: center;
     align-content: center;
-    justify-items: center;
-    gap: 5px;
+    gap: 4px;
+    flex: none;
     width: 82px;
     min-height: 74px;
-    border-radius: 8px;
-    color: var(--yd-accent);
-    background: color-mix(in srgb, var(--yd-accent) 10%, var(--yd-surface));
-    border: 1px solid color-mix(in srgb, var(--yd-accent) 20%, transparent);
+    padding: 8px;
+    border-radius: 10px;
+    color: var(--yd-accent-ink);
+    background: var(--yd-accent-soft);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .comfort-gauge ha-icon {
+    color: var(--yd-accent-ink);
   }
 
   .comfort-gauge strong {
     max-width: 74px;
-    overflow: hidden;
-    color: var(--primary-text-color, #212121);
-    font-size: 15px;
+    color: var(--yd-text);
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 1.1;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .comfort-copy {
     display: grid;
-    align-content: center;
     gap: 4px;
     min-width: 0;
   }
 
   .comfort-copy small {
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .comfort-copy strong {
-    color: var(--primary-text-color, #212121);
-    font-size: 18px;
-    line-height: 1.15;
+    color: var(--yd-text);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
   }
 
-  .comfort-copy span {
-    color: var(--secondary-text-color, #727272);
-    font-size: 13px;
-  }
-
-  .comfort-copy small,
-  .comfort-copy strong,
-  .comfort-copy span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .comfort-copy > span {
+    color: var(--yd-text-muted);
+    font-size: 14px;
+    line-height: 20px;
   }
 
   .comfort-action {
     align-self: center;
-    min-height: 36px;
-    border: 1px solid color-mix(in srgb, var(--yd-accent) 28%, var(--yd-border));
-    border-radius: 8px;
-    padding: 0 12px;
-    background: color-mix(in srgb, var(--yd-accent) 9%, var(--yd-surface));
-    color: var(--yd-accent);
-    cursor: pointer;
-    font: inherit;
-    font-weight: 650;
     white-space: nowrap;
   }
 
   .comfort-grid {
+    display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 
   .comfort-reading {
@@ -126,54 +105,54 @@ export const dashboardCardComfortStyles = css`
       "icon value"
       "icon label";
     align-items: center;
-    gap: 2px 9px;
+    gap: 4px 12px;
+    width: 100%;
     min-width: 0;
     min-height: 66px;
-    padding: 10px;
-    border: 1px solid var(--yd-border);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--yd-surface-muted) 86%, transparent);
-    color: var(--primary-text-color, #212121);
+    padding: 12px;
+    color: inherit;
+    font: inherit;
     text-align: left;
     cursor: pointer;
-    font: inherit;
   }
 
   .comfort-reading ha-icon {
     grid-area: icon;
-    color: var(--yd-accent);
+    color: var(--yd-accent-ink);
   }
 
   .comfort-reading strong {
     grid-area: value;
-    color: var(--primary-text-color, #212121);
-    font-size: 17px;
+    color: var(--yd-text);
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 1.1;
   }
 
   .comfort-reading span {
     grid-area: label;
-    color: var(--secondary-text-color, #727272);
+    color: var(--yd-text-muted);
     font-size: 12px;
+    line-height: 16px;
   }
 
   .comfort-reading strong,
-  .comfort-reading span {
+  .comfort-reading span,
+  .comfort-copy strong,
+  .comfort-copy > span {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .comfort-reading.muted {
-    opacity: 0.68;
+  .comfort-reading.muted ha-icon {
+    color: var(--yd-icon-unavailable);
   }
 
   @container (max-width: 420px) {
-    .comfort-feature,
-    .comfort-main,
-    .climate-feature,
-    .water-feature {
+    .comfort-feature {
       grid-template-columns: minmax(0, 1fr);
     }
 
@@ -182,7 +161,7 @@ export const dashboardCardComfortStyles = css`
     }
 
     .comfort-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 `;

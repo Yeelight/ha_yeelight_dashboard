@@ -9,6 +9,7 @@ import type {
   FloorplanRoomGeometry,
   FloorplanWindowGeometry
 } from "./types";
+import { CEILING_HEIGHT_DEFAULT_M } from "./appearance";
 import { asFinite } from "./parse";
 import { furnitureCategory, isLightKey, lightCategory } from "./catalog";
 
@@ -148,6 +149,8 @@ export function buildFloorplanGeometry(
         areaId: room.area !== undefined && areaIds.has(room.area) ? room.area : null,
         outdoor: room.outdoor === true,
         labelScale: room.labelScale ?? null,
+        floor: room.floor ?? null,
+        wall: room.wall ?? null,
         polygon: room.points,
         bounds: { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) }
       };
@@ -163,6 +166,11 @@ export function buildFloorplanGeometry(
       hinge: door.hinge ?? "start",
       swing: door.swing ?? "in",
       height: door.height ?? null,
+      // 开启状态缺省关闭：门扇半开会占地面、挡住门后的家具，想要开启线效果的用户自己打开
+      state: door.state ?? "closed",
+      // 推拉门缺省玻璃（住宅里最常见的室内推拉门），其余缺省木质
+      material: door.material ?? (door.kind === "sliding" ? "glass" : "wood"),
+      color: door.color ?? null,
       ...(snapToWall(door.at, rooms) ?? { roomId: null, edgeIndex: null, offsetRatio: null })
     }));
     const windows: FloorplanWindowGeometry[] = (floor.windows ?? []).map((win) => ({
@@ -175,6 +183,8 @@ export function buildFloorplanGeometry(
       kind: win.kind ?? "fixed",
       height: win.height ?? null,
       sill: win.sill ?? null,
+      material: win.material ?? "paint",
+      color: win.color ?? null,
       ...(snapToWall(win.at, rooms) ?? { roomId: null, edgeIndex: null, offsetRatio: null })
     }));
     const furniture: FloorplanFurnitureGeometry[] = (floor.furniture ?? []).map((item) => ({
@@ -190,12 +200,17 @@ export function buildFloorplanGeometry(
       // 灯具子类型：显式写了 light 就用它，否则看 type 本身是不是灯具键
       lightKind: item.light ?? (isLightKey(item.type) ? item.type : null),
       mountHeight: item.mountHeight ?? null,
-      labelScale: item.labelScale ?? null
+      // 高度覆盖：文档里没写就是 null（= 跟随类型默认），渲染层各自决定默认值
+      baseHeightM: item.baseHeightM ?? null,
+      heightM: item.heightM ?? null,
+      labelScale: item.labelScale ?? null,
+      style: item.style ?? null
     }));
     return {
       docFloorId: floor.id,
       haFloorId: ha.id,
       haFloorName: ha.name,
+      ceilingHeight: floor.ceilingHeight ?? CEILING_HEIGHT_DEFAULT_M,
       rooms,
       doors,
       windows,

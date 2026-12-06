@@ -1,9 +1,9 @@
 import { LitElement, html, nothing, type TemplateResult } from "lit";
 
-import { localize, stateText } from "../../shared/i18n/index";
-import { summarizeEntities } from "../../domain/entities";
+import { entityStateText, localize } from "../../shared/i18n/index";
+import { excludeConfigEntities, excludeUserPerson, summarizeEntities } from "../../domain/entities";
 import { actionFor, actionLabel, executeEntityAction, fireMoreInfo, turnOffLights, type EntityAction } from "../../domain/actions";
-import { gridOptionsForConfig } from "./grid-options";
+import { dashboardGridOptions, gridOptionsForConfig } from "./grid-options";
 import { iconForKind, metricsFor } from "./meta";
 import { normalizeDashboardCardConfig, visibleLimit, type NormalizedDashboardCardConfig } from "./config";
 import { renderAreaCard, renderAreaPill, renderStatusGroup } from "./boards/areas";
@@ -12,18 +12,29 @@ import { renderMetric } from "./boards/metrics";
 import { renderEnergyBoard, renderInfrastructureBoard, renderPowerBoard } from "./boards/operations";
 import { renderCameraBoard, renderCameraWallBoard, renderMediaBoard, renderPresenceBoard, renderSecurityBoard } from "./boards/media";
 import { renderHealthBoard } from "./boards/health";
+import { renderLightsBoard } from "./boards/lights";
 import { renderDevicesBoard, renderEnvironmentBoard, renderRoutinesBoard } from "./boards/product";
+import { renderEntityTile, type EntityTileOptions } from "./boards/entity-tile";
 import { renderImageBoard, renderNoteBoard, renderPanelActionsBoard } from "./boards/utility";
 import type {
   DashboardAreaSummary,
+  DashboardCardGridOptions,
   DashboardCardKind,
   DashboardCardSummary,
   HomeAssistant,
   NormalizedEntity
 } from "./types";
 import { dashboardCardStyles } from "./styles/index";
+import { cancelColorSchemeSync, scheduleColorSchemeSync, themeChanged, themeSignature, type ThemeSignature } from "../../shared/styles/scheme";
 
 export type { DashboardCardKind } from "./types";
+
+/** 按本地时段打招呼：首页第一眼是问候，而不是平台名。 */
+function greeting(hass: HomeAssistant | undefined): string {
+  const hour = new Date().getHours();
+  const key = hour < 6 || hour >= 18 ? "label.greeting_evening" : hour < 12 ? "label.greeting_morning" : "label.greeting_afternoon";
+  return localize(hass, key);
+}
 
 export function createDashboardCardClass(kind: DashboardCardKind): typeof YeelightDashboardBaseCard {
   return class extends YeelightDashboardBaseCard {
@@ -51,12 +62,29 @@ export class YeelightDashboardBaseCard extends LitElement {
     return this._hass;
   }
 
+  private signature: ThemeSignature | undefined;
+
+  protected override updated(): void {
+    // 主题换了（或第一次渲染）之后，按卡面背景的真实亮度标出浅 / 深色，文字级令牌才知道该用哪一组。
+    const signature = themeSignature(this._hass);
+    if (themeChanged(this.signature, signature)) {
+      this.signature = signature;
+      scheduleColorSchemeSync(this, { darkMode: signature.darkMode });
+    }
+  }
+
+  override disconnectedCallback(): void {
+    cancelColorSchemeSync(this);
+    super.disconnectedCallback();
+  }
+
   getCardSize(): number {
     return this.gridOptions().rows;
   }
 
-  getGridOptions(): Record<string, number> {
-    return this.gridOptions();
+  // 分区布局里默认按内容自动撑高；只有配置里显式写了数字行数才固定。
+  getGridOptions(): DashboardCardGridOptions {
+    return dashboardGridOptions(this.kind, this.config.grid_options);
   }
 
   static getConfigElement(): HTMLElement {
@@ -64,21 +92,29 @@ export class YeelightDashboardBaseCard extends LitElement {
   }
 
   protected override render(): TemplateResult {
-    const summary = summarizeEntities(this.hass, this.config.entities || []);
+    // 健康类卡把注册表里标成 config / diagnostic 的设置项排除在外：指标、分区、列表用同一份过滤后的摘要，数字才对得上。
+    const rawSummary = summarizeEntities(this.hass, this.config.entities || []);
+    // 登录用户自己的 person 实体（没有定位设备时是 unknown）不算未知设备。
+    const summary = this.kind === "health" || this.kind === "infrastructure" ? excludeConfigEntities(excludeUserPerson(rawSummary, this.hass)) : rawSummary;
     const areas = this.config.show_area_summaries ? this.areaSummaries() : [];
     const title = this.config.title || localize(this.hass, `card.${this.kind}.title`);
     const subtypeClass = this.config.subtype ? ` subtype-${this.config.subtype.replace(/[^a-z0-9-]/gi, "-")}` : "";
+    const heightClass = typeof this.getGridOptions().rows === "number" ? " rows-fixed" : "";
     return html`
       <ha-card>
-        <div class=${`card ${this.kind} density-${this.config.density} variant-${this.config.variant}${subtypeClass}`} aria-label=${title}>
-          ${this.renderHeader(title)} ${this.renderMetrics(summary, areas)} ${this.renderBody(summary, areas)}
+        <div class=${`card ${this.kind} density-${this.config.density} variant-${this.config.variant}${subtypeClass}${heightClass}`} aria-label=${title}>
+          ${this.renderHeader(title, summary.lights.length > 0)} ${this.renderMetrics(summary, areas)}
+          <!-- 正文统一包一层：小标题和列表是同一个栅格项，不会被卡片栅格拆到两行去拉伸；
+               固定行数时超出正文也只在这一层内滚动。 -->
+          <div class="card-body">${this.renderBody(summary, areas)}</div>
           ${this.feedback ? html`<div class="feedback" role="status">${this.feedback}</div>` : nothing}
         </div>
       </ha-card>
     `;
   }
 
-  private renderHeader(title: string): TemplateResult {
+  /** 一盏灯都没有时「关闭全部灯光」不可点：亮着一个按不动的按钮只会让人困惑。 */
+  private renderHeader(title: string, lightsAvailable: boolean): TemplateResult {
     return html`
       <header class="header">
         <div class="title-row">
@@ -89,7 +125,7 @@ export class YeelightDashboardBaseCard extends LitElement {
           </div>
         </div>
         ${this.config.show_actions && (this.kind === "hero" || this.kind === "light")
-          ? html`<button class="primary-action" @click=${this.turnOffAllLights}>${localize(this.hass, "action.turn_off_all")}</button>`
+          ? html`<button class=${this.kind === "hero" ? "secondary-action" : "primary-action"} ?disabled=${!lightsAvailable} @click=${this.turnOffAllLights}>${localize(this.hass, "action.turn_off_all")}</button>`
           : nothing}
       </header>
     `;
@@ -97,11 +133,14 @@ export class YeelightDashboardBaseCard extends LitElement {
 
   private renderMetrics(summary: DashboardCardSummary, areas: DashboardAreaSummary[]): TemplateResult | typeof nothing {
     if (!this.config.show_metrics) return nothing;
-    const metrics = metricsFor(this.hass, this.kind, summary, areas);
+    // 配置了白名单就只留白名单里的指标（顺序仍按卡片自己的节奏）：同一个数字一页只出现一次。
+    const allowed = Array.isArray(this.config.metrics) ? new Set(this.config.metrics) : undefined;
+    const metrics = metricsFor(this.hass, this.kind, summary, areas).filter((metric) => !allowed || allowed.has(metric.key));
+    if (!metrics.length) return nothing;
     return html`<div class=${`metrics count-${metrics.length}`}>${metrics.map((metric) => renderMetric(this, this.hass, metric))}</div>`;
   }
 
-  private renderBody(summary: DashboardCardSummary, areas: DashboardAreaSummary[]): TemplateResult {
+  private renderBody(summary: DashboardCardSummary, areas: DashboardAreaSummary[]): TemplateResult | typeof nothing {
     if (!summary.entities.length) {
       if (this.kind === "rooms" && areas.length) return this.renderRooms(areas);
       if (this.kind === "media") return renderMediaBoard(this, summary, this.config.subtype, this.limit(5));
@@ -118,17 +157,17 @@ export class YeelightDashboardBaseCard extends LitElement {
       if (this.kind === "panelActions") return renderPanelActionsBoard(this, summary, this.limit(6), this.config.show_actions, this.config);
       if (this.kind === "image") return renderImageBoard(this, summary, this.config.subtype, this.config, this.limit(6));
       if (this.kind === "note") return renderNoteBoard(this, summary, this.config, this.limit(4));
-      if (this.kind === "health") return renderHealthBoard(this, summary, this.config.subtype, this.limit(4), (entity) => this.renderEntityRow(entity));
+      if (this.kind === "health") return renderHealthBoard(this, summary, this.config.subtype, this.limit(4), (entity, options) => this.renderEntityRow(entity, options), this.config.zones);
       return html`<div class="empty">${localize(this.hass, this.kind === "light" ? "empty.no_lights" : "empty.no_entities")}</div>`;
     }
     if (this.kind === "hero") return this.renderHero(summary, areas);
     if (this.kind === "status") return this.renderStatus(summary, areas);
     if (this.kind === "notice") return this.renderNotice(summary);
-    if (this.kind === "light") return this.renderLights(summary);
+    if (this.kind === "light") return this.renderLights(summary, areas);
     if (this.kind === "rooms") return this.renderRooms(areas);
     if (this.kind === "room") return this.renderRoom(summary, areas[0]);
     if (this.kind === "devices") return renderDevicesBoard(this, summary, areas, this.limit(5), this.config.show_actions, (area) => this.renderAreaPill(area), this.config.subtype);
-    if (this.kind === "routines") return renderRoutinesBoard(this, summary, this.limit(5), this.config.show_actions, (entity) => this.renderActionTile(entity), this.config.subtype);
+    if (this.kind === "routines") return renderRoutinesBoard(this, summary, this.limit(6), this.config.show_actions, (entity) => this.renderActionTile(entity), this.config.subtype, this.config.zones);
     if (this.kind === "environment") return renderEnvironmentBoard(this, summary, this.limit(6), this.config.subtype);
     if (this.kind === "media") return renderMediaBoard(this, summary, this.config.subtype, this.limit(5));
     if (this.kind === "camera") return renderCameraBoard(this, summary, this.config.subtype, this.limit(4));
@@ -145,7 +184,7 @@ export class YeelightDashboardBaseCard extends LitElement {
     if (this.kind === "image") return renderImageBoard(this, summary, this.config.subtype, this.config, this.limit(6));
     if (this.kind === "note") return renderNoteBoard(this, summary, this.config, this.limit(4));
     if (this.kind === "ecosystem") return this.renderEcosystem(summary, areas);
-    return renderHealthBoard(this, summary, this.config.subtype, this.limit(4), (entity) => this.renderEntityRow(entity));
+    return renderHealthBoard(this, summary, this.config.subtype, this.limit(4), (entity, options) => this.renderEntityRow(entity, options), this.config.zones);
   }
 
   private renderHero(summary: DashboardCardSummary, areas: DashboardAreaSummary[]): TemplateResult {
@@ -176,24 +215,24 @@ export class YeelightDashboardBaseCard extends LitElement {
       `;
     }
     const limit = this.limit(4);
-    const headline = summary.activeLights.length
-      ? `${summary.activeLights.length} ${localize(this.hass, "metric.lights_on")}`
+    const on = summary.activeLights.length;
+    const headline = on
+      ? localize(this.hass, on === 1 ? "label.hero_light_on" : "label.hero_lights_on", { count: on })
       : localize(this.hass, "empty.no_active_lights");
     return html`
       <div class="hero-board">
         <div class="hero-copy">
-          <span class="hero-kicker">Yeelight / Home Assistant</span>
+          <span class="hero-kicker">${greeting(this.hass)}</span>
           <strong>${headline}</strong>
           <span>${summary.controllable.length} ${localize(this.hass, "metric.controls")} · ${summary.routines.length} ${localize(this.hass, "metric.routines")}</span>
         </div>
         ${areas.length ? html`<div class="area-strip">${areas.slice(0, limit).map((area) => this.renderAreaPill(area))}</div>` : nothing}
-        ${summary.routines.length ? html`<div class="quick-grid hero-actions">${summary.routines.slice(0, Math.min(limit, 4)).map((entity) => this.renderActionTile(entity))}</div>` : nothing}
       </div>
     `;
   }
 
-  private renderStatus(summary: DashboardCardSummary, areas: DashboardAreaSummary[]): TemplateResult {
-    const topAreas = areas.slice(0, this.limit(3));
+  private renderStatus(summary: DashboardCardSummary, _areas: DashboardAreaSummary[]): TemplateResult {
+    // 房间摘要只在 hero 卡上显示一次；这里再铺一排会和它重复。
     const controlGroups = [
       { icon: "mdi:lightbulb-group", label: localize(this.hass, "metric.lights"), value: summary.lights.length, target: { viewPath: "lighting", nativePath: "/light?historyBack=1" } },
       { icon: "mdi:gesture-tap-button", label: localize(this.hass, "metric.routines"), value: summary.routines.length, target: { viewPath: "scenes", nativePath: "/config/scene/dashboard?historyBack=1" } },
@@ -202,7 +241,6 @@ export class YeelightDashboardBaseCard extends LitElement {
     return html`
       <div class="status-board">
         <div class="status-groups">${controlGroups.map((group) => renderStatusGroup(this.hass, group.icon, group.label, group.value, group.target))}</div>
-        ${topAreas.length ? html`<div class="area-strip compact-strip">${topAreas.map((area) => this.renderAreaPill(area))}</div>` : nothing}
       </div>
     `;
   }
@@ -223,26 +261,17 @@ export class YeelightDashboardBaseCard extends LitElement {
     `;
   }
 
-  private renderLights(summary: DashboardCardSummary): TemplateResult {
+  private renderLights(summary: DashboardCardSummary, areas: DashboardAreaSummary[]): TemplateResult | typeof nothing {
     if (!summary.lights.length) return html`<div class="empty">${localize(this.hass, "empty.no_lights")}</div>`;
-    const allLights = [...summary.activeLights, ...summary.lights.filter((entity) => entity.state !== "on")];
-    const lights = allLights.slice(0, this.limit(this.config.subtype === "status" ? 4 : 2));
-    if (this.config.subtype === "status") {
-      return html`
-        <div class="section-label">${localize(this.hass, "label.light_status")}</div>
-        <div class="entity-list compact">${lights.map((entity) => this.renderEntityRow(entity))}</div>
-      `;
-    }
-    if (this.config.subtype === "devices") {
-      return html`
-        <div class="section-label">${localize(this.hass, "label.light_devices")}</div>
-        <div class="entity-list compact">${allLights.slice(0, this.limit(8)).map((entity) => this.renderEntityRow(entity))}</div>
-      `;
-    }
-    return html`
-      <div class="section-label">${localize(this.hass, "label.active_lights")}</div>
-      <div class="tile-grid">${lights.map((entity) => this.renderEntityTile(entity))}</div>
-    `;
+    return renderLightsBoard(this, this.hass, summary, {
+      subtype: this.config.subtype ?? "",
+      zones: this.config.zones,
+      limit: this.limit(this.config.subtype === "status" ? 4 : 8),
+      showActions: this.config.show_actions,
+      areas,
+      detailed: this.config.zones.includes("detailed"),
+      areaByEntity: this.config.area_by_entity
+    });
   }
 
   private renderRooms(areas: DashboardAreaSummary[]): TemplateResult {
@@ -254,7 +283,13 @@ export class YeelightDashboardBaseCard extends LitElement {
   }
 
   private renderRoom(summary: DashboardCardSummary, area?: DashboardAreaSummary): TemplateResult {
-    const featured = [...summary.activeLights, ...summary.routines, ...summary.controllable.filter((entity) => entity.domain !== "light")].slice(0, this.limit(3));
+    // 关着的灯也算：房间里全是关着的灯时，不能一边写“暂未匹配到实体”，一边下面还列着这些灯。
+    const featured = [
+      ...summary.activeLights,
+      ...summary.lights.filter((entity) => entity.state !== "on"),
+      ...summary.routines,
+      ...summary.controllable.filter((entity) => entity.domain !== "light")
+    ].slice(0, this.limit(3));
     return html`
       ${area ? html`<div class="room-hero">${this.renderAreaPill(area)}</div>` : nothing}
       ${featured.length
@@ -287,56 +322,15 @@ export class YeelightDashboardBaseCard extends LitElement {
   }
 
   private renderEntityTile(entity: NormalizedEntity): TemplateResult {
-    const action = this.config.show_actions ? actionFor(entity) : "";
-    return html`
-      <div class=${`entity-tile ${entity.state === "on" ? "active" : ""} ${entity.available ? "" : "muted"}`}>
-        <button class="entity-main entity-tile-main" type="button" aria-label=${`${entity.name} · ${localize(this.hass, "action.more_info")}`} @click=${() => fireMoreInfo(this, entity.entityId)}>
-          <ha-icon .icon=${entity.icon}></ha-icon>
-          <span>
-            <strong>${entity.name}</strong>
-            <small>${stateText(this.hass, entity.state)}</small>
-          </span>
-        </button>
-        ${action
-          ? html`<button class="chip-action" ?disabled=${!entity.available || entity.readOnly} @click=${() => this.runEntityAction(entity, action)}>${actionLabel(this.hass, entity, action)}</button>`
-          : nothing}
-      </div>
-    `;
+    return renderEntityTile(this, this.hass, entity, this.config.show_actions ? actionFor(entity) : "", "entity-tile");
   }
 
   private renderActionTile(entity: NormalizedEntity): TemplateResult {
-    const action = this.config.show_actions ? actionFor(entity) : "";
-    if (!action) return this.renderEntityRow(entity);
-    return html`
-      <div class=${`action-tile domain-${entity.domain} ${entity.available ? "" : "muted"}`}>
-        <button class="action-tile-main" type="button" @click=${() => fireMoreInfo(this, entity.entityId)}>
-          <ha-icon .icon=${entity.icon}></ha-icon>
-          <strong>${entity.name}</strong>
-          <span>${stateText(this.hass, entity.state)}</span>
-        </button>
-        <button class="action-tile-run" type="button" ?disabled=${!entity.available || entity.readOnly} @click=${() => this.runEntityAction(entity, action)}>
-          ${actionLabel(this.hass, entity, action)}
-        </button>
-      </div>
-    `;
+    return this.renderEntityTile(entity);
   }
 
-  private renderEntityRow(entity: NormalizedEntity): TemplateResult {
-    const action = this.config.show_actions ? actionFor(entity) : "";
-    return html`
-      <div class=${`entity-row ${entity.available ? "" : "muted"}`}>
-        <button class="entity-main entity-row-main" type="button" aria-label=${`${entity.name} · ${localize(this.hass, "action.more_info")}`} @click=${() => fireMoreInfo(this, entity.entityId)}>
-          <ha-icon .icon=${entity.icon}></ha-icon>
-          <span>
-            <strong>${entity.name}</strong>
-            <small>${stateText(this.hass, entity.state)}</small>
-          </span>
-        </button>
-        ${action
-          ? html`<button class="text-action" ?disabled=${!entity.available || entity.readOnly} @click=${() => this.runEntityAction(entity, action)}>${actionLabel(this.hass, entity, action)}</button>`
-          : nothing}
-      </div>
-    `;
+  private renderEntityRow(entity: NormalizedEntity, options?: EntityTileOptions): TemplateResult {
+    return renderEntityTile(this, this.hass, entity, this.config.show_actions ? actionFor(entity) : "", "entity-row", options);
   }
 
   private areaSummaries(): DashboardAreaSummary[] {

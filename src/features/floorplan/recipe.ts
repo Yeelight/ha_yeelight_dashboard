@@ -21,7 +21,7 @@ export const floorplanRecipes: DashboardRecipe[] = [
       {
         type: "grid",
         title: localize(context.hass, "floorplan.title"),
-        cards: [buildFloorplanGeometryCard()]
+        cards: [buildFloorplanGeometryCard(context.config.floorplan_widgets, context.config.floorplan_environment)]
       }
     ]
   }

@@ -5,9 +5,38 @@
 // 占满一整列而画布区是编辑器的主体——视觉重量完全失衡，且底图上传对单个户型图
 // 只用一次。现在：常驻只有「选中项属性」+ 底部保存条，其余进右上角齿轮弹层。
 import { html, nothing, type TemplateResult } from "lit";
-import { renderFixtureGroup } from "./fixture-group";
+import {
+  EMPTY_ENTITY_FILTER,
+  rankEntityOptions,
+  renderBoundCard,
+  renderEntityPicker,
+  renderFixtureGroup
+} from "./fixture-group";
+import { DOMAIN_BY_KIND } from "../../../domain/floorplan/entity-kinds";
+import { choiceField, colorField, furnitureStyleEditor, type ChoiceOption } from "./appearance-fields";
 import { tip } from "./tip";
 
+import {
+  DEFAULT_FLOOR_COLORS,
+  DEFAULT_OPENING_COLORS,
+  DEFAULT_WALL_COLORS,
+  DOOR_STATES,
+  DOOR_STATE_LABEL,
+  FLOOR_MATERIALS,
+  FLOOR_MATERIAL_LABEL,
+  OPENING_MATERIALS,
+  OPENING_MATERIAL_LABEL,
+  WALL_MATERIALS,
+  WALL_MATERIAL_LABEL,
+  WINDOW_FRAME_MATERIALS,
+  type FloorMaterial,
+  type FurnitureStyle,
+  type OpeningMaterial,
+  type RoomFloorStyle,
+  type RoomWallStyle,
+  type WallMaterial
+} from "../../../domain/floorplan/appearance";
+import { lightCategory } from "../../../domain/floorplan/catalog";
 import {
   type FloorplanDocDoor,
   type FloorplanDocWindow,
@@ -17,8 +46,21 @@ import {
 import { findRoomsWithoutArea, hasAnyAreaAssignment } from "../../../domain/floorplan/validate";
 
 import type { AnalyzeConfig } from "./analyze";
-import type { EntityOption } from "./fixture-group";
+import type { EntityFilter, EntityOption } from "./fixture-group";
 import type { EditorImage, Selection } from "./types";
+import { DEFAULT_WINDOW_HEIGHT_M, DEFAULT_WINDOW_SILL_M, type FurnitureHeightPatch } from "./drawing";
+import { heightField } from "./height-field";
+import { DEFAULT_DOOR_HEIGHT_M } from "../components/opening-models";
+
+/**
+ * 实体搜索/筛选状态的 key：楼层 + 类别 + 对象 id。
+ *
+ * 门窗 id 是每层各自从 1 开始编的（`d-1` / `w-1`），只用 id 会让二楼的门继承
+ * 一楼那樘门的搜索词；删掉再重建一个同号物件也会带着旧词。
+ */
+export function entityFilterKey(floorId: string | null, kind: string, id: string): string {
+  return `${floorId ?? ""}|${kind}|${id}`;
+}
 
 export type SideState = {
   doc: FloorplanDocument;
@@ -45,10 +87,18 @@ export type SideState = {
   analyzeReady: boolean;
   /** 可绑定实体候选（带区域/归属/占用信息，由 fixture-group 分层推荐） */
   entities: EntityOption[];
-  /** 选中家具所在房间对应的 HA 区域 id；推荐"本房间的设备"靠它 */
+  /** 选中家具所在房间对应的 区域 id；推荐"本房间的设备"靠它 */
   roomAreaId: string | null;
   /** 区域名映射，用于候选前缀"客厅 · " */
   areaNames: Map<string, string>;
+  /**
+   * 各选中对象自己的实体搜索/类型筛选状态（key = `entityFilterKey(floorId, kind, id)`）。
+   *
+   * 按对象分别存：刚在客厅那盏灯里搜过"灯"，切到卧室的窗帘不该带着这个词。
+   * key 里带楼层与类别：门窗 id 是每层各自从 1 开始编的（d-1 / w-1），
+   * 只用 id 会让二楼的门继承一楼的筛选词；删掉再重建同号物件也会带着旧词。
+   */
+  entityFilters: Map<string, EntityFilter>;
   message: string;
   busy: string;
   /** 当前楼层已有区域关联的房间数 / 总房间数（引导进度用） */
@@ -111,12 +161,16 @@ export type SideHandlers = {
   onLabelMode: (mode: string) => void;
   /** 绑定实体到某件家具（空串表示解绑） */
   onBindEntity: (furnitureId: string, entityId: string) => void;
+  /** 绑定实体到门窗（门磁 / 智能锁 / 窗帘电机；空串表示解绑） */
+  onBindFixtureEntity: (kind: "door" | "window", id: string, entityId: string) => void;
+  /** 改某个选中对象的实体搜索词 / 类型筛选（key = entityFilterKey，按对象记，不跨对象串味） */
+  onEntityFilter: (key: string, patch: Partial<EntityFilter>) => void;
   /** 切换家具的灯具类型（空串表示"不是灯具"） */
   onPickLightKind: (furnitureId: string, lightKind: string) => void;
   onDeleteSelection: () => void;
   /** 改门窗属性（宽度/高度/窗台/类型/铰链/开向/名称/字号/绑定实体），未给的键不动 */
   onPatchFixture: (kind: "door" | "window", id: string, patch: Record<string, unknown>) => void;
-  /** 一键创建 HA 区域并绑定到该房间（名字已按房间名填好） */
+  /** 一键创建 区域并绑定到该房间（名字已按房间名填好） */
   onCreateArea: (roomId: string) => void;
   /** 分类标注字号（1 = 默认，写 null 清掉） */
   onCategoryLabel: (kind: "room" | "furniture" | "fixture", scale: number | null) => void;
@@ -126,7 +180,33 @@ export type SideHandlers = {
   onObjectLabelScale: (kind: "room" | "door" | "window" | "furniture", id: string, scale: number) => void;
   /** 家具恢复目录默认尺寸 */
   onResetFurnitureSize: (id: string) => void;
+  /** 改家具的离地高度 / 自身高度覆盖（null = 清掉覆盖、跟随类型默认），未给的键不动 */
+  onSetFurnitureHeight: (id: string, patch: FurnitureHeightPatch) => void;
+  /** 改房间地板 / 墙面样式；传 null 的那一项恢复默认，未传的不动 */
+  onPatchRoomStyle: (roomId: string, patch: { floor?: RoomFloorStyle | null; wall?: RoomWallStyle | null }) => void;
+  /** 把一间房的地板与墙面样式套到全部房间 */
+  onApplyRoomStyleToAll: (roomId: string) => void;
+  /** 整件替换家具的分部件外观；null = 恢复默认 */
+  onSetFurnitureStyle: (id: string, style: FurnitureStyle | null) => void;
+  /** 当前楼层的层高（米），立体视图「全高」按它画 */
+  onSetCeilingHeight: (height: number) => void;
 };
+
+const DOOR_STATE_OPTIONS: ReadonlyArray<ChoiceOption> = DOOR_STATES.map(
+  (state) => [state, DOOR_STATE_LABEL[state]] as const
+);
+const DOOR_MATERIAL_OPTIONS: ReadonlyArray<ChoiceOption> = OPENING_MATERIALS.map(
+  (material) => [material, OPENING_MATERIAL_LABEL[material]] as const
+);
+const WINDOW_MATERIAL_OPTIONS: ReadonlyArray<ChoiceOption> = WINDOW_FRAME_MATERIALS.map(
+  (material) => [material, OPENING_MATERIAL_LABEL[material]] as const
+);
+const FLOOR_MATERIAL_OPTIONS: ReadonlyArray<ChoiceOption> = FLOOR_MATERIALS.map(
+  (material) => [material, FLOOR_MATERIAL_LABEL[material]] as const
+);
+const WALL_MATERIAL_OPTIONS: ReadonlyArray<ChoiceOption> = WALL_MATERIALS.map(
+  (material) => [material, WALL_MATERIAL_LABEL[material]] as const
+);
 
 /** 底图 / 校准 / AI 识别通道：建图时用一次，之后长期不动，收进「底图」弹层。 */
 function renderBaseSheet(state: SideState, handlers: SideHandlers): TemplateResult {
@@ -369,7 +449,40 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
       <span class="slider-value">${show(value)}</span>
     </div>
   `;
+  // 外观：门扇 / 窗框的材质与颜色。门洞不装扇，窗洞不装框，都没有外观可配
+  const doorMaterial = door?.material ?? ((door?.kind ?? "single") === "sliding" ? "glass" : "wood");
+  const windowMaterial = win?.material ?? "paint";
+  const appearance = isDoor
+    ? (door?.kind ?? "single") === "opening"
+      ? nothing
+      : html`
+          <section class="group appearance-group" data-appearance>
+            <div class="group-title">
+              外观
+              ${tip("颜色在平面图和立体图里都生效。材质决定立体图里门扇的样子：玻璃门带框透光，推拉门默认是玻璃。")}
+            </div>
+            ${choiceField("门扇材质", doorMaterial, DOOR_MATERIAL_OPTIONS, (value) => patch({ material: value }))}
+            ${colorField("门的颜色", door?.color, DEFAULT_OPENING_COLORS[doorMaterial as OpeningMaterial], (color) =>
+              patch({ color })
+            )}
+          </section>
+        `
+    : (win?.kind ?? "fixed") === "opening"
+      ? nothing
+      : html`
+          <section class="group appearance-group" data-appearance>
+            <div class="group-title">
+              外观
+              ${tip("窗框的材质与颜色，在平面图和立体图里都生效；玻璃的颜色随主题，不用单独配。")}
+            </div>
+            ${choiceField("窗框材质", windowMaterial, WINDOW_MATERIAL_OPTIONS, (value) => patch({ material: value }))}
+            ${colorField("窗框颜色", win?.color, DEFAULT_OPENING_COLORS[windowMaterial as OpeningMaterial], (color) =>
+              patch({ color })
+            )}
+          </section>
+        `;
   return html`
+    ${appearance}
     <div class="group">
       <div class="group-title">
         ${isDoor ? "门" : "窗"}
@@ -415,7 +528,18 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
               </label>
             </div>
             ${slider("宽度", item.width ?? 0, 0.4, 3, 0.05, (next) => patch({ width: next }))}
-            ${slider("门高", door?.height ?? 2.1, 1.6, 3, 0.05, (next) => patch({ height: next }))}
+            ${heightField({
+              caption: "门高",
+              value: door?.height,
+              fallback: DEFAULT_DOOR_HEIGHT_M,
+              min: 1.6,
+              max: 3,
+              apply: (next) => patch({ height: next }),
+              tip: "门洞的高度：立体图按它画门扇与门头，平面图不表达。"
+            })}
+            ${(door?.kind ?? "single") !== "opening"
+              ? choiceField("开启状态", door?.state ?? "closed", DOOR_STATE_OPTIONS, (value) => patch({ state: value }))
+              : nothing}
           `
         : html`
             <label class="field-label">窗型
@@ -429,8 +553,24 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
               </select>
             </label>
             ${slider("宽度", item.width ?? 0, 0.3, 6, 0.05, (next) => patch({ width: next }))}
-            ${slider("窗高", win?.height ?? 1.4, 0.3, 3, 0.05, (next) => patch({ height: next }))}
-            ${slider("窗台高", win?.sill ?? 0.9, 0, 2.2, 0.05, (next) => patch({ sill: next }))}
+            ${heightField({
+              caption: "窗高",
+              value: win?.height,
+              fallback: DEFAULT_WINDOW_HEIGHT_M,
+              min: 0.3,
+              max: 3,
+              apply: (next) => patch({ height: next }),
+              tip: "立体图按它画玻璃的高度；平面图上窗台高决定线型（高窗虚线、落地窗加粗）。"
+            })}
+            ${heightField({
+              caption: "窗台高",
+              value: win?.sill,
+              fallback: DEFAULT_WINDOW_SILL_M,
+              min: 0,
+              max: 2.2,
+              apply: (next) => patch({ sill: next }),
+              tip: "窗底离地多高：≥ 1.5 米的窗在平面图上画虚线，≤ 0.1 米（落地窗）加粗。"
+            })}
           `}
       ${slider("标注字号", labelScale, 0.5, 2.5, 0.05, (next) => patch({ labelScale: next }), (next) => `${Math.round(next * 100)}%`)}
       <div class="actions-row">
@@ -440,6 +580,52 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
         </button>
       </div>
     </div>
+    ${renderOpeningDeviceGroup(state, handlers, selection.kind as "door" | "window", item.entity)}
+  `;
+}
+
+/**
+ * 门窗的「设备」面板：门磁、智能锁、车库门电机、窗帘电机都挂在这里。
+ *
+ * 早先门窗面板只有尺寸与外观，用户想给入户门绑一把智能锁只能干瞪眼——
+ * 文档类型、几何层、仪表盘的徽标与点击早就支持 `entity` 了，唯独编辑器没有入口。
+ */
+function renderOpeningDeviceGroup(
+  state: SideState,
+  handlers: SideHandlers,
+  kind: "door" | "window",
+  currentEntity: string | undefined
+): TemplateResult {
+  const selection = state.selection;
+  if (!selection) return html`${nothing}`;
+  const filter = state.entityFilters.get(entityFilterKey(selection.floorId, selection.kind, selection.id)) ?? EMPTY_ENTITY_FILTER;
+  const ranked = rankEntityOptions(state.entities, {
+    domains: DOMAIN_BY_KIND[kind] ?? [],
+    roomAreaId: state.roomAreaId,
+    current: currentEntity,
+    filter,
+    areaNames: state.areaNames
+  });
+  const current = state.entities.find((option) => option.entityId === currentEntity);
+  return html`
+    <section class="group fixture-group">
+      <div class="group-title">
+        设备
+        ${tip(kind === "door"
+          ? "给这樘门绑上智能锁、门磁或车库门电机：绑定后在户型图上点这樘门就能直接控制，徽标会显示门锁状态。"
+          : "给这扇窗绑上窗帘电机或窗磁：绑定后在户型图上点这扇窗就能直接控制。")}
+      </div>
+      ${currentEntity
+        ? renderBoundCard(currentEntity, current, state.areaNames, () => handlers.onBindFixtureEntity(kind, selection.id, ""))
+        : nothing}
+      ${renderEntityPicker(
+        { current: currentEntity, ranked, entities: state.entities, filter, areaNames: state.areaNames },
+        {
+          onBind: (entityId) => handlers.onBindFixtureEntity(kind, selection.id, entityId),
+          onFilter: (patch) => handlers.onEntityFilter(entityFilterKey(selection.floorId, kind, selection.id), patch)
+        }
+      )}
+    </section>
   `;
 }
 
@@ -468,7 +654,7 @@ function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResu
       <div class="group-title">
         房间
         ${tip(selectedRoom.outdoor
-          ? "户外区域在立体图里画成栏杆，不强制关联 HA 区域。"
+          ? "户外区域在立体图里画成栏杆，不强制关联 区域。"
           : "关联区域后，仪表盘户型图才会统计该房间的灯具状态；房间名与区域名同名时，改名会自动关联。")}
       </div>
       <label class="field-label">名称
@@ -480,7 +666,7 @@ function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResu
             handlers.onRenameRoom(selectedRoom.id, (event.target as HTMLInputElement).value)}
         />
       </label>
-      <label class="field-label">HA 区域
+      <label class="field-label">区域
         <select @change=${(event: Event) =>
           handlers.onAssignArea(selectedRoom.id, (event.target as HTMLSelectElement).value)}>
           <option value="">（不关联）</option>
@@ -512,6 +698,60 @@ function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResu
   `;
 }
 
+/**
+ * 房间的地板与墙面：材质 + 颜色，各管各的。
+ * 户外区域没有墙面（立体里是栏杆），只给地板；墙面的自定义只在立体图里生效。
+ */
+function renderRoomAppearance(state: SideState, handlers: SideHandlers): TemplateResult {
+  const selection = state.selection;
+  const room = selection?.kind === "room" ? state.floorRooms.find((candidate) => candidate.id === selection.id) : null;
+  if (!room) return html`${nothing}`;
+  const floor = room.floor ?? {};
+  const floorMaterial: FloorMaterial = floor.material ?? "wood";
+  const setFloor = (changes: { material?: string; color?: string | null }): void => {
+    const next: RoomFloorStyle = { ...floor };
+    if (changes.material !== undefined) next.material = changes.material as FloorMaterial;
+    if (changes.color !== undefined) {
+      if (changes.color) next.color = changes.color;
+      else delete next.color;
+    }
+    handlers.onPatchRoomStyle(room.id, { floor: next.material || next.color ? next : null });
+  };
+  const wall = room.wall ?? {};
+  const wallMaterial: WallMaterial = wall.material ?? "paint";
+  const setWall = (changes: { material?: string; color?: string | null }): void => {
+    const next: RoomWallStyle = { ...wall };
+    if (changes.material !== undefined) next.material = changes.material as WallMaterial;
+    if (changes.color !== undefined) {
+      if (changes.color) next.color = changes.color;
+      else delete next.color;
+    }
+    handlers.onPatchRoomStyle(room.id, { wall: next.material || next.color ? next : null });
+  };
+  const customized = Boolean(floor.material || floor.color || wall.material || wall.color);
+  return html`
+    <section class="group appearance-group" data-appearance>
+      <div class="group-title">
+        地板与墙面
+        ${tip("地板颜色在平面图和立体图里都生效；材质是立体图里的质感。墙面只在立体图里生效——平面图上的墙带保持中性，房间才分得清。")}
+      </div>
+      ${choiceField("地板材质", floorMaterial, FLOOR_MATERIAL_OPTIONS, (value) => setFloor({ material: value }))}
+      ${colorField("地板颜色", floor.color, DEFAULT_FLOOR_COLORS[floorMaterial], (color) => setFloor({ color }))}
+      ${room.outdoor
+        ? nothing
+        : html`
+            ${choiceField("墙面材质", wallMaterial, WALL_MATERIAL_OPTIONS, (value) => setWall({ material: value }))}
+            ${colorField("墙面颜色", wall.color, DEFAULT_WALL_COLORS[wallMaterial], (color) => setWall({ color }))}
+          `}
+      ${customized
+        ? html`<button class="subtle wide" @click=${() => handlers.onApplyRoomStyleToAll(room.id)}>
+            <ha-icon icon="mdi:check-all"></ha-icon>把地板与墙面应用到全部房间
+          </button>`
+        : nothing}
+    </section>
+  `;
+}
+
 /** 选中家具时的设备面板：复用 fixture-group 的渲染，宿主只做数据装配。 */
 function renderSelectedFixture(state: SideState, handlers: SideHandlers): TemplateResult {
   const selection = state.selection;
@@ -519,23 +759,38 @@ function renderSelectedFixture(state: SideState, handlers: SideHandlers): Templa
   const floor = state.doc.floors.find((candidate) => candidate.id === selection.floorId);
   const furniture = (floor?.furniture ?? []).find((candidate) => candidate.id === selection.id);
   if (!furniture) return html`${nothing}`;
-  return renderFixtureGroup(
-    {
-      furniture,
-      entities: state.entities,
-      roomAreaId: state.roomAreaId,
-      areaNames: state.areaNames,
-      labelScale: furniture.labelScale ?? state.labelScales.furniture
-    },
-    {
-      onBindEntity: handlers.onBindEntity,
-      onPickLightKind: handlers.onPickLightKind,
-      onDelete: handlers.onDeleteSelection,
-      onRename: (name) => handlers.onRenameFurniture(selection.id, name),
-      onLabelScale: (scale) => handlers.onObjectLabelScale("furniture", selection.id, scale),
-      onResetSize: () => handlers.onResetFurnitureSize(selection.id)
-    }
-  );
+  const light = lightCategory(furniture.light ?? (furniture.type.startsWith("light") ? furniture.type : null));
+  const filterKey = entityFilterKey(selection.floorId, "furniture", selection.id);
+  const filter = state.entityFilters.get(filterKey) ?? EMPTY_ENTITY_FILTER;
+  return html`
+    ${renderFixtureGroup(
+      {
+        furniture,
+        entities: state.entities,
+        roomAreaId: state.roomAreaId,
+        areaNames: state.areaNames,
+        labelScale: furniture.labelScale ?? state.labelScales.furniture,
+        filter
+      },
+      {
+        onBindEntity: handlers.onBindEntity,
+        onPickLightKind: handlers.onPickLightKind,
+        onDelete: handlers.onDeleteSelection,
+        onRename: (name) => handlers.onRenameFurniture(selection.id, name),
+        onLabelScale: (scale) => handlers.onObjectLabelScale("furniture", selection.id, scale),
+        onResetSize: () => handlers.onResetFurnitureSize(selection.id),
+        onFilter: (patch) => handlers.onEntityFilter(filterKey, patch),
+        onSetHeight: (patch) => handlers.onSetFurnitureHeight(selection.id, patch)
+      }
+    )}
+    <!-- 外观放在设备面板下面：先解决"这是什么、绑哪台设备"，再轮到配色 -->
+    ${furnitureStyleEditor(
+      furniture.type,
+      furniture.style,
+      light !== null || Boolean(furniture.light),
+      (style) => handlers.onSetFurnitureStyle(selection.id, style)
+    )}
+  `;
 }
 
 /** 标注字号与显示档位：全局视觉调参，收进「显示」弹层。随文档保存，仪表盘同步生效。 */
@@ -567,6 +822,23 @@ function renderLabelSheet(state: SideState, handlers: SideHandlers): TemplateRes
         这三档是「这类东西默认多大」。选中单个房间 / 门窗 / 家具时，侧栏里还能单独再调它的字号，单件优先于分类。
         设置随户型文档保存，仪表盘上的户型图同步生效。
       </p>
+      <label class="select-row ceiling-row">
+        <span>本层层高</span>
+        <input
+          class="ceiling-height"
+          type="number"
+          min="2.2"
+          max="4.5"
+          step="0.05"
+          .value=${String(
+            state.doc.floors.find((floor) => floor.id === state.activeFloorId)?.ceilingHeight ??
+              2.7
+          )}
+          @change=${(event: Event) => handlers.onSetCeilingHeight(Number((event.target as HTMLInputElement).value))}
+        />
+        <span class="unit">米</span>
+      </label>
+      <p class="sheet-note">立体图切到全高时按这个高度立墙；默认 2.7 米，常规住宅 2.2–4.5 米。</p>
     </div>
   `;
 }
@@ -613,7 +885,7 @@ function renderNextStep(state: SideState, handlers: SideHandlers): TemplateResul
     },
     {
       done: hasArea,
-      label: "把房间关联到 HA 区域",
+      label: "把房间关联到 区域",
       hint: "关联后仪表盘才统计得了这间房的灯",
       onClick: () => handlers.onGuidePickRoom()
     },
@@ -730,6 +1002,7 @@ export function renderSidePanel(state: SideState, handlers: SideHandlers): Templ
             renderMultiSelection(state, handlers)
           : html`
               ${renderRoomGroup(state, handlers)}
+              ${renderRoomAppearance(state, handlers)}
               ${renderSelectedWallFixture(state, handlers)}
               ${renderSelectedFixture(state, handlers)}
               ${nothingSelected ? html`${renderEmptyState(state)}${renderNextStep(state, handlers)}` : nothing}

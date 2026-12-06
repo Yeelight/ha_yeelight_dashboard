@@ -2,6 +2,7 @@ import { LitElement, html, type TemplateResult } from "lit";
 
 import {
   AREA_MODE_OPTIONS,
+  FOLLOW_USER_THEME,
   LAYOUT_OPTIONS,
   PROFILE_OPTIONS,
   SCOPE_OPTIONS,
@@ -11,6 +12,7 @@ import {
 } from "../config";
 import type { DashboardLayoutOverride, DashboardLayoutOverrides, DashboardViewKey, HomeAssistant, YeelightDashboardConfig } from "../../../types";
 import { localize, type TranslationKey } from "../../../shared/i18n/index";
+import { areaEntries } from "../../../domain/home/registry";
 import { strategyEditorStyles } from "./editor.styles";
 import {
   buildLayoutOverrides,
@@ -22,7 +24,7 @@ import {
   renderLayoutOverridesEditor,
   type LayoutOverrideDraft
 } from "./layout-overrides";
-import { renderProfilePresetsEditor } from "./profile-presets";
+import { renderProfilePresetsEditor, themeLabel } from "./profile-presets";
 
 export class YeelightDashboardStrategyEditor extends LitElement {
   static override styles = strategyEditorStyles;
@@ -223,7 +225,7 @@ export class YeelightDashboardStrategyEditor extends LitElement {
   }
 
   private optionLabel(key: keyof YeelightDashboardConfig | keyof YeelightDashboardConfig["preferences"], option: string): string {
-    if (key === "theme") return option;
+    if (key === "theme") return themeLabel(this.hass, option);
     const map: Partial<Record<string, string>> = {
       profile: `editor.strategy.profile.${option}`,
       scope: `editor.strategy.scope.${option}`,
@@ -372,13 +374,14 @@ export class YeelightDashboardStrategyEditor extends LitElement {
 }
 
 function registryAreas(hass: HomeAssistant | undefined): Array<{ area_id: string; name: string }> {
-  const areas = hass?.areas;
-  return Array.isArray(areas)
-    ? areas.filter((area): area is { area_id: string; name: string } => typeof area.area_id === "string" && typeof area.name === "string")
-    : [];
+  return areaEntries(hass).filter(
+    (area): area is { area_id: string; name: string } => typeof area.area_id === "string" && typeof area.name === "string"
+  );
 }
 
 function themeAvailable(hass: HomeAssistant | undefined, theme: string): boolean | undefined {
+  // 「跟随用户主题」不靠易来主题集，主题没装好也能选。
+  if (theme === FOLLOW_USER_THEME) return true;
   const themes = hass?.themes?.themes;
   if (!themes || typeof themes !== "object" || !Object.keys(themes).length) return undefined;
   return Object.prototype.hasOwnProperty.call(themes, theme);

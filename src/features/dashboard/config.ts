@@ -8,13 +8,29 @@ import type {
   LayoutMode,
   YeelightDashboardConfig
 } from "../../types";
+import { normalizeEnvironmentConfig } from "../../domain/floorplan/environment-config";
+import { normalizeFloorplanWidgets } from "../../domain/floorplan/widgets-model";
 
 export const STRATEGY_TYPE = "yeelight-dashboard";
 export const STRATEGY_CONFIG_TYPE = `custom:${STRATEGY_TYPE}`;
 export const STRATEGY_TAG = "ll-strategy-dashboard-yeelight-dashboard";
 export const EDITOR_TAG = "yeelight-dashboard-strategy-editor";
-/** 配置结构版本：2 起 profile 默认主题不再用 Yeelight Minimal（会刷白仪表盘）。 */
-export const CONFIG_SCHEMA_VERSION = 2;
+/**
+ * 「跟随用户主题」：仪表盘不自带主题，视图沿用用户在个人资料里选的那一套
+ * （侧栏、弹框本来就用它）。取值沿用 HA 自己的写法 backend-selected——
+ * dashboard 原生配置里它表示「用后端保存的用户主题」；这里的机制是把取值归一后，
+ * 生成视图时干脆不写 theme 键，视图就继承全局主题。
+ */
+export const FOLLOW_USER_THEME = "backend-selected";
+/** 跟随用户主题的各种写法（空串、follow、大小写变体）都归一到这一个值。 */
+const FOLLOW_USER_THEME_ALIASES = new Set(["backend-selected", "backend_selected", "follow", "follow-user", "user", "default"]);
+/**
+ * 配置结构版本：2 起 profile 默认主题不再用 Yeelight Minimal（会刷白仪表盘）；
+ * 3 起多出 floorplan_widgets（户型图看板挂件）；
+ * 4 起四个模式预设（standard / lighting / panel / advanced）默认都跟随用户主题（见 FOLLOW_USER_THEME），
+ * 并多出 floorplan_environment（3D 户型图自然光设置）。
+ */
+export const CONFIG_SCHEMA_VERSION = 4;
 
 const DEFAULT_VIEWS: Record<DashboardViewKey, boolean | "auto"> = {
   overview: true,
@@ -35,31 +51,30 @@ const PROFILE_DEFAULTS: Record<
   }
 > = {
   standard: {
-    // 默认主题必须是 Yeelight Dark：出厂预置的 .storage/frontend_theme 也是它。
-    // 之前写 "Yeelight Minimal"，而 Minimal 自带 modes.light/dark 两套分支，
-    // HA 在 darkMode=false（用户系统没开夜间）时会套 Minimal 的浅色分支，
-    // 让 view 容器把 --ha-card-background 重算成 #FFFFFF，整块仪表盘变白底，
-    // 与产品预期的深色观感相反。Minimal 仍保留在 THEME_OPTIONS 里供用户自选。
-    theme: "Yeelight Dark",
+    // 默认跟随用户主题：之前这里固定写一个主题，用户在个人资料里换成浅色后，
+    // 侧栏跟着变浅、内容区仍是深色，一页出现两套皮。显式主题仍可在 THEME_OPTIONS 里自选。
+    theme: FOLLOW_USER_THEME,
     scope: "yeelight_and_area",
     layout_mode: "sections"
   },
   lighting: {
-    theme: "Yeelight Light",
+    // 灯景 / 面板两档以前各自固定一个主题，和 standard / advanced 一样会跟用户个人资料里的主题脱节；
+    // 四档统一跟随用户主题，Yeelight Light / Yeelight Panel 仍可在 THEME_OPTIONS 里自选。
+    theme: FOLLOW_USER_THEME,
     scope: "yeelight_only",
     layout_mode: "sections",
     views: { areas: true, environment: false, media: false },
     preferences: { show_non_yeelight_entities: false, scene_limit: 6 }
   },
   panel: {
-    theme: "Yeelight Panel",
+    theme: FOLLOW_USER_THEME,
     scope: "yeelight_and_area",
     layout_mode: "canvas",
     views: { health: false, media: false },
     preferences: { density: "compact", scene_limit: 6 }
   },
   advanced: {
-    theme: "Yeelight Dark",
+    theme: FOLLOW_USER_THEME,
     scope: "all_area_devices",
     layout_mode: "sections",
     views: { environment: true, media: "auto", health: true },
@@ -73,7 +88,7 @@ export function defaultConfig(): YeelightDashboardConfig {
     type: STRATEGY_CONFIG_TYPE,
     schema_version: CONFIG_SCHEMA_VERSION,
     profile: "standard",
-    theme: profileDefaults.theme || "Yeelight Dark",
+    theme: profileDefaults.theme || FOLLOW_USER_THEME,
     scope: profileDefaults.scope || "yeelight_and_area",
     layout_mode: profileDefaults.layout_mode || "sections",
     area_mode: "auto",
@@ -93,41 +108,53 @@ export function defaultConfig(): YeelightDashboardConfig {
 }
 
 /**
- * schema 1 时期把 profile 默认主题持久化进 storage，而那时的默认值是
- * "Yeelight Minimal"——Minimal 自带 modes.light/dark 两套分支，HA 在
- * darkMode=false（用户系统没开夜间）时套它的浅色分支，会让 view 容器把
- * --ha-card-background 重算成 #FFFFFF，整块仪表盘变白底。
+ * 各档位曾经写死进 storage 的默认主题（按最后出现的 schema 版本从小到大）。
  *
- * 这些存量值来自旧默认，不是用户手选，因此在 schema 1 → 2 时按该 profile
- * 当前默认主题改写一次；升到 schema 2 之后用户再手动选 Minimal 就照存不误。
+ * schema 1 时期 standard / advanced 把默认主题 Yeelight Minimal 持久化进 storage——Minimal 自带
+ * modes.light/dark 两套分支，HA 在 darkMode=false（用户系统没开夜间）时套它的浅色分支，会让 view
+ * 容器把 --ha-card-background 重算成 #FFFFFF，整块仪表盘变白底。schema 2 / 3 时期 lighting / panel
+ * 两个档位同样把各自的 Yeelight Light / Yeelight Panel 写了进去。
+ *
+ * 这些存量值来自旧默认，不是用户手选，所以升级到 schema 4 时统一改成跟随用户主题；
+ * 升上来之后用户再手动选这些主题就照存不误。
  */
 const LEGACY_PROFILE_THEMES: Record<DashboardProfile, string[]> = {
   standard: ["Yeelight Minimal"],
   advanced: ["Yeelight Minimal"],
-  lighting: [],
-  panel: []
+  lighting: ["Yeelight Light"],
+  panel: ["Yeelight Panel"]
 };
+
+/** 主题取值归一：跟随用户主题的各种写法归一；空值退回该 profile 的默认主题。 */
+export function normalizeTheme(theme: unknown, fallback: string = FOLLOW_USER_THEME): string {
+  const raw = typeof theme === "string" ? theme.trim() : "";
+  if (!raw || FOLLOW_USER_THEME_ALIASES.has(raw.toLowerCase())) return fallback;
+  return raw;
+}
+
+/** schema 2 / 3 时期 standard 与 advanced 还把当时的默认值 Yeelight Dark 一并写进了 storage。 */
+const LEGACY_DARK_PROFILES: DashboardProfile[] = ["standard", "advanced"];
 
 function migrateTheme(
   profile: DashboardProfile,
   theme: unknown,
   profileDefaults: { theme?: string },
-  legacy: boolean
+  schemaVersion: number
 ): string {
+  const fallback = profileDefaults.theme || FOLLOW_USER_THEME;
   const raw = typeof theme === "string" ? theme.trim() : "";
-  if (!raw) return profileDefaults.theme || "Yeelight Dark";
-  if (legacy && LEGACY_PROFILE_THEMES[profile].includes(raw)) {
-    return profileDefaults.theme || raw;
-  }
-  return raw;
+  if (schemaVersion < 4 && LEGACY_PROFILE_THEMES[profile].includes(raw)) return fallback;
+  if (schemaVersion < 4 && raw === "Yeelight Dark" && LEGACY_DARK_PROFILES.includes(profile)) return fallback;
+  return normalizeTheme(raw, fallback);
 }
 
 export function normalizeConfig(input?: Partial<YeelightDashboardConfig>): YeelightDashboardConfig {
   const base = defaultConfig();
   const profile = enumValue(input?.profile, ["standard", "lighting", "panel", "advanced"], base.profile);
   const profileDefaults = PROFILE_DEFAULTS[profile];
-  // 没有 schema_version 的配置来自 schema 1 之前；等于 1 的同样要跑迁移。
-  const legacy = Number(input?.schema_version ?? 1) < CONFIG_SCHEMA_VERSION;
+  // 主题迁移只针对旧版本（那时的 Minimal / Yeelight Dark 来自旧默认值，不是用户手选）；
+  // 当前版本里用户手选的主题照存不误，所以要比的是输入自带的版本号。
+  const schemaVersion = Number(input?.schema_version ?? 1);
   const defaultPreferences = { ...base.preferences, ...(profileDefaults.preferences || {}) };
   return {
     ...base,
@@ -135,7 +162,7 @@ export function normalizeConfig(input?: Partial<YeelightDashboardConfig>): Yeeli
     type: STRATEGY_CONFIG_TYPE,
     schema_version: CONFIG_SCHEMA_VERSION,
     profile,
-    theme: migrateTheme(profile, input?.theme, profileDefaults, legacy),
+    theme: migrateTheme(profile, input?.theme, profileDefaults, schemaVersion),
     scope: enumValue(input?.scope, ["yeelight_only", "yeelight_and_area", "all_area_devices"], profileDefaults.scope || base.scope),
     layout_mode: enumValue(input?.layout_mode, ["sections", "canvas"], profileDefaults.layout_mode || base.layout_mode),
     area_mode: enumValue(input?.area_mode, ["auto", "selected"], base.area_mode),
@@ -153,7 +180,9 @@ export function normalizeConfig(input?: Partial<YeelightDashboardConfig>): Yeeli
       scene_limit: clampNumber(input?.preferences?.scene_limit, 1, 24, defaultPreferences.scene_limit)
     },
     labels: { ...base.labels, ...(input?.labels || {}) },
-    layout_overrides: normalizeLayoutOverrides(input?.layout_overrides)
+    layout_overrides: normalizeLayoutOverrides(input?.layout_overrides),
+    floorplan_widgets: normalizeFloorplanWidgets(input?.floorplan_widgets),
+    floorplan_environment: normalizeEnvironmentConfig(input?.floorplan_environment)
   };
 }
 
@@ -175,6 +204,57 @@ function uniqueStrings(value: unknown): string[] {
   return Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string" && item.trim().length > 0))] : [];
 }
 
+/**
+ * 配方收敛后不再出现的卡键：用户以前在画布模式给这些卡摆过的位置，迁到承接它内容的新卡上，
+ * 而不是静默丢掉。多个旧键指向同一个新键时，先到先得（按对象键顺序）。
+ */
+export const LEGACY_LAYOUT_KEYS: Record<string, string> = {
+  "lighting.status": "lighting.overview",
+  "lighting.devices": "lighting.overview",
+  "lighting.native.light": "lighting.overview",
+  "lighting.native": "lighting.overview",
+  "routines.panel_actions": "routines.summary",
+  "routines.quick": "routines.summary",
+  "routines.commands": "routines.summary",
+  "routines.scripts": "routines.summary",
+  "routines.automations": "routines.summary",
+  "routines.schedule": "routines.summary",
+  "routines.buttons": "routines.summary",
+  "health.updates": "health.summary",
+  "health.repairs_backup": "health.summary",
+  "health.network": "health.summary",
+  "health.events": "health.summary",
+  "health.history_product": "health.summary",
+  "health.security_alarm": "health.security",
+  "health.security_lock": "health.security",
+  "health.security_sensors": "health.security",
+  "health.presence_family": "health.presence",
+  "health.presence_people": "health.presence",
+  "health.presence_tracker": "health.presence",
+  "health.infrastructure_router": "health.infrastructure",
+  "health.infrastructure_nas": "health.infrastructure",
+  "health.infrastructure_pve": "health.infrastructure",
+  "health.infrastructure_server_list": "health.infrastructure",
+  "health.infrastructure_pve_list": "health.infrastructure"
+};
+
+/**
+ * 把一个视图里已废弃的卡键搬到对应的新卡键上。
+ * 新键自己已经有位置时保留新键；多个旧键指向同一个新键时，按对象键顺序先到先得。
+ */
+export function migrateLayoutKeys(viewOverrides: Record<string, DashboardLayoutOverride> | undefined): Record<string, DashboardLayoutOverride> {
+  const entries = Object.entries(viewOverrides || {});
+  const migrated: Record<string, DashboardLayoutOverride> = {};
+  for (const [key, box] of entries) {
+    if (!LEGACY_LAYOUT_KEYS[key]) migrated[key] = box;
+  }
+  for (const [key, box] of entries) {
+    const target = LEGACY_LAYOUT_KEYS[key];
+    if (target && !(target in migrated)) migrated[target] = box;
+  }
+  return migrated;
+}
+
 function normalizeLayoutOverrides(value: unknown): DashboardLayoutOverrides | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const normalized: DashboardLayoutOverrides = {};
@@ -186,7 +266,7 @@ function normalizeLayoutOverrides(value: unknown): DashboardLayoutOverrides | un
       const box = normalizeBox(override as Record<string, unknown>);
       if (Object.keys(box).length) viewOverrides[key] = box;
     }
-    if (Object.keys(viewOverrides).length) normalized[view] = viewOverrides;
+    if (Object.keys(viewOverrides).length) normalized[view] = migrateLayoutKeys(viewOverrides);
   }
   return Object.keys(normalized).length ? normalized : undefined;
 }
@@ -206,6 +286,7 @@ export const LAYOUT_OPTIONS: LayoutMode[] = ["sections", "canvas"];
 export const AREA_MODE_OPTIONS: AreaMode[] = ["auto", "selected"];
 export const VIEW_OPTIONS: DashboardViewKey[] = ["overview", "lighting", "areas", "routines", "environment", "media", "health", "floorplan"];
 export const THEME_OPTIONS = [
+  FOLLOW_USER_THEME,
   "Yeelight Minimal",
   "Yeelight Light",
   "Yeelight Dark",

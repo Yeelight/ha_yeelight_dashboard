@@ -31,4 +31,7 @@ export const EN_METRIC = {
   "metric.unknown":                    "Unknown",
   "metric.updates":                    "Updates",
   "metric.weather":                    "Weather",
+  "metric.scripts":         "Scripts",
+  "metric.automations":     "Automations",
+  "metric.buttons":         "Buttons",
 } as const;

@@ -2,6 +2,7 @@ import { html, nothing, type TemplateResult } from "lit";
 
 import { localize, stateText } from "../../../shared/i18n/index";
 import { fireMoreInfo } from "../../../domain/actions";
+import { renderEntityTile } from "./entity-tile";
 import type { DashboardCardSummary, HomeAssistant, NormalizedEntity } from "../types";
 
 export type PhaseARenderHost = HTMLElement & {
@@ -12,7 +13,7 @@ export function renderMediaBoard(host: PhaseARenderHost, summary: DashboardCardS
   const media = pickByDomain(summary.entities, ["media_player", "remote"]).slice(0, limit);
   if (!media.length) return empty(host, "empty.no_media");
   const primary = media[0];
-  const stats = mediaStats(host, media);
+  const stats = mediaStats(host, pickByDomain(summary.entities, ["media_player", "remote"]));
   return html`
     <div class=${`media-board subtype-${subtype || "hub"}`}>
       <button class="media-feature" type="button" @click=${() => fireMoreInfo(host, primary.entityId)}>
@@ -28,7 +29,7 @@ export function renderMediaBoard(host: PhaseARenderHost, summary: DashboardCardS
       <div class="media-context">
         ${stats.map((item) => html`<span><ha-icon .icon=${item.icon}></ha-icon><strong>${item.value}</strong><small>${item.label}</small></span>`)}
       </div>
-      <div class="media-list">${media.slice(1, limit).map((entity) => renderCompactStatus(host, entity, "media-row"))}</div>
+      <div class="media-list">${media.slice(1, limit).map((entity) => renderEntityTile(host, host.hass, entity, "", "entity-row"))}</div>
       ${renderSubtypeChips(host, subtype, ["hub", "player", "max-player", "broadcast", "voice", "remote"])}
     </div>
   `;
@@ -79,7 +80,7 @@ export function renderSecurityBoard(host: PhaseARenderHost, summary: DashboardCa
       <div class="security-groups">
         ${groups.map((group) => html`<span class=${group.tone}><ha-icon .icon=${group.icon}></ha-icon><strong>${group.value}</strong><small>${group.label}</small></span>`)}
       </div>
-      <div class="status-list">${security.slice(1, limit).map((entity) => renderCompactStatus(host, entity, "security-row"))}</div>
+      <div class="status-list">${security.slice(1, limit).map((entity) => renderEntityTile(host, host.hass, entity, "", "entity-row"))}</div>
     </div>
   `;
 }
@@ -96,7 +97,7 @@ export function renderPresenceBoard(host: PhaseARenderHost, summary: DashboardCa
         ${groups.map((group) => html`<span class=${group.tone}><ha-icon .icon=${group.icon}></ha-icon><strong>${group.value}</strong><small>${group.label}</small></span>`)}
       </div>
       ${people.length ? html`<div class="presence-people">${people.slice(0, 3).map((entity) => renderPresencePerson(host, entity))}</div>` : nothing}
-      ${sensors.length ? html`<div class="status-list">${sensors.slice(0, limit).map((entity) => renderCompactStatus(host, entity, "presence-row"))}</div>` : nothing}
+      ${sensors.length ? html`<div class="status-list">${sensors.slice(0, limit).map((entity) => renderEntityTile(host, host.hass, entity, "", "entity-row"))}</div>` : nothing}
     </div>
   `;
 }
@@ -114,16 +115,13 @@ function renderCameraThumb(host: PhaseARenderHost, entity: NormalizedEntity, lar
   `;
 }
 
-function renderCompactStatus(host: PhaseARenderHost, entity: NormalizedEntity, className: string): TemplateResult {
-  return html`
-    <button class=${`${className} compact-status ${entity.available ? "" : "muted"}`} type="button" @click=${() => fireMoreInfo(host, entity.entityId)}>
-      <ha-icon .icon=${entity.icon}></ha-icon>
-      <span>
-        <strong>${entity.name}</strong>
-        <small>${stateText(host.hass, entity.state)}</small>
-      </span>
-    </button>
-  `;
+/** 登录用户自己的 person 实体没有定位设备时是 unknown——这是本人，不报成「未知」。 */
+function personStateText(host: PhaseARenderHost, entity: NormalizedEntity): string {
+  const userId = host.hass?.user?.id;
+  if (entity.domain === "person" && userId && entity.attributes.user_id === userId && (entity.state === "unknown" || entity.state === "unavailable")) {
+    return localize(host.hass, "state.person_self");
+  }
+  return stateText(host.hass, entity.state);
 }
 
 function renderPresencePerson(host: PhaseARenderHost, entity: NormalizedEntity): TemplateResult {
@@ -132,7 +130,7 @@ function renderPresencePerson(host: PhaseARenderHost, entity: NormalizedEntity):
       <ha-icon .icon=${entity.icon}></ha-icon>
       <span>
         <strong>${entity.name}</strong>
-        <small>${stateText(host.hass, entity.state)}</small>
+        <small>${personStateText(host, entity)}</small>
       </span>
     </button>
   `;
@@ -201,11 +199,14 @@ function volumeText(entity: NormalizedEntity): string {
   return typeof volume === "number" ? `${Math.round(volume * 100)}%` : "";
 }
 
+/**
+ * 卡内读数只放头部指标没有的「播放中」。
+ * 播放器 / 遥控器总数已经在头部指标里，这里再铺一排同一个数字会出现两次；
+ * 而且原来按截断后的列表数数，8 台播放器会写成 5。
+ */
 function mediaStats(host: PhaseARenderHost, entities: NormalizedEntity[]): Array<{ icon: string; label: string; value: number }> {
   return [
-    { icon: "mdi:play-circle-outline", label: localize(host.hass, "metric.players"), value: entities.filter((entity) => entity.domain === "media_player").length },
-    { icon: "mdi:speaker-wireless", label: localize(host.hass, "metric.playing"), value: entities.filter((entity) => entity.state === "playing").length },
-    { icon: "mdi:remote", label: localize(host.hass, "metric.remotes"), value: entities.filter((entity) => entity.domain === "remote").length }
+    { icon: "mdi:speaker-wireless", label: localize(host.hass, "metric.playing"), value: entities.filter((entity) => entity.state === "playing").length }
   ];
 }
 

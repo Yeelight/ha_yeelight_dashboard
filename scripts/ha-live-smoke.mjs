@@ -97,18 +97,25 @@ try {
       const scenes = cardsFor("scenes");
       const environment = cardsFor("environment");
       const keys = (cards) => cards.map((card) => card.view_layout?.key || "").filter(Boolean);
+      const lightingSections = dashboard.views?.find((view) => view.path === "lighting")?.sections || [];
+      // 灯光页：一张「灯光」卡（在开 / 全部灯光按房间折叠）+「按房间看灯光」卡各占一个分区；不再有状态 / 设备清单和逐灯 tile。
+      // 场景页：一张「场景」卡（五个分区在卡内），不再铺「快捷场景」面板卡。
       return {
         ok:
+          lighting.filter((card) => card.type === "custom:yeelight-dashboard-light-card").length === 1 &&
           keys(lighting).includes("lighting.overview") &&
-          keys(lighting).includes("lighting.status") &&
           keys(lighting).includes("lighting.rooms") &&
+          !keys(lighting).includes("lighting.status") &&
           !keys(lighting).includes("lighting.devices") &&
           !keys(lighting).some((key) => key.startsWith("entity.light")) &&
+          !lighting.some((card) => card.type === "tile") &&
+          lightingSections.every((section) => (section.cards || []).length === 1) &&
           !scenes.some((card) => card.type === "button") &&
-          scenes.some((card) => card.type === "custom:yeelight-dashboard-panel-actions-card") &&
-          !scenes.some((card) => card.type === "custom:yeelight-dashboard-routines-card") &&
+          scenes.some((card) => card.type === "custom:yeelight-dashboard-routines-card" && card.subtype === "overview") &&
+          !scenes.some((card) => card.type === "custom:yeelight-dashboard-panel-actions-card") &&
           !environment.some((card) => card.type === "tile"),
         lightingTypes: lighting.map((card) => card.type),
+        lightingSectionTitles: lightingSections.map((section) => section.title),
         lightingKeys: keys(lighting).slice(0, 16),
         sceneTypes: scenes.map((card) => card.type),
         environmentTypes: environment.map((card) => card.type)
@@ -393,7 +400,9 @@ try {
 
     async function validateEntityInteraction() {
       const host = document.querySelector("#yeelight-dashboard-preview");
-      const buttons = collectElements(host, ".entity-tile-main, .entity-row-main, .action-tile-main");
+      // 设备行现在统一由 renderEntityTile 产出：磁贴是 .entity-tile-main，清单行与设备行都是 .entity-row-main；
+      // 旧的 .action-tile-main / .action-tile-run / .text-action / .compact-status 已不存在。
+      const buttons = collectElements(host, ".entity-tile-main, .entity-row-main");
       const samples = buttons.slice(0, 3);
       const clicks = [];
       for (const button of samples) {

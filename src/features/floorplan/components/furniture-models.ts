@@ -35,6 +35,13 @@ export type Part = {
   rotationX?: number;
   /** 绕 z 轴旋转（弧度，可选，用于横放的电机/灯管等） */
   rotationZ?: number;
+  /**
+   * 帘布类零件：开合时沿 axis 围绕 origin 缩放——窗帘横向收向两端、卷帘 / 百叶向上卷起。
+   * 顶盒、轨道、辊轴等固定件不标，帘布才不是整扇一起缩。
+   */
+  cloth?: { axis: "x" | "y"; origin: [number, number, number] };
+  /** 旋转件（扇叶）：绕自身 axis 持续转动，由宿主在设备开着时驱动动画帧。 */
+  spin?: "x" | "y" | "z";
 };
 
 /**
@@ -460,15 +467,25 @@ export function nightstandModel(size: ModelSize): Part[] {
   return cabinetModel(size, 2, false);
 }
 
-/** 风扇：立柱 + 扇叶圆盘。 */
+/** 风扇：底座 + 立柱 + 朝前的护罩圈 + 三片扇叶（扇叶是旋转件，开着时由宿主驱动转动）。 */
 export function fanModel({ width, height }: ModelSize): Part[] {
   const parts: Part[] = [];
   const poleR = Math.max(0.02, width * 0.06);
-  parts.push({ geometry: cyl(width * 0.28, 0.04, 16), position: [0, 0.02, 0], slot: "body" });
-  parts.push({ geometry: cyl(poleR, height * 0.72, 10), position: [0, height * 0.36, 0], slot: "accent" });
-  // 扇叶：向前的圆盘
+  const headY = height * 0.82;
   const headR = width * 0.44;
-  parts.push({ geometry: cyl(headR, Math.max(0.03, width * 0.07), 20), position: [0, height * 0.82, 0], rotationX: Math.PI / 2, slot: "body" });
+  parts.push({ geometry: cyl(width * 0.28, 0.04, 16), position: [0, 0.02, 0], slot: "body" });
+  parts.push({ geometry: cyl(poleR, Math.max(0.04, headY - 0.06), 10), position: [0, (headY - 0.06) / 2 + 0.04, 0], slot: "accent" });
+  // 护罩：立在 xy 平面、朝前（法线 z）的一圈，不转
+  parts.push({ geometry: new TorusGeometry(headR, Math.max(0.008, headR * 0.05), 6, 24), position: [0, headY, 0], slot: "metal" });
+  // 背盘：挡住扇叶后方，让扇叶有个"背景"
+  parts.push({ geometry: cyl(headR * 0.96, 0.025, 20), position: [0, headY, -0.02], rotationX: Math.PI / 2, slot: "body" });
+  // 三片扇叶：各自在 geometry 里先向外偏再绕 z 转开 120°，零件位置就是转轴中心（扇头中心）
+  for (let index = 0; index < 3; index += 1) {
+    const blade = box(headR * 0.9, headR * 0.32, 0.012);
+    blade.translate(headR * 0.5, 0, 0);
+    blade.rotateZ((index * Math.PI * 2) / 3);
+    parts.push({ geometry: blade, position: [0, headY, 0.008], slot: "accent", spin: "z" });
+  }
   return parts;
 }
 
@@ -566,16 +583,32 @@ export function assembleParts(parts: Part[], materials: Record<MaterialSlot, Mat
   const group = new Group();
   for (const part of parts) {
     const mesh = new Mesh(part.geometry, materials[part.slot]);
-    mesh.position.set(part.position[0], part.position[1], part.position[2]);
-    if (part.rotationY) mesh.rotation.y = part.rotationY;
-    if (part.rotationX) mesh.rotation.x = part.rotationX;
-    if (part.rotationZ) mesh.rotation.z = part.rotationZ;
     // 地毯这类贴地件不投影，否则会在自己身下压出一圈黑影
     const isFlat =
       part.position[1] < 0.03 &&
       (part.geometry.type === "BoxGeometry" || part.geometry.type === "RoundedBoxGeometry");
     mesh.castShadow = !isFlat;
     mesh.receiveShadow = true;
+    if (part.spin) {
+      // 旋转件单独成组、以零件位置为转轴中心：宿主只转这个组，零件自己不带偏移
+      const spinner = new Group();
+      spinner.position.set(part.position[0], part.position[1], part.position[2]);
+      if (part.rotationY) spinner.rotation.y = part.rotationY;
+      if (part.rotationX) spinner.rotation.x = part.rotationX;
+      if (part.rotationZ) spinner.rotation.z = part.rotationZ;
+      spinner.userData.spin = part.spin;
+      spinner.add(mesh);
+      group.add(spinner);
+      continue;
+    }
+    mesh.position.set(part.position[0], part.position[1], part.position[2]);
+    if (part.rotationY) mesh.rotation.y = part.rotationY;
+    if (part.rotationX) mesh.rotation.x = part.rotationX;
+    if (part.rotationZ) mesh.rotation.z = part.rotationZ;
+    if (part.cloth) {
+      mesh.userData.cloth = part.cloth;
+      mesh.userData.basePosition = [part.position[0], part.position[1], part.position[2]];
+    }
     group.add(mesh);
   }
   return group;

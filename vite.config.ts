@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { stampBundleVersionPlugin } from "./build/stamp-bundle-version.mjs";
 
 /**
  * 产物拆分：按「模块边界」切 chunk，落盘到 chunks/<模块>/ 目录。
@@ -11,7 +12,9 @@ import { defineConfig } from "vite";
  * chunk 分组按 src 的模块结构一一对应，目的有三：
  * 1. 排查问题时能直接看出「这段代码属于哪个模块」，产物文件名与源码目录同构；
  * 2. 依赖方向被 chunk 边界固化，误引入跨层依赖会立刻体现在文件关系上；
- * 3. 增量更新时浏览器只需重新下载变化的那几个模块文件。
+ * 3. 增量更新时浏览器只需重新下载变化的那几个模块文件。文件名不带 hash，
+ *    缓存靠包内引用上的内容指纹来破：一个文件的指纹取它盖好依赖指纹后的
+ *    最终内容，所以依赖变了、引用它的文件才跟着变，没变的模块地址不变。
  *
  * 分组顺序有两条硬约束：
  * 1. 底座（vendor/shared/domain）必须排前面，否则 domain/floorplan 的纯函数会被
@@ -19,6 +22,16 @@ import { defineConfig } from "vite";
  * 2. 子目录组（floorplan/editor）必须排在父组（floorplan）之前，否则会被父组吃掉。
  */
 export default defineConfig({
+  // 资源地址一律相对：产物挂在 HA 的 /local/ 下，动态 import 的依赖预加载
+  // （__vite__mapDeps）默认按 base "/" 生成 "/chunks/…"，到 HA 里先 404 一次
+  // 才回退到相对地址。相对 base 让预加载第一次就走对。
+  base: "./",
+  plugins: [
+    stampBundleVersionPlugin({
+      // 仪表盘入口必须零静态 import：HA 只给 strategy 元素 5 秒注册时间（见 src/index.ts）
+      entryFiles: ["ha_yeelight_dashboard.js"]
+    })
+  ],
   build: {
     outDir: "dist",
     emptyOutDir: true,
@@ -36,8 +49,10 @@ export default defineConfig({
       output: {
         format: "es",
         entryFileNames: "[name].js",
-        // 必须带内容 hash：/local 的 Cache-Control 是 31 天，chunk 名字固定会让升级后的新代码被旧缓存顶掉
-        chunkFileNames: "chunks/[name]-[hash].js",
+        // 文件名固定、不带 hash：/local 的 Cache-Control 是 31 天，破缓存靠引用上的
+        // 内容指纹（./shared.js?v=…，由 build/stamp-bundle-version.mjs 落盘时盖上）。
+        // 名字带 hash 会让版本库每次构建都在「删旧文件、加新文件」，没法按文件追改动。
+        chunkFileNames: "chunks/[name].js",
         assetFileNames: "chunks/[name][extname]",
         codeSplitting: {
           groups: [

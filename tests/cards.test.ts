@@ -1,8 +1,16 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
-import "../src/index";
+import "../src/register";
 import { buildEntityOptions, filterEntityOptions } from "../src/shared/ui/entity-picker";
 import { entity, hass, type ServiceCall } from "./fixtures";
+
+type TestDashboardCardLike = HTMLElement & {
+  setConfig: (config: Record<string, unknown>) => void;
+  hass: unknown;
+  updateComplete: Promise<boolean>;
+  shadowRoot: ShadowRoot;
+  getGridOptions: () => Record<string, unknown>;
+};
 
 describe("internal cards", () => {
   beforeAll(() => {
@@ -16,8 +24,9 @@ describe("internal cards", () => {
       getGridOptions: () => Record<string, number>;
     };
     element.setConfig({ type: "custom:yeelight-dashboard-hero-card", entities: ["light.office"] });
+    // 画布 / 编辑器预览仍用数字尺寸；报给分区栅格的默认是“按内容自适应高度”。
     expect(element.getCardSize()).toBe(9);
-    expect(element.getGridOptions()).toEqual({ columns: 12, rows: 9 });
+    expect(element.getGridOptions()).toEqual({ columns: 12, rows: "auto" });
 
     const status = document.createElement("yeelight-dashboard-status-card") as HTMLElement & {
       setConfig: (config: Record<string, unknown>) => void;
@@ -26,7 +35,10 @@ describe("internal cards", () => {
     };
     status.setConfig({ type: "custom:yeelight-dashboard-status-card", entities: ["light.office"] });
     expect(status.getCardSize()).toBe(5);
-    expect(status.getGridOptions()).toEqual({ columns: 12, rows: 5 });
+    expect(status.getGridOptions()).toEqual({ columns: 12, rows: "auto" });
+
+    status.setConfig({ type: "custom:yeelight-dashboard-status-card", entities: ["light.office"], grid_options: { columns: 6 } });
+    expect(status.getGridOptions()).toEqual({ columns: 6, rows: "auto" });
 
     status.setConfig({ type: "custom:yeelight-dashboard-status-card", entities: ["light.office"], grid_options: { columns: 6, rows: 4 } });
     expect(status.getCardSize()).toBe(4);
@@ -45,7 +57,7 @@ describe("internal cards", () => {
     element.hass = hass({ "light.ceiling": entity("light.ceiling", "on", { friendly_name: "Ceiling" }) }, {}, calls);
     document.body.append(element);
     await element.updateComplete;
-    expect(element.shadowRoot.textContent).toContain("灯光总览");
+    expect(element.shadowRoot.textContent).toContain("灯光");
     element.shadowRoot.querySelector<HTMLButtonElement>(".chip-action")!.click();
     expect(calls).toEqual([{ domain: "light", service: "turn_off", data: { entity_id: "light.ceiling" } }]);
   });
@@ -239,7 +251,7 @@ describe("internal cards", () => {
     calmNotice.hass = hass({ "sensor.pending": entity("sensor.pending", "unknown", { friendly_name: "Pending Sensor" }) });
     document.body.append(calmNotice);
     await calmNotice.updateComplete;
-    expect(calmNotice.shadowRoot.textContent).toContain("当前没有明显问题");
+    expect(calmNotice.shadowRoot.textContent).toContain("目前一切正常");
     expect(calmNotice.shadowRoot.textContent).not.toContain("Pending Sensor");
 
     const ecosystem = document.createElement("yeelight-dashboard-ecosystem-card") as typeof status;
@@ -251,8 +263,81 @@ describe("internal cards", () => {
     ecosystem.hass = hass(states);
     document.body.append(ecosystem);
     await ecosystem.updateComplete;
-    expect(ecosystem.shadowRoot.textContent).toContain("生态概览");
+    expect(ecosystem.shadowRoot.textContent).toContain("设备生态");
     expect(ecosystem.shadowRoot.textContent).toContain("客厅");
+  });
+
+  it("lists the room's lights even when they are all off", async () => {
+    const element = document.createElement("yeelight-dashboard-room-card") as TestDashboardCardLike;
+    element.setConfig({
+      type: "custom:yeelight-dashboard-room-card",
+      entities: ["light.living"],
+      area_summaries: [{ areaId: "living", name: "客厅", entityCount: 1, lightCount: 1, activeLightCount: 0, routineCount: 0, issueCount: 0 }]
+    });
+    element.hass = hass({ "light.living": entity("light.living", "off", { friendly_name: "Living Light" }) });
+    document.body.append(element);
+    await element.updateComplete;
+    // 关着的灯也是这个房间的设备：不能一边写“暂未匹配到实体”，一边房间里其实有灯。
+    expect(element.shadowRoot.querySelectorAll(".entity-row")).toHaveLength(1);
+    expect(element.shadowRoot.textContent).toContain("Living Light");
+    expect(element.shadowRoot.textContent).not.toContain("暂未匹配到实体");
+  });
+
+  it("keeps the card body in one container and only marks explicitly sized cards as fixed", async () => {
+    const states = { "light.ceiling": entity("light.ceiling", "on", { friendly_name: "Ceiling" }) };
+    const make = (config: Record<string, unknown>) => {
+      const element = document.createElement("yeelight-dashboard-light-card") as TestDashboardCardLike;
+      element.setConfig({ type: "custom:yeelight-dashboard-light-card", entities: ["light.ceiling"], ...config });
+      element.hass = hass(states);
+      document.body.append(element);
+      return element;
+    };
+    const autoHeight = make({});
+    await autoHeight.updateComplete;
+    // 小标题和灯光列表在同一个 .card-body 里，小标题不再单独占一行被拉高。
+    expect(autoHeight.shadowRoot.querySelector(".card-body .tile-grid")).not.toBeNull();
+    expect(autoHeight.shadowRoot.querySelector(".card")?.className).not.toContain("rows-fixed");
+
+    const fixed = make({ grid_options: { rows: 8 } });
+    await fixed.updateComplete;
+    expect(fixed.shadowRoot.querySelector(".card")?.className).toContain("rows-fixed");
+    expect(fixed.getGridOptions()).toEqual({ columns: 12, rows: 8 });
+    autoHeight.remove();
+    fixed.remove();
+  });
+
+  it("shows an empty state with a next step instead of a bare placeholder line", async () => {
+    const events: string[] = [];
+    const capture = () => events.push(`${window.location.pathname}${window.location.search}`);
+    window.addEventListener("location-changed", capture);
+    window.history.replaceState(null, "", "/");
+    try {
+      const element = document.createElement("yeelight-dashboard-empty-state-card") as TestDashboardCardLike & {
+        getGridOptions: () => Record<string, unknown>;
+        getCardSize: () => number;
+      };
+      element.setConfig({
+        type: "custom:yeelight-dashboard-empty-state-card",
+        title: "还没有场景",
+        text: "创建场景或自动化后，这里会成为一键快捷入口。\n\n第二段说明。",
+        action_label: "创建场景",
+        action_path: "/config/scene/dashboard",
+        links: [{ label: "管理区域", path: "/config/areas" }]
+      });
+      document.body.append(element);
+      await element.updateComplete;
+      expect(element.shadowRoot.querySelector("h3")?.textContent).toBe("还没有场景");
+      expect(element.shadowRoot.querySelectorAll("p")).toHaveLength(2);
+      expect(element.getGridOptions()).toEqual({ columns: 12, rows: "auto" });
+      expect(element.getCardSize()).toBe(3);
+      element.shadowRoot.querySelector<HTMLButtonElement>(".cta")!.click();
+      expect(events).toEqual(["/config/scene/dashboard"]);
+      expect(element.shadowRoot.querySelector(".link")?.textContent).toBe("管理区域");
+      element.remove();
+    } finally {
+      window.removeEventListener("location-changed", capture);
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("provides a working take-control editor", async () => {

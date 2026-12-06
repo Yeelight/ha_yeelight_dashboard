@@ -1,7 +1,10 @@
-import type { DashboardCardGridOptions, DashboardCardKind } from "./types";
+import type { LovelaceCardConfig } from "../../types";
+import type { DashboardCardGridOptions, DashboardCardKind, DashboardCardSize } from "./types";
 import { cardDefinitionFromType } from "./definitions";
 
-const GRID_OPTIONS: Record<DashboardCardKind, DashboardCardGridOptions> = {
+// 每种卡片的“推荐行数”：只在画布布局和编辑器预览里当作槽位高度，
+// 分区布局默认不用它（见 dashboardGridOptions）。
+const GRID_OPTIONS: Record<DashboardCardKind, DashboardCardSize> = {
   hero: { columns: 12, rows: 9 },
   status: { columns: 12, rows: 5 },
   notice: { columns: 12, rows: 5 },
@@ -29,7 +32,7 @@ const GRID_OPTIONS: Record<DashboardCardKind, DashboardCardGridOptions> = {
   health: { columns: 12, rows: 6 }
 };
 
-export function gridOptionsForKind(kind: DashboardCardKind): DashboardCardGridOptions {
+export function gridOptionsForKind(kind: DashboardCardKind): DashboardCardSize {
   return GRID_OPTIONS[kind];
 }
 
@@ -40,7 +43,7 @@ export function kindFromCardType(type: unknown): DashboardCardKind {
 export function gridOptionsForConfig(
   kind: DashboardCardKind,
   gridOptions: unknown
-): DashboardCardGridOptions {
+): DashboardCardSize {
   const fallback = gridOptionsForKind(kind);
   const override = normalizeGridOptionsOverride(gridOptions);
   return {
@@ -49,7 +52,35 @@ export function gridOptionsForConfig(
   };
 }
 
-export function normalizeGridOptionsOverride(value: unknown): Partial<DashboardCardGridOptions> | undefined {
+/**
+ * 报给 HA 分区栅格的尺寸。
+ *
+ * 行数默认 "auto"：卡片高度跟着内容走，内容少不留白、内容多不被裁。
+ * 只有用户在卡片配置里显式写了数字行数（或旧配置里带了数字）才固定高度，
+ * 固定后内容超出时在卡片内部滚动。
+ */
+export function dashboardGridOptions(
+  kind: DashboardCardKind,
+  gridOptions: unknown
+): DashboardCardGridOptions {
+  const override = normalizeGridOptionsOverride(gridOptions);
+  return {
+    columns: override?.columns ?? gridOptionsForKind(kind).columns,
+    rows: override?.rows ?? "auto"
+  };
+}
+
+/**
+ * 画布布局给每张卡补上数字尺寸：分区视图里卡片默认 rows:"auto"，
+ * 但画布按槽位摆放，必须知道每张卡占几行。用户显式写了数字的照用（会被规范化到 1–12）。
+ */
+export function withCanvasGridOptions(card: LovelaceCardConfig): LovelaceCardConfig {
+  const definition = cardDefinitionFromType(card.type);
+  if (!definition) return card;
+  return { ...card, grid_options: gridOptionsForConfig(definition.kind, card.grid_options) };
+}
+
+export function normalizeGridOptionsOverride(value: unknown): Partial<DashboardCardSize> | undefined {
   const columns = optionalClampedNumber(readOption(value, "columns"), 2, 12);
   const rows = optionalClampedNumber(readOption(value, "rows"), 1, 12);
   if (columns === undefined && rows === undefined) return undefined;
@@ -59,8 +90,8 @@ export function normalizeGridOptionsOverride(value: unknown): Partial<DashboardC
   };
 }
 
-function readOption(value: unknown, key: keyof DashboardCardGridOptions): unknown {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Partial<Record<keyof DashboardCardGridOptions, unknown>>)[key] : undefined;
+function readOption(value: unknown, key: "columns" | "rows"): unknown {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Partial<Record<"columns" | "rows", unknown>>)[key] : undefined;
 }
 
 function optionalClampedNumber(value: unknown, min: number, max: number): number | undefined {

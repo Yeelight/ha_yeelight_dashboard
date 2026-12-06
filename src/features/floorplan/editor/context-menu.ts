@@ -82,7 +82,7 @@ export function renderContextMenu(state: ContextMenuState, onPick: (item: Contex
   `;
 }
 
-/** 房间的右键菜单：改名 / 关联区域 / 复制 / 标注字号 / 删除。 */
+/** 房间的右键菜单：改名 / 关联区域 / 地板与墙面 / 复制 / 标注字号 / 删除。 */
 export function roomMenu(options: {
   areaNames: Array<{ id: string; name: string }>;
   currentArea: string | null;
@@ -98,7 +98,7 @@ export function roomMenu(options: {
       ]
     },
     {
-      title: "关联 HA 区域",
+      title: "关联 区域",
       items:
         options.areaNames.length > 0
           ? options.areaNames.slice(0, 8).map((area) => ({
@@ -107,7 +107,11 @@ export function roomMenu(options: {
               action: "assign-area",
               value: area.id
             }))
-          : [{ label: "还没有 HA 区域", action: "noop", disabled: true }]
+          : [{ label: "还没有 区域", action: "noop", disabled: true }]
+    },
+    {
+      title: "外观",
+      items: [{ label: "地板与墙面…", icon: "mdi:texture-box", action: "style-room" }]
     },
     {
       title: "标注",
@@ -120,17 +124,56 @@ export function roomMenu(options: {
   ];
 }
 
-/** 门窗菜单：换边 / 翻转开向 / 改宽度 / 绑设备 / 删除。 */
-export function fixtureMenu(kind: "door" | "window", options: { hasEntity: boolean }): ContextMenuSection[] {
+const DOOR_KIND_CYCLE = ["single", "double", "sliding", "opening"] as const;
+const DOOR_STATE_ITEMS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "closed", label: "关闭" },
+  { value: "ajar", label: "半开" },
+  { value: "open", label: "全开" }
+];
+
+/**
+ * 门窗菜单。
+ * 门：换门型 / 铰链与开向 / 宽度 / 开启状态 / 颜色与材质 / 绑设备 / 删除。
+ * 窗：换窗型 / 宽度 / 颜色与材质 / 绑设备 / 删除。
+ */
+export function fixtureMenu(
+  kind: "door" | "window",
+  options: { hasEntity: boolean; doorState?: string; openingKind?: string }
+): ContextMenuSection[] {
   const widthPlus = { label: "宽度 +10cm", icon: "mdi:arrow-expand-horizontal", action: "width-plus" };
   const widthMinus = { label: "宽度 −10cm", icon: "mdi:arrow-collapse-horizontal", action: "width-minus" };
+  const subtype = options.openingKind ?? (kind === "door" ? "single" : "fixed");
+  // 门洞不装扇、窗洞不装框：铰链、开向、开启状态、材质颜色都无从谈起
+  const bare = subtype === "opening";
   const first =
     kind === "door"
       ? [
-          { label: "铰链换边", icon: "mdi:swap-horizontal", action: "flip-hinge" },
-          { label: "开向翻转（内/外开）", icon: "mdi:rotate-left", action: "flip-swing" }
+          { label: "换门型", icon: "mdi:door-closed", action: "cycle-kind" },
+          ...(bare
+            ? []
+            : [
+                { label: subtype === "sliding" ? "停靠端换边" : "铰链换边", icon: "mdi:swap-horizontal", action: "flip-hinge" },
+                // 推拉门沿轨道平移，没有"内开 / 外开"可言
+                ...(subtype === "sliding"
+                  ? []
+                  : [{ label: "开向翻转（内/外开）", icon: "mdi:rotate-left", action: "flip-swing" }])
+              ])
         ]
       : [{ label: "换窗型", icon: "mdi:window-closed-variant", action: "cycle-kind" }];
+  const doorState =
+    kind === "door" && !bare
+      ? [
+          {
+            title: "开启",
+            items: DOOR_STATE_ITEMS.map((state) => ({
+              label: state.label,
+              icon: (options.doorState ?? "closed") === state.value ? "mdi:check" : "mdi:circle-small",
+              action: "set-door-state",
+              value: state.value
+            }))
+          }
+        ]
+      : [];
   return [
     {
       title: kind === "door" ? "门" : "窗",
@@ -141,10 +184,12 @@ export function fixtureMenu(kind: "door" | "window", options: { hasEntity: boole
         { label: "删除", icon: "mdi:delete-outline", action: "delete", danger: true, hint: "Del" }
       ]
     },
+    ...doorState,
     {
       title: "属性",
       items: [
         { label: options.hasEntity ? "更换绑定设备…" : "绑定设备…", icon: "mdi:devices", action: "bind-entity" },
+        ...(bare ? [] : [{ label: "颜色与材质…", icon: "mdi:palette-outline", action: "style-fixture" }]),
         { label: "标注字号 +", icon: "mdi:format-size", action: "label-bigger" },
         { label: "标注字号 −", icon: "mdi:format-size", action: "label-smaller" }
       ]
@@ -169,6 +214,7 @@ export function furnitureMenu(options: { hasEntity: boolean; hasCustomSize: bool
       title: "属性",
       items: [
         { label: options.hasEntity ? "更换绑定设备…" : "绑定设备…", icon: "mdi:devices", action: "bind-entity" },
+        { label: "颜色与材质…", icon: "mdi:palette-outline", action: "style-fixture" },
         { label: "重命名", icon: "mdi:rename-box", action: "rename-furniture" },
         { label: "标注字号 +", icon: "mdi:format-size", action: "label-bigger" },
         { label: "标注字号 −", icon: "mdi:format-size", action: "label-smaller" }
