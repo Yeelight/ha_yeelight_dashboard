@@ -258,6 +258,7 @@ export function mergeLocalFixtureStates(
 /**
  * 门 / 窗的本地开合并进绑定状态表。
  * 纯门洞 / 纯窗洞没有开合，不给本地状态；没绑定且没拖过滑杆的门窗不占位。
+ * 绑了非 cover 实体（门锁 / 传感器）且拖过滑杆的门窗：开合取本地值，其余状态仍是实体的。
  */
 export function mergeLocalOpeningStates(
   bound: Map<string, BoundEntityState>,
@@ -269,7 +270,16 @@ export function mergeLocalOpeningStates(
   for (const opening of openings) {
     const live = bound.get(opening.id);
     if (live) {
-      entries.push([opening.id, live]);
+      // 绑的是窗帘电机这类 cover：开合以 HA 为准。
+      // 绑的是门锁 / 传感器这类没有"开合位置"的实体：门扇的开合只是图上的预览，
+      // 取本地拖出来的值；实体的状态（上没上锁、在不在线）照旧保留。
+      const local = locals[opening.id];
+      if (live.domain === "cover" || !hasLocalState(local)) {
+        entries.push([opening.id, live]);
+        continue;
+      }
+      entries.push([opening.id, { ...live, position: localFixtureState("opening", local).position }]);
+      changed = true;
       continue;
     }
     if (opening.entityId || !hasLocalState(locals[opening.id]) || openingQuickAction(opening.kind) === "none") continue;

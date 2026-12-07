@@ -133,6 +133,20 @@ describe("未绑定物件的本地状态 → 渲染用的状态表", () => {
     const table = mergeLocalOpeningStates(new Map([["d-1", live]]), [opening("d-1", "single")], { "d-1": { open: 90 } });
     expect(table.get("d-1")).toBe(live);
   });
+
+  it("门窗：绑了门锁这类没有开合位置的实体，开合取本地预览值，锁的状态照旧保留", () => {
+    const live = bound("lock.front_door", { state: "locked" });
+    const table = mergeLocalOpeningStates(
+      new Map([["d-1", live]]),
+      [opening("d-1", "single")],
+      { "d-1": { open: 45 } }
+    );
+    expect(table.get("d-1")).not.toBe(live);
+    expect(table.get("d-1")).toMatchObject({ entityId: "lock.front_door", domain: "lock", state: "locked", position: 45 });
+    // 没拖过滑杆：原表原样返回，不让宿主的缓存键白变
+    const untouched = new Map<string, BoundEntityState>([["d-1", live]]);
+    expect(mergeLocalOpeningStates(untouched, [opening("d-1", "single")], {})).toBe(untouched);
+  });
 });
 
 describe("按物件类型选择快捷控件", () => {

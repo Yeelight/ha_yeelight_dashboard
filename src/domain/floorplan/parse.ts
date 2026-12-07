@@ -21,6 +21,7 @@ import type {
   FloorplanPoint
 } from "./types";
 import { resolveWallThickness, WALL_THICKNESS_M } from "./geometry";
+import { CURTAIN_TRACK_CLOTH_MIN_M } from "./fixture-heights";
 
 /**
  * 户型文档的宽松解析：结构错误整体拒绝（返回 doc=null），
@@ -230,7 +231,12 @@ function parseFurniture(source: Record<string, unknown>): FloorplanDocFurniture 
   const labelScale = asLabelScale(source.labelScale);
   // 高度覆盖：白名单里必须点名，否则 parse 时被静默丢掉；超范围的夹回去而不是丢弃用户意图
   const baseHeightM = asFinite(source.baseHeightM) ? clampFurnitureBaseHeight(source.baseHeightM) : null;
-  const heightM = asFinite(source.heightM) ? clampFurnitureHeight(source.heightM) : null;
+  const clampedHeightM = asFinite(source.heightM) ? clampFurnitureHeight(source.heightM) : null;
+  // 窗帘轨道的自身高度现在是帘布高度；旧文档里填的轨道粗细（不超过 CURTAIN_TRACK_CLOTH_MIN_M）
+  // 不是有效的帘布高，读进来就当"跟随默认"，免得属性面板继续显示一个 6cm 的帘布
+  const heightM = type === "curtain-track" && clampedHeightM !== null && clampedHeightM <= CURTAIN_TRACK_CLOTH_MIN_M
+    ? null
+    : clampedHeightM;
   return {
     ...(typeof source.id === "string" ? { id: source.id } : {}),
     type,

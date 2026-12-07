@@ -57,6 +57,8 @@ export type WeatherNow = {
   /** 气压与单位（hPa / inHg） */
   pressure: number | null;
   pressureUnit: string;
+  /** 来自 HA 演示集成的假天气：界面要标出来，免得被当成当地天气（缺省按 false） */
+  demo?: boolean;
 };
 
 export type ForecastDay = {
@@ -69,12 +71,29 @@ export type ForecastDay = {
   precipitation: number | null;
 };
 
-/** 挑一个天气实体：优先 HA 设为"家"的（`weather.home`），否则取 id 最短的（通常是最先装的那个）。 */
+/** HA 的 demo 集成给的假天气，实体 id 以 `weather.demo` 开头。 */
+export function isDemoWeather(entityId: string): boolean {
+  return entityId.startsWith("weather.demo");
+}
+
+/**
+ * 挑一个天气实体：优先 HA 设为"家"的（`weather.home`），其次是真实的天气服务，
+ * 只有演示天气时才用它（开发板没接天气服务时就是这种情况）。
+ * 同一档里取 id 最短的（通常是最先装的那个），id 同长按字母序。
+ */
 export function pickWeatherEntity(hass: WidgetHass | undefined): string | null {
   const ids = Object.keys(hass?.states ?? {}).filter((id) => id.startsWith("weather."));
   if (ids.length === 0) return null;
   const home = ids.find((id) => id === "weather.home");
-  return home ?? ids.sort((a, b) => a.length - b.length || a.localeCompare(b))[0] ?? null;
+  if (home) return home;
+  const real = ids.filter((id) => !isDemoWeather(id));
+  const pool = real.length > 0 ? real : ids;
+  return pool.sort((a, b) => a.length - b.length || a.localeCompare(b))[0] ?? null;
+}
+
+/** 紧凑写法用的温度单位：单位是华氏就写 °F，其余一律 °C（HA 的单位制跟着家庭所在国家走）。 */
+export function temperatureSymbol(unit: string): "°C" | "°F" {
+  return /f/i.test(unit) ? "°F" : "°C";
 }
 
 function num(value: unknown): number | null {
@@ -96,7 +115,8 @@ export function readWeatherNow(hass: WidgetHass | undefined, entityId: string): 
     unit,
     feelsLike: num(attributes.apparent_temperature),
     pressure: num(attributes.pressure),
-    pressureUnit: typeof attributes.pressure_unit === "string" && attributes.pressure_unit ? attributes.pressure_unit : "hPa"
+    pressureUnit: typeof attributes.pressure_unit === "string" && attributes.pressure_unit ? attributes.pressure_unit : "hPa",
+    demo: isDemoWeather(entityId)
   };
 }
 

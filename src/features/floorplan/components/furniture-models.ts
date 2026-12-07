@@ -407,7 +407,7 @@ export function paintingModel({ width, height, depth }: ModelSize, isMirror: boo
   return parts;
 }
 
-/** 绿植：盆 + 土 + 叶团（多球堆叠，比单个球自然）。 */
+/** 绿植：盆 + 土 + 叶团（多球堆叠，比单个球自然）。盆占 height 的固定比例，叶团按 height 竖向拉伸，heightM 改的是整棵 plant 的高度。 */
 export function plantModel({ width, height }: ModelSize): Part[] {
   const parts: Part[] = [];
   const potH = height * 0.28;
@@ -416,13 +416,20 @@ export function plantModel({ width, height }: ModelSize): Part[] {
   parts.push({ geometry: cyl(potR, potH, 14), position: [0, potH / 2, 0], slot: "body" });
   parts.push({ geometry: cyl(potR * 0.88, potH * 0.14, 14), position: [0, potH * 0.94, 0], slot: "accent" });
 
-  // 叶团：主球 + 三个偏移球
+  // 叶团：主球 + 三个偏置球。宽窄由盆宽决定，高矮按「盆口到 height」整体竖向拉伸（stretch），
+  // 所以叶团顶恰好落在 height 上，heightM 拉高多少整棵 plant 就高多少
   const leafR = Math.max(potR * 1.1, width * 0.3);
-  const leafY = potH + leafR * 0.8;
-  parts.push({ geometry: sph(leafR), position: [0, leafY, 0], slot: "soft" });
-  parts.push({ geometry: sph(leafR * 0.72), position: [leafR * 0.7, leafY - leafR * 0.25, leafR * 0.3], slot: "soft" });
-  parts.push({ geometry: sph(leafR * 0.66), position: [-leafR * 0.66, leafY - leafR * 0.1, -leafR * 0.24], slot: "soft" });
-  parts.push({ geometry: sph(leafR * 0.58), position: [leafR * 0.14, leafY + leafR * 0.62, -leafR * 0.3], slot: "soft" });
+  const leafY = leafR * 0.8;
+  const stretch = Math.max(0.2, (height - potH) / (leafR * 2));
+  const leaf = (radius: number, at: [number, number, number]): Part => {
+    const geometry = sph(radius);
+    geometry.scale(1, stretch, 1);
+    return { geometry, position: [at[0], potH + at[1] * stretch, at[2]], slot: "soft" };
+  };
+  parts.push(leaf(leafR, [0, leafY, 0]));
+  parts.push(leaf(leafR * 0.72, [leafR * 0.7, leafY - leafR * 0.25, leafR * 0.3]));
+  parts.push(leaf(leafR * 0.66, [-leafR * 0.66, leafY - leafR * 0.1, -leafR * 0.24]));
+  parts.push(leaf(leafR * 0.58, [leafR * 0.14, leafY + leafR * 0.62, -leafR * 0.3]));
 
   return parts;
 }
@@ -622,31 +629,49 @@ export function pendantCord(cordLength: number): { geometry: BufferGeometry; pos
   };
 }
 
-/** 灯罩几何：按灯具形状给不同外形。 */
-export function lightShadeGeometry(shape: string, size: { width: number; depth: number }): BufferGeometry {
+/**
+ * 灯罩几何：按灯具形状给不同外形。
+ * `height` 是灯罩的竖向尺寸（= 灯具的「自身高度」，缺省值见 domain 的 defaultLightShadeHeight），
+ * 落地尺寸由 width / depth 决定；球形灯罩竖向拉伸成椭球，占地不变。
+ */
+export function lightShadeGeometry(
+  shape: string,
+  size: { width: number; depth: number; height: number }
+): BufferGeometry {
   const r = Math.min(size.width, size.depth) / 2;
+  const height = Math.max(0.01, size.height);
   switch (shape) {
     case "panel":
       // 吸顶灯：扁圆盘
-      return new CylinderGeometry(r, r, Math.max(0.04, r * 0.22), 24);
+      return new CylinderGeometry(r, r, height, 24);
     case "ring":
-      // 筒灯：细扁环
-      return new TorusGeometry(r, Math.max(0.01, r * 0.18), 8, 20);
+      // 筒灯：平贴天花的细环（torus 默认立在 XZ 平面里像只轮子，要放平）
+    {
+      const ring = new TorusGeometry(Math.max(0.02, r - height / 2), height / 2, 8, 20);
+      ring.rotateX(Math.PI / 2);
+      return ring;
+    }
     case "strip":
       // 灯带：长条
-      return new BoxGeometry(size.width, 0.02, Math.max(0.02, size.depth));
+      return new BoxGeometry(size.width, height, Math.max(0.02, size.depth));
     case "spot":
       // 射灯：小锥（圆柱近似，斜切面用旋转表现）
-      return new CylinderGeometry(r * 0.5, r, Math.max(0.05, r * 0.9), 12);
+      return new CylinderGeometry(r * 0.5, r, height, 12);
     case "cone":
       // 台灯/落地灯罩：上窄下宽
-      return new CylinderGeometry(r * 0.6, r, Math.max(0.08, r * 0.9), 16, 1, true);
-    case "sphere":
-      // 吊灯球
-      return new SphereGeometry(r, 16, 12);
+      return new CylinderGeometry(r * 0.6, r, height, 16, 1, true);
+    case "sphere": {
+      // 吊灯球：竖向按 height 拉伸
+      const sphere = new SphereGeometry(r, 16, 12);
+      sphere.scale(1, height / (r * 2), 1);
+      return sphere;
+    }
     case "bulb":
-    default:
-      return new SphereGeometry(r * 0.7, 12, 10);
+    default: {
+      const bulb = new SphereGeometry(r * 0.7, 12, 10);
+      bulb.scale(1, height / (r * 1.4), 1);
+      return bulb;
+    }
   }
 }
 

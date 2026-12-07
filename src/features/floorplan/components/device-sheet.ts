@@ -45,6 +45,8 @@ export type DeviceSheetState = {
   error: string | null;
   /** 非空 = 这台设备是从某间房的清单点进来的：标题前给一个返回按钮 */
   back: { label: string } | null;
+  /** 控件下面的一句说明（比如门窗的开合度只是图上的预览，不发给设备） */
+  note?: string;
   /** 宿主把焦点移进浮层用（Esc 关闭、读屏念标题都靠它） */
   sheetRef?: Ref<HTMLElement>;
 };
@@ -178,6 +180,13 @@ export function renderDeviceSheet(
             <span>${localize(hass, "control.unavailable" as TranslationKey)}</span>
           </div>`
         : state.controls.map((control) => renderControl(hass, control, state, handlers))}
+
+      ${state.note
+        ? html`<div class="fp-pop-note fp-pop-hint">
+            <ha-icon icon="mdi:eye-outline"></ha-icon>
+            <span>${state.note}</span>
+          </div>`
+        : nothing}
 
       ${state.error
         ? html`<div class="fp-pop-error" role="alert">

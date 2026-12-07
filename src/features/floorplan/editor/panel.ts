@@ -373,7 +373,9 @@ export class LucoreFloorplanEditor extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
-    window.addEventListener("keydown", this.onKeyDown);
+    // 键盘走捕获阶段：HA 在 document 上监听 d / e / a 这些字母（全局「快速搜索栏」），
+    // 只有先于它接到按键，编辑器才能决定哪些键不往下传（见 onKeyDown 里的 stopPropagation）。
+    window.addEventListener("keydown", this.onKeyDown, true);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("blur", this.releaseSpace);
     window.addEventListener("pointerdown", this.closeContextMenuOnOutside, true);
@@ -382,7 +384,7 @@ export class LucoreFloorplanEditor extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keydown", this.onKeyDown, true);
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("blur", this.releaseSpace);
     window.removeEventListener("pointerdown", this.closeContextMenuOnOutside, true);
@@ -848,7 +850,9 @@ export class LucoreFloorplanEditor extends LitElement {
       // 没动过：只是一次点击，撤销栈里那一笔不该留
       this.undoStack.pop();
       this.canUndo = this.undoStack.length > 0;
-      this.commitMulti(ctx.targets);
+      // Shift+点是"加入 / 移出多选"，由随后的 click 处理；这里要是先把选择重置成单选，
+      // click 再往空列表里加一项，长度还是 1，多选永远加不起来（只剩一句提示）。
+      if (!event.shiftKey) this.commitMulti(ctx.targets);
     } else if (ctx.targets[0]?.kind === "room") {
       this.selection = { kind: "room", floorId: this.floorId, id: ctx.targets[0].id };
       // 单项拖完就是普通单选，不留一项的"多选"（会让 Delete 走批量分支、Esc 多按一次）
@@ -901,7 +905,10 @@ export class LucoreFloorplanEditor extends LitElement {
       // Shift+滚轮 = 横向平移（触控板用户习惯）；Ctrl+滚轮是触控板的捏合手势，走缩放。
       // 平移不走 rAF 队列，必须在累乘之前返回：否则 pending 被写入却永远不应用，
       // 之后每一次普通滚轮都命中「已有 pending」分支，缩放就此卡死（真机探针实证）。
-      this.applyView(panBy(this.view, event.deltaY * (this.view.w / this.canvasSize.w), 0, this.canvasSize));
+      // panBy 收的是屏幕像素、自己换算成米；这里以前先乘了一次 view.w / 画布宽，
+      // 等于换算了两遍，滚 240px 只挪了 0.06 米，横向平移几乎看不出在动。
+      const lines = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+      this.applyView(panBy(this.view, event.deltaY * lines, 0, this.canvasSize));
       return;
     }
     const local = this.canvasLocal(event);
@@ -939,11 +946,16 @@ export class LucoreFloorplanEditor extends LitElement {
     this.openContextMenu(event);
   };
 
+  /** 吸附容差：屏幕 10px 换算成米（每米像素数还没量出来时按 60 算）。 */
+  private snapTolerance(): number {
+    return 10 / (this.pxPerMeter || 60);
+  }
+
   /** 画房间时吸附到已有顶点 / 边（屏幕 10px 内），和 NextFloor / SH3D 一样省得对齐半天。 */
   private updateSnap(event: PointerEvent): void {
     const pt = this.pointerToMeter(event);
     if (!pt || !this.view) return;
-    const tol = 10 / (this.pxPerMeter || 60);
+    const tol = this.snapTolerance();
     const layer = this.geometryLayer();
     let best: FloorplanPoint | null = null;
     let bestDist = tol;
@@ -1005,10 +1017,17 @@ export class LucoreFloorplanEditor extends LitElement {
   };
 
   private onKeyDown = (event: KeyboardEvent): void => {
-    if (this.editingText(event)) return;
     // 3D 弹窗是独立 <dialog>：开着时画布快捷键一律不响应，否则在弹窗里按 d/w/f
     // 会偷偷把工具栏换掉，回到画布才发现工具变了。Esc 留给 dialog 自己关。
     if (this.preview3d || this.renameDialog) return;
+    // 浮层上的 Esc 不受下面「正在输入文字」的屏蔽：侧栏面板的关闭按钮就写着「关闭（Esc）」，
+    // 而刚改完面板里的数字时焦点正好在输入框里。菜单开着时只关菜单，不顺手把面板一起关掉。
+    if (event.key === "Escape" && (this.contextMenu || this.sheet)) {
+      if (this.contextMenu) this.contextMenu = null;
+      else this.sheet = null;
+      return;
+    }
+    if (this.editingText(event)) return;
     const key = event.key.toLowerCase();
     const mod = event.metaKey || event.ctrlKey;
     if (mod && key === "z") {
@@ -1037,7 +1056,13 @@ export class LucoreFloorplanEditor extends LitElement {
       event.preventDefault();
       return;
     }
-    const pick = (tool: Tool) => this.pickTool(tool);
+    const pick = (tool: Tool) => {
+      // 字母快捷键不往 HA 传：HA 把 d 留给了全局「快速搜索栏」——按 D 切到门工具的同时搜索栏会弹出
+      // 并抢走焦点，接着按的 W / F / V 全进了搜索框，工具栏上标的快捷键等于废了。
+      // 焦点在输入框里时上面已经放过（editingText），不会走到这里。
+      event.stopPropagation();
+      this.pickTool(tool);
+    };
     switch (key) {
       case "v":
         pick("select");
@@ -1055,16 +1080,12 @@ export class LucoreFloorplanEditor extends LitElement {
         pick("furniture");
         break;
       case "enter":
-        if (this.drawingPoints.length >= 3) this.finishDrawing();
+        // 画到一半按 Enter 不足 3 个点也要给一句提示（与「闭合房间」按钮同一出口），不能毫无反应
+        if (this.drawingPoints.length > 0) this.finishDrawing();
         else if (this.calibrationPts) this.confirmCalibration();
         break;
       case "escape":
-        // 浮层优先：菜单开着时 Esc 只关菜单，不要顺手把选中/绘制一起清掉。
-        if (this.contextMenu) {
-          this.contextMenu = null;
-          break;
-        }
-        // 确认态优先撤回：Esc 的语义是"退出当前这一步"，不是删掉一层楼。
+        // 菜单 / 侧栏面板已在 onKeyDown 开头关掉；确认态优先撤回：Esc 的语义是"退出当前这一步"，不是删掉一层楼。
         if (this.confirmingDeleteFloor) {
           this.confirmingDeleteFloor = false;
           this.say("已取消删除楼层。");
@@ -1206,6 +1227,13 @@ export class LucoreFloorplanEditor extends LitElement {
       return;
     }
     if (this.tool === "room") {
+      // 点回起点就是闭合（画布提示也这么写）。以前只是再追加一个与首点重合的点，
+      // 房间不会闭合，用户得再按一次 Enter；不足 3 个点时照常追加。
+      const start = this.drawingPoints[0];
+      if (start && this.drawingPoints.length >= 3 && Math.hypot(raw[0] - start[0], raw[1] - start[1]) <= this.snapTolerance()) {
+        this.finishDrawing();
+        return;
+      }
       this.drawingPoints = [...this.drawingPoints, pt];
       return;
     }
@@ -1425,6 +1453,8 @@ export class LucoreFloorplanEditor extends LitElement {
   // ---------- 顶点 / 家具拖拽 ----------
 
   private onVertexDown(event: PointerEvent, roomId: string, index: number): void {
+    // 只有「选择」工具下才拖角点。画房间时按在角点上是要在画布上落一个点，事件得留给画布。
+    if (this.tool !== "select") return;
     if (this.pan || this.pinch || this.spaceHeld || event.button !== 0) return;
     event.stopPropagation();
     const vertex = event.target as SVGElement;
@@ -1468,6 +1498,9 @@ export class LucoreFloorplanEditor extends LitElement {
   }
 
   private onFixtureDown(event: PointerEvent, kind: "door" | "window" | "furniture", id: string): void {
+    // 只有「选择」工具下才拖 / 选已有物件。画房间或在放门窗家具时按到已有物件，
+    // 不能在这里 stopPropagation 把事件吞掉——否则画布收不到，角点丢失、新件也放不下去。
+    if (this.tool !== "select") return;
     if (this.pan || this.pinch || this.spaceHeld || event.button !== 0) return;
     event.stopPropagation();
     // 拖的是已有物件：这一步画选中框与对齐参考线，放置虚框必须让位
@@ -1493,7 +1526,10 @@ export class LucoreFloorplanEditor extends LitElement {
       if (kind === "door" || kind === "window") {
         // 门窗贴着墙滑：投影到最近的墙边；鼠标离墙太远就保持原位，不会拖出"悬空"的孤件
         const onWall = slideFixtureOnWall(this.doc, floorId, kind, id, pt);
-        if (onWall) this.doc = moveFixture(this.doc, floorId, kind, id, onWall)[0];
+        if (onWall) {
+          this.doc = moveFixture(this.doc, floorId, kind, id, onWall)[0];
+          this.setDirty(true);
+        }
         return;
       }
       if (!start) return;
@@ -1525,6 +1561,11 @@ export class LucoreFloorplanEditor extends LitElement {
       el.removeEventListener("pointerup", up);
       this.alignGuide = null;
       this.draggingFixture = false;
+      // 只点了一下没拖动：撤销栈里这一笔不该留，否则 Ctrl+Z 要按两次才有可见变化
+      if (this.doc === base) {
+        this.undoStack.pop();
+        this.canUndo = this.undoStack.length > 0;
+      }
       // 松手时指针还压在被拖的物件上：重新压住虚框，等指针真的移开才让位，
       // 否则刚拖完的那一件立刻又被一个虚线框框住。
       this.pausePlacePreview(upEvent);
@@ -1549,46 +1590,51 @@ export class LucoreFloorplanEditor extends LitElement {
     const kind = fixtureEl?.getAttribute("data-kind");
     const fixtureId = fixtureEl?.getAttribute("data-id");
     const roomId = roomEl?.getAttribute("data-room-id");
-    // 右键点到的对象优先成为新选中：菜单里的动作都作用于它
-    if (kind && fixtureId) {
-      this.selection = { kind: kind as "door" | "window" | "furniture", floorId: this.floorId, id: fixtureId };
-      this.multiSelection = [];
-    } else if (roomId) {
-      this.selection = { kind: "room", floorId: this.floorId, id: roomId };
+    // 右键点到的对象优先成为新选中：菜单里的动作都作用于它。
+    // 点在空白处则弹画布菜单（适配视图 / 撤销 / 全选…），上一轮的选中原样保留。
+    // 以前这里在没命中时沿用旧选中，结果只要选着东西就永远弹不出画布菜单。
+    const hit: Selection | null =
+      kind && fixtureId
+        ? { kind: kind as "door" | "window" | "furniture", floorId: this.floorId, id: fixtureId }
+        : roomId
+          ? { kind: "room", floorId: this.floorId, id: roomId }
+          : null;
+    if (hit) {
+      this.selection = hit;
       this.multiSelection = [];
     }
     let sections;
-    if (this.selection?.kind === "room") {
-      const room = (this.floorDoc?.rooms ?? []).find((item) => item.id === this.selection!.id);
+    if (hit?.kind === "room") {
+      const room = (this.floorDoc?.rooms ?? []).find((item) => item.id === hit.id);
       sections = roomMenu({
         areaNames: this.sortedAreasForRoom(room?.name ?? ""),
         currentArea: room?.area ?? null,
         hasCopy: Boolean(room)
       });
-    } else if (this.selection?.kind === "door" || this.selection?.kind === "window") {
+    } else if (hit?.kind === "door" || hit?.kind === "window") {
       const floor = this.floorDoc;
       const fixture =
-        this.selection.kind === "door"
-          ? (floor?.doors ?? []).find((item) => item.id === this.selection!.id)
-          : (floor?.windows ?? []).find((item) => item.id === this.selection!.id);
+        hit.kind === "door"
+          ? (floor?.doors ?? []).find((item) => item.id === hit.id)
+          : (floor?.windows ?? []).find((item) => item.id === hit.id);
       // 门洞 / 窗洞没有扇和框：菜单据此收起「开启状态」「颜色与材质」
       const openingKind =
-        this.selection.kind === "door"
+        hit.kind === "door"
           ? ((fixture as FloorplanDocDoor | undefined)?.kind ?? "single")
           : ((fixture as FloorplanDocWindow | undefined)?.kind ?? "fixed");
-      sections = fixtureMenu(this.selection.kind, {
+      sections = fixtureMenu(hit.kind, {
         hasEntity: Boolean(fixture?.entity),
         doorState: (fixture as FloorplanDocDoor | undefined)?.state ?? "closed",
         openingKind
       });
-    } else if (this.selection?.kind === "furniture") {
-      const item = (this.floorDoc?.furniture ?? []).find((candidate) => candidate.id === this.selection!.id);
+    } else if (hit?.kind === "furniture") {
+      const item = (this.floorDoc?.furniture ?? []).find((candidate) => candidate.id === hit.id);
       sections = furnitureMenu({ hasEntity: Boolean(item?.entity), hasCustomSize: Boolean(item?.size) });
     } else {
       sections = canvasMenu({
         canUndo: this.canUndo,
         canRedo: this.canRedo,
-        hasSelection: Boolean(this.selection),
+        hasSelection: Boolean(this.selection) || this.multiSelection.length > 0,
         hasRooms: (this.floorDoc?.rooms ?? []).length > 0
       });
     }
@@ -1609,7 +1655,7 @@ export class LucoreFloorplanEditor extends LitElement {
     this.contextMenu = {
       x: Math.max(8, Math.min(localX, containerW - width - 8)),
       y: Math.max(8, Math.min(localY, containerH - estimated - 8)),
-      target: this.selection ? { kind: this.selection.kind, id: this.selection.id } : null,
+      target: hit ? { kind: hit.kind, id: hit.id } : null,
       sections
     };
   }
@@ -1936,6 +1982,7 @@ export class LucoreFloorplanEditor extends LitElement {
    * 拖拽过程不 push 撤销栈——一次拖动只算一步，撤销一次回到拖动前。
    */
   private onFixtureHandleDown(event: PointerEvent, kind: string, id: string, handle: FixtureHandle): void {
+    if (this.tool !== "select") return;
     if (this.pan || this.pinch || this.spaceHeld || event.button !== 0) return;
     event.stopPropagation();
     if (kind !== "furniture") return;
@@ -2298,18 +2345,27 @@ export class LucoreFloorplanEditor extends LitElement {
       },
       {
         onSelectRoom: (roomId) => {
+          // 画房间 / 放置工具下，落在房间里的那一下是给当前工具的，不改选中
+          if (this.tool !== "select") return;
           if (this.dragCtx?.moved) return; // 拖完房间冒出来的 click 不再改选择
           if (this.swallowRoomClick) {
             // 刚落件的那次点击：新件是选中项，不改成选它底下的房间
             this.swallowRoomClick = false;
             return;
           }
-          const exists = this.multiSelection.some((item) => item.kind === "room" && item.id === roomId);
+          // Shift+点是逐个累加：多选里只剩一项时 multiSelection 会被清空，但那一项还在 selection 里，
+          // 所以累加的起点要把它算上，否则第二次 Shift+点永远只凑出一项、多选加不起来。
+          const base = this.multiSelection.length > 0
+            ? this.multiSelection
+            : this.selection
+              ? [{ kind: this.selection.kind, id: this.selection.id }]
+              : [];
+          const exists = base.some((item) => item.kind === "room" && item.id === roomId);
           if (this.lastClickShift && !exists) {
-            this.commitMulti([...this.multiSelection, { kind: "room", id: roomId }]);
+            this.commitMulti([...base, { kind: "room", id: roomId }]);
             this.say("已加入多选：再 Shift+点继续加，拖任意一项一起移动。");
           } else if (this.lastClickShift && exists) {
-            this.commitMulti(this.multiSelection.filter((item) => !(item.kind === "room" && item.id === roomId)));
+            this.commitMulti(base.filter((item) => !(item.kind === "room" && item.id === roomId)));
           } else if (this.multiSelection.length <= 1) {
             this.selection = { kind: "room", floorId: this.floorId, id: roomId };
             this.multiSelection = [];

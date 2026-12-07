@@ -588,7 +588,11 @@ function renderWeather(hass: HomeAssistant | undefined, data: WidgetData): Rende
             ? "—"
             : html`<span class="fp-weather-num">${formatValue(now.temperature)}</span><span class="fp-weather-unit">${now.unit}</span>`}
         </div>
-        <div class="fp-weather-cond">${stateText(hass, now.condition) || now.name}</div>
+        <div class="fp-weather-cond">
+          ${stateText(hass, now.condition) || now.name}${now.demo
+            ? html` <span class="fp-weather-demo" title=${localize(hass, "floorplan.weather_demo_hint")}>${localize(hass, "floorplan.weather_demo_tag")}</span>`
+            : nothing}
+        </div>
       </div>
     </div>
     ${facts.length > 0

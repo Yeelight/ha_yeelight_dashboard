@@ -11,7 +11,8 @@ import {
   listPlayingMedia,
   normalizeForecast,
   pickWeatherEntity,
-  readWeatherNow
+  readWeatherNow,
+  temperatureSymbol
 } from "../src/domain/floorplan/widgets";
 
 type State = { entity_id?: string; state?: string; attributes?: Record<string, unknown> };
@@ -53,6 +54,18 @@ describe("天气实体挑选", () => {
     });
     expect(pickWeatherEntity(hass)).toBe("weather.a");
   });
+
+  it("有真实天气服务时不选演示天气；只有演示天气才用它", () => {
+    const mixed = hassWith({
+      "weather.aaa_real": { state: "sunny" },
+      "weather.demo_home": { state: "snowy" },
+      "weather.bbb_real": { state: "sunny" }
+    });
+    expect(pickWeatherEntity(mixed)).toBe("weather.aaa_real");
+    const onlyDemo = hassWith({ "weather.demo_home": { state: "snowy" } });
+    expect(pickWeatherEntity(onlyDemo)).toBe("weather.demo_home");
+    expect(readWeatherNow(onlyDemo, "weather.demo_home")).toMatchObject({ demo: true });
+  });
 });
 
 describe("天气实况读取", () => {
@@ -73,7 +86,8 @@ describe("天气实况读取", () => {
       feelsLike: null,
       pressure: null,
       pressureUnit: "hPa",
-      unit: "°C"
+      unit: "°C",
+      demo: false
     });
   });
 
@@ -103,6 +117,14 @@ describe("天气实况读取", () => {
       "weather.home": { state: "sunny", attributes: { temperature: "21", humidity: Number.NaN, wind_speed: Infinity } }
     });
     expect(readWeatherNow(hass, "weather.home")).toMatchObject({ temperature: null, humidity: null, windSpeed: null });
+  });
+});
+
+describe("紧凑温度单位", () => {
+  it("华氏写 °F，其余（含空值）一律 °C", () => {
+    expect(temperatureSymbol("°F")).toBe("°F");
+    expect(temperatureSymbol("°C")).toBe("°C");
+    expect(temperatureSymbol("")).toBe("°C");
   });
 });
 

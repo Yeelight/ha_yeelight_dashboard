@@ -167,7 +167,7 @@ export const floorplanCanvasStyles = css`
        ============================================================ */
     /* --fx-floor 是房间自己的地板色（plan-2d.ts 挂变量，plan-appearance.ts 派生），没自定义时走主题地面色 */
     .fp-room {
-      fill: var(--fx-floor, var(--fp-room));
+      fill: var(--fx-floor, var(--fp-room, #ffffff));
       stroke: none;
       transition: fill 0.25s ease;
     }
@@ -182,11 +182,10 @@ export const floorplanCanvasStyles = css`
        亮灯完全由房间中心的光晕 + 灯数文字表达，地面保持中性，
        观感也更稳——白天不开灯与开了灯的房间，墙线和家具的对比度一致。 */
 
-    /* 房间地面自带一层极淡的下投影：画布被压深之后，
-       光靠墙线还是会让地面像贴在纸上，投影把主体托起来。 */
-    .fp-room {
-      filter: drop-shadow(0 1px 3px rgba(18, 24, 38, 0.045));
-    }
+    /* 房间地面不挂 filter: drop-shadow。
+       那层 4.5% 的下投影肉眼几乎看不出，却让每个房间多走一遍滤镜合成。
+       （12-07 的旧构建在真实 Edge 里点房间会整片画黑，当时以为是这层滤镜，
+       逐项二分后证明不是；去掉它只是少一个合成层，画布压深后地面的层次由明度差撑住。） */
 
     /* 户外区域：石材/防腐木的冷灰底 + 虚线轮廓。
        色相往绿灰偏一点而不是纯灰，否则和"没填充的空白"分不开。 */
@@ -205,7 +204,7 @@ export const floorplanCanvasStyles = css`
 
     .fp-room-wash {
       pointer-events: none;
-      fill: var(--fp-lit);
+      fill: var(--fp-lit, #f6a400);
       opacity: 0;
       transition: opacity 0.3s ease;
     }
@@ -232,8 +231,8 @@ export const floorplanCanvasStyles = css`
     /* 墙按真实厚度画成矩形带（不是双层描边）。
        描边在转角处会留缺口、相邻墙交叠还会叠色；矩形填充转角是实心的。 */
     .fp-walls {
-      fill: var(--fp-wall-solid);
-      stroke: color-mix(in srgb, var(--primary-text-color, #212121) 22%, var(--fp-wall-solid));
+      fill: var(--fp-wall-solid, #b9bcc2);
+      stroke: color-mix(in srgb, var(--primary-text-color, #212121) 22%, var(--fp-wall-solid, #b9bcc2));
       pointer-events: none;
     }
 
@@ -263,7 +262,7 @@ export const floorplanCanvasStyles = css`
 
     .fp-door-arc {
       fill: none;
-      stroke: var(--fp-line);
+      stroke: var(--fp-line, rgba(90, 96, 104, 0.6));
       opacity: 0.75;
     }
 
@@ -292,7 +291,7 @@ export const floorplanCanvasStyles = css`
 
     .fp-window-arc {
       fill: none;
-      stroke: var(--fp-line);
+      stroke: var(--fp-line, rgba(90, 96, 104, 0.6));
       opacity: 0.55;
     }
 
@@ -334,8 +333,8 @@ export const floorplanCanvasStyles = css`
 
     /* 家具：浅白面 + 明确描边。混进强调色会发蓝，和暖色地面打架。 */
     .fp-furniture {
-      fill: var(--fp-fill);
-      stroke: color-mix(in srgb, var(--fp-line) 34%, transparent);
+      fill: var(--fp-fill, #e3e6ea);
+      stroke: color-mix(in srgb, var(--fp-line, rgba(90, 96, 104, 0.6)) 34%, transparent);
       rx: 0.05px;
     }
 
@@ -441,10 +440,10 @@ export const floorplanCanvasStyles = css`
       fill: color-mix(in srgb, var(--fx-glass) 78%, var(--fp-fill));
     }
     .has-accent .fp-part-dark {
-      fill: color-mix(in srgb, var(--fx-accent) 58%, var(--fp-fill));
+      fill: color-mix(in srgb, var(--fx-accent, #1976d2) 58%, var(--fp-fill, #e3e6ea));
     }
     .has-accent .fp-furniture-dot {
-      fill: var(--fx-accent);
+      fill: var(--fx-accent, #1976d2);
     }
     .has-leaf .fp-furniture-line {
       stroke: color-mix(in srgb, var(--fx-leaf, var(--fp-line)) 78%, transparent);
@@ -546,9 +545,14 @@ export const floorplanCanvasStyles = css`
       opacity: 0.82;
     }
 
+    /* 浏览器自带的焦点环必须关掉。平面图的 viewBox 以米为单位，Chromium 会把这圈 5px 的
+       auto 焦点环按用户单位描在热区多边形上——画出来是盖住半张图的实心黑盘外加一圈白边
+       （12-07 用户报的「点房间一圈黑」，真实 Edge 里能稳定复现）。
+       键盘焦点改由下面自己的虚线描边表达。 */
     .fp-hit {
       fill: transparent;
       cursor: pointer;
+      outline: none;
     }
 
     .fp-hit:hover {
@@ -557,13 +561,17 @@ export const floorplanCanvasStyles = css`
 
     .fp-hit:focus-visible {
       fill: color-mix(in srgb, var(--fp-accent) 12%, transparent);
+      stroke: var(--fp-accent, #1976d2);
+      stroke-width: var(--fp-w-thin, 0.012);
+      stroke-dasharray: var(--fp-dash, 0.04 0.03);
+      stroke-linejoin: round;
     }
 
     /* 被选中的房间（设备清单浮层正指着它）：一圈实线勾出轮廓，比悬停的淡填充明确得多。
        选中线画在墙的内侧：stroke 沿多边形边线居中，外扩的半根会被上面的墙体盖住。 */
     .fp-hit.is-selected {
-      fill: color-mix(in srgb, var(--fp-accent) 10%, transparent);
-      stroke: var(--fp-accent);
+      fill: color-mix(in srgb, var(--fp-accent, #1976d2) 10%, transparent);
+      stroke: var(--fp-accent, #1976d2);
       stroke-width: var(--fp-w-mid);
       stroke-linejoin: round;
     }
@@ -709,25 +717,25 @@ export const floorplanCanvasStyles = css`
     }
 
     .fp-mark.is-on {
-      fill: var(--fp-accent);
-      stroke: color-mix(in srgb, var(--fp-room) 72%, transparent);
+      fill: var(--fp-accent, #1976d2);
+      stroke: color-mix(in srgb, var(--fp-room, #ffffff) 72%, transparent);
       stroke-width: var(--fp-w-hair, 0.008);
     }
 
     .fp-mark.is-off {
-      fill: var(--fp-room);
+      fill: var(--fp-room, #ffffff);
       stroke: color-mix(in srgb, var(--fp-line) 72%, transparent);
       stroke-width: var(--fp-w-thin, 0.012);
     }
 
     .fp-mark.is-scene circle {
-      fill: color-mix(in srgb, var(--fp-room) 80%, transparent);
-      stroke: var(--fp-accent);
+      fill: color-mix(in srgb, var(--fp-room, #ffffff) 80%, transparent);
+      stroke: var(--fp-accent, #1976d2);
       stroke-width: var(--fp-w-thin, 0.012);
     }
 
     .fp-mark.is-scene path {
-      fill: var(--fp-accent);
+      fill: var(--fp-accent, #1976d2);
       stroke: none;
     }
 
@@ -746,7 +754,7 @@ export const floorplanCanvasStyles = css`
 
     .fp-mark.is-missing circle {
       fill: var(--error-color, #db4437);
-      stroke: var(--fp-room);
+      stroke: var(--fp-room, #ffffff);
       stroke-width: var(--fp-w-hair, 0.008);
     }
 

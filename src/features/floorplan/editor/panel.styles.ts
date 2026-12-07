@@ -92,7 +92,11 @@ export const floorplanEditorStyles = css`
 .canvas-dims .dim-line { stroke: var(--fp-muted, #9aa0a6); stroke-opacity: 0.75; stroke-width: var(--fp-w-hair, 0.008); }
 .canvas-dims .dim-text { text-anchor: middle; fill: var(--fp-muted, #9aa0a6); font-variant-numeric: tabular-nums; }
 .drawing-line { stroke: var(--primary-color, #03a9f4); stroke-dasharray: 0.2px 0.15px; fill: none; vector-effect: non-scaling-stroke; stroke-width: 2px; }
-.edge-length { text-anchor: middle; fill: var(--primary-color, #03a9f4); font-weight: 600; paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 3px; pointer-events: none; }
+/* 边长标注的光晕：描边宽度必须带 vector-effect: non-scaling-stroke。
+   画布 viewBox 是米制，CSS 里的 3px 就是 3 个用户单位 = 3 米：白描边配默认的 miter 拼接，
+   字形尖角处甩出好几米长的尖刺——画房间点到第二个点就糊出一大块实心白楔形（盖住半个画布）。
+   字号由渲染层按每米像素数换算成米制，光晕则与 .fixture-label 同法走屏幕恒定。 */
+.edge-length { text-anchor: middle; fill: var(--primary-color, #03a9f4); font-weight: 600; paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 3px; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .drawing-start { fill: none; stroke: var(--accent-color, #ff9800); stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .snap-line { stroke: var(--accent-color, #ff9800); stroke-dasharray: 4px 4px; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .snap-dot { fill: var(--accent-color, #ff9800); }
@@ -222,9 +226,9 @@ export const floorplanEditorStyles = css`
 .has-soft .fp-part-soft { fill: color-mix(in srgb, var(--fx-soft) 40%, transparent); }
 .has-glass .fp-part-glass { fill: color-mix(in srgb, var(--fx-glass) 40%, transparent); }
 .has-accent .fp-part-dark { fill: color-mix(in srgb, var(--fx-accent) 55%, transparent); }
-.has-accent .fp-furniture-dot { fill: var(--fx-accent); fill-opacity: 0.9; }
+.has-accent .fp-furniture-dot { fill: var(--fx-accent, var(--fp-select)); fill-opacity: 0.9; }
 .has-leaf .fp-furniture-line { stroke: var(--fx-leaf, var(--fp-on-surface)); stroke-opacity: 0.9; }
-.has-water .fp-water { fill: color-mix(in srgb, var(--fx-water) 55%, transparent); stroke: var(--fx-water); stroke-opacity: 0.7; }
+.has-water .fp-water { fill: color-mix(in srgb, var(--fx-water, #4da3ff) 55%, transparent); stroke: var(--fx-water, #4da3ff); stroke-opacity: 0.7; }
 /* 吊装标记：灯具装在剖切面之上时符号外的一圈虚线（与仪表盘 2D 同一个判定），线宽与虚线节奏走画布根上的变量 */
 .fp-mount-ring { fill: none; stroke: var(--fp-on-surface); stroke-opacity: 0.4; stroke-width: var(--fp-w-hair, 0.008); stroke-dasharray: calc(var(--fp-w-thin, 0.01) * 4) calc(var(--fp-w-thin, 0.01) * 2.5); pointer-events: none; }
 .fixture .fp-device { fill: color-mix(in srgb, var(--primary-color, #03a9f4) 18%, transparent); fill-opacity: 1; stroke: var(--primary-color, #03a9f4); stroke-width: 0.012px; }

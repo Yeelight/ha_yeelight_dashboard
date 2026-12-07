@@ -121,8 +121,8 @@ function matchHaFloor(
  * 家具尺寸缺省值：优先取灯具目录（灯具的尺寸和家具不一样），
  * 其次取家具目录，都没有就按 0.8×0.8 兜底。
  */
-function defaultSizeFor(type: string): [number, number] {
-  const light = lightCategory(type);
+function defaultSizeFor(type: string, lightKind: string | null): [number, number] {
+  const light = lightCategory(lightKind ?? type);
   if (light) return light.size;
   return furnitureCategory(type).size;
 }
@@ -196,7 +196,7 @@ export function buildFloorplanGeometry(
       rotation: item.rotation ?? 0,
       // 尺寸缺省时用目录里的默认值：没有默认尺寸的话 3D 里就没法建模，
       // 用户放了个沙发不填尺寸，整件家具直接消失，比尺寸不准更糟。
-      size: item.size ?? defaultSizeFor(item.type),
+      size: item.size ?? defaultSizeFor(item.type, item.light ?? (isLightKey(item.type) ? item.type : null)),
       entityId: item.entity ?? null,
       // 灯具子类型：显式写了 light 就用它，否则看 type 本身是不是灯具键
       lightKind: item.light ?? (isLightKey(item.type) ? item.type : null),

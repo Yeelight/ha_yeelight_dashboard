@@ -19,6 +19,7 @@ import { canWriteDashboardConfig } from "../../../domain/floorplan/dashboard-acc
 import { areaEntries } from "../../../domain/home/registry";
 import type { ServiceCallSpec } from "../../../domain/floorplan/controls";
 import {
+  temperatureSymbol,
   type CameraItem,
   type EnergyItem,
   type LogEvent,
@@ -302,23 +303,42 @@ export const widgetLayerStyles = css`
     color: var(--fp-text-muted, var(--secondary-text-color, #9aa0a6));
     font-size: 12px;
   }
+  /* 温度带单位、再加「示例」标记以后一行常常放不下：允许换行，让最高 / 最低掉到第二行，
+     而不是从挂件卡片里溢出去 */
   .fw-now {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 2px 8px;
   }
   .fw-now > ha-icon {
+    flex: none;
     color: var(--fp-lit, #ffa811);
     --mdc-icon-size: 22px;
   }
   .fw-now > b {
+    flex: none;
     font-size: 20px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   .fw-now > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--fp-text-muted, var(--secondary-text-color, #9aa0a6));
     font-size: 12px;
+  }
+  /* 演示天气的标记：一眼看得出这不是当地天气 */
+  .fw-now > .fw-demo {
+    flex: none;
+    font-size: 10.5px;
+    line-height: 1.5;
+    padding: 0 6px;
+    border: 1px solid var(--fp-border, var(--divider-color, #d9dce1));
+    border-radius: 999px;
+    cursor: help;
   }
   .fw-now > small {
     margin-left: auto;
@@ -1623,10 +1643,14 @@ export class FloorplanWidgetLayer extends LitElement {
               </div>`;
             })}
           </div>`;
+    const unit = temperatureSymbol(now.unit);
     return html`<div class="fw-now">
         <ha-icon icon=${weatherIcon(now.condition)}></ha-icon>
-        <b>${now.temperature ?? "--"}°</b>
+        <b>${now.temperature ?? "--"}${unit}</b>
         <span>${stateText(this.hass, now.condition)}</span>
+        ${now.demo
+          ? html`<span class="fw-demo" title=${localize(this.hass, "floorplan.weather_demo_hint")}>${localize(this.hass, "floorplan.weather_demo_tag")}</span>`
+          : nothing}
         ${today?.high != null ? html`<small>${today.high}° / ${today.low ?? "--"}°</small>` : nothing}
       </div>${rows}`;
   }

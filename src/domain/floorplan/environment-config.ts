@@ -10,6 +10,8 @@
  * 与读 hass 的 readEnvironmentInput 都定义在这里，features 侧只是再导出。
  */
 
+import { isDemoWeather } from "./widgets";
+
 /** 自然光来源：跟随 HA，或完全手动。 */
 export type EnvironmentMode = "ha" | "manual";
 
@@ -274,6 +276,8 @@ export function environmentInputFor(config: FloorplanEnvironmentConfig | null | 
 /**
  * 从 hass 对象里摘 sun.sun 与一枚 weather.* 实体的状态。
  * 多枚天气实体时优先 weather.home / *_home，其余按 id 排序取第一枚；unavailable / unknown 的跳过。
+ * HA 演示集成的假天气（weather.demo*）只在没有真实天气时才用：它的 id 排在真实实体前面，
+ * 不排除的话立体图会一直下演示的雨。
  * 两样都没有时返回 null（调用方按"没有输入"处理，走固定预设），绝不抛错。
  */
 export function readEnvironmentInput(hass: unknown): EnvironmentInput | null {
@@ -291,7 +295,9 @@ export function readEnvironmentInput(hass: unknown): EnvironmentInput | null {
       return typeof state === "string" && state !== "unavailable" && state !== "unknown";
     })
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-  const weather = weatherIds.length > 0 ? states[weatherIds[0]] : undefined;
+  const real = weatherIds.filter((id) => !isDemoWeather(id));
+  const pool = real.length > 0 ? real : weatherIds;
+  const weather = pool.length > 0 ? states[pool[0]] : undefined;
   const sunState = text(sun?.state);
   const weatherState = text(weather?.state);
   if (!sunState && !weatherState) return null;

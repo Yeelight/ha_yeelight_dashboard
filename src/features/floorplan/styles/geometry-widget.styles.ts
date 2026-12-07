@@ -402,6 +402,18 @@ export const floorplanWidgetStyles = css`
       color: var(--fp-text-muted, var(--secondary-text-color, #727272));
     }
 
+    .fp-weather-demo {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 0 6px;
+      font-size: 11px;
+      line-height: 1.6;
+      vertical-align: 1px;
+      border: 1px solid var(--fp-border, var(--divider-color, #d9dce1));
+      border-radius: 999px;
+      cursor: help;
+    }
+
     .fp-weather-cond {
       font-size: 12.5px;
       color: var(--fp-text-muted, var(--secondary-text-color, #727272));

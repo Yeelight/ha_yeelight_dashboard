@@ -4,7 +4,7 @@ import { createRef, ref, type Ref } from "lit/directives/ref.js";
 import { areaNativePath, fireMoreInfo, navigateToNativePath } from "../../../domain/actions";
 import { brightnessOf } from "./lights-card";
 import { floorplanCardStyles } from "../styles/floorplan";
-import { localize, stateText, type TranslationKey } from "../../../shared/i18n/index";
+import { localize, relativeTime, stateText, type TranslationKey } from "../../../shared/i18n/index";
 import { StrategyConfigWriter } from "../../../shared/lovelace/strategy-config";
 import {
   DEFAULT_PITCH_DEG,
@@ -47,6 +47,8 @@ import {
   applyLocalControl,
   describeFixtureControls,
   fixtureQuickAction,
+  LOCAL_CONTROL_POSITION,
+  localCallValue,
   localFixtureState,
   mergeLocalFixtureStates,
   mergeLocalOpeningStates,
@@ -923,26 +925,44 @@ export class FloorplanGeometryCard extends LitElement {
     return mergeLocalOpeningStates(bound, openings, withDrafts ? this.localsWithDrafts() : this.localFixtureStates);
   }
 
-  /** 把正在开的物件浮层里的滑杆草稿盖到那一件的本地状态上（只影响这一件）。 */
+  /** 把正在开的浮层里的本地滑杆草稿盖到那一件的本地状态上（只影响这一件）。 */
   private localsWithDrafts(): Record<string, LocalFixtureState> {
     const selection = this.selection;
-    if (!selection || selection.kind !== "fixture") return this.localFixtureStates;
+    if (!selection) return this.localFixtureStates;
+    const target = this.localTarget(selection);
+    if (!target) return this.localFixtureStates;
     const drafts = Object.entries(this.deviceDrafts);
     if (!drafts.length) return this.localFixtureStates;
-    let local = this.localFixtureStates[selection.fixtureId];
+    let local = this.localFixtureStates[target.fixtureId];
     for (const [controlId, value] of drafts) {
-      local = applyLocalControl(selection.action, local, controlId, value) ?? local;
+      if (!target.controlIds.has(controlId)) continue;
+      local = applyLocalControl(target.action, local, controlId, value) ?? local;
     }
-    return { ...this.localFixtureStates, [selection.fixtureId]: local };
+    return { ...this.localFixtureStates, [target.fixtureId]: local };
+  }
+
+  /**
+   * 这次选中里哪些控件是"本地预览"（不发给 HA）：
+   * 未绑定物件的浮层里全部控件都是；绑了门锁 / 传感器的门窗，设备浮层里只有「开合度」那一根是。
+   */
+  private localTarget(selection: Selection): { fixtureId: string; action: FixtureQuickAction; controlIds: Set<string> } | null {
+    if (selection.kind === "fixture") {
+      return { fixtureId: selection.fixtureId, action: selection.action, controlIds: new Set(["power", "brightness", LOCAL_CONTROL_POSITION]) };
+    }
+    if (selection.kind === "device" && selection.fixtureId) {
+      return { fixtureId: selection.fixtureId, action: "opening", controlIds: new Set([LOCAL_CONTROL_POSITION]) };
+    }
+    return null;
   }
 
   /** 一次本地快捷操作落回内存（不发 HA 服务），2D / 3D 随状态表一起更新。 */
   private applyLocal(controlId: string, value: number | undefined): void {
     const selection = this.selection;
-    if (!selection || selection.kind !== "fixture") return;
-    const next = applyLocalControl(selection.action, this.localFixtureStates[selection.fixtureId], controlId, value);
+    const target = selection ? this.localTarget(selection) : null;
+    if (!target || !target.controlIds.has(controlId)) return;
+    const next = applyLocalControl(target.action, this.localFixtureStates[target.fixtureId], controlId, value);
     if (!next) return;
-    this.localFixtureStates = { ...this.localFixtureStates, [selection.fixtureId]: next };
+    this.localFixtureStates = { ...this.localFixtureStates, [target.fixtureId]: next };
     this.requestUpdate();
   }
 
@@ -1441,13 +1461,21 @@ export class FloorplanGeometryCard extends LitElement {
       state?.name ||
       (found?.kind === "furniture" ? furnitureCategory(found.item.type).label : entityId);
     const from = selection.from;
+    // 绑的是门锁 / 传感器这类没有"开合位置"的实体：实体的控件（上锁 / 解锁）照常给，
+    // 再补一根本地的开合度滑杆——否则有门锁的门反而比没绑定的门少一个开合，图上的门也不会动。
+    // 绑了窗帘电机（cover）的窗不补：开合以设备上报为准。
+    const openingPreview =
+      found && (found.kind === "door" || found.kind === "window") && (found.item.entityId ?? entityId).split(".")[0] !== "cover"
+        ? describeFixtureControls("opening", this.localFixtureStates[found.item.id])
+        : [];
     return renderDeviceSheet(
       this.hass,
       {
         entityId,
         name,
         status,
-        controls: describeControls(this.hass, entityId),
+        controls: [...describeControls(this.hass, entityId), ...openingPreview],
+        ...(openingPreview.length ? { note: localize(this.hass, "floorplan.opening_preview_hint" as TranslationKey) } : {}),
         drafts: this.deviceDrafts,
         error: this.deviceError,
         back: from ? { label: localize(this.hass, "floorplan.back_to_room" as TranslationKey, { name: from.name }) } : null,
@@ -1464,7 +1492,14 @@ export class FloorplanGeometryCard extends LitElement {
           this.closeSelection();
           navigateToNativePath(EDITOR_PATH);
         },
-        onCall: (spec) => void this.callControl(entityId, spec),
+        onCall: (spec) => {
+          // 开合度是图上的预览：不发 HA 服务，落回本地状态
+          if (openingPreview.length && spec.domain === LOCAL_CONTROL_POSITION) {
+            this.applyLocal(spec.domain, localCallValue(spec));
+            return;
+          }
+          void this.callControl(entityId, spec);
+        },
         onDraft: (controlId, value) => this.draftControl(controlId, value)
       }
     );
@@ -1561,7 +1596,16 @@ export class FloorplanGeometryCard extends LitElement {
     const states = this.hass?.states ?? {};
     return this.sheetRows(areaId).map((row) => {
       const domain = row.entityId.split(".")[0] ?? "";
-      const parts = [row.available ? `${stateText(this.hass, row.state)}${row.unit ? ` ${row.unit}` : ""}` : ""];
+      // 场景的 state 是上次激活的时间（ISO 串）：写成「上次激活 x 分钟前」，别把原始串甩给用户
+      const lastActivated = domain === "scene" ? relativeTime(this.hass, row.state) : "";
+      const status = !row.available
+        ? ""
+        : domain === "scene"
+          ? lastActivated
+            ? localize(this.hass, "label.last_activated" as TranslationKey, { time: lastActivated })
+            : ""
+          : `${stateText(this.hass, row.state)}${row.unit ? ` ${row.unit}` : ""}`;
+      const parts = [status];
       if (row.on && row.brightness !== null && row.brightness > 0) parts.push(`${Math.round(row.brightness * 100)}%`);
       return {
         entityId: row.entityId,

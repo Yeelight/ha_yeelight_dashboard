@@ -243,8 +243,9 @@ export function moveFixture(
 
 /**
  * 拖门窗时让它"贴着墙滑"：把鼠标位置投影到最近的墙边（所有房间），并夹在墙的两端之间
- * （留出半个门宽，避免门被挤出墙角）。鼠标离墙超过 SNAP_TOLERANCE_M 返回 null——
- * 调用方保持原位，门窗不会变成"离墙悬空"的孤件。返回的点一定落在墙上，渲染管线的吸附必然命中。
+ * （留出半个门宽，避免门被挤出墙角）。鼠标离墙超过 SNAP_TOLERANCE_M、或顺着墙的方向越过墙端
+ * 超过半个门宽，都返回 null——调用方保持原位，门窗不会变成"离墙悬空"的孤件，
+ * 也不会跳到共线的另一面墙上去。返回的点一定落在墙上，渲染管线的吸附必然命中。
  */
 export function slideFixtureOnWall(
   doc: FloorplanDocument,
@@ -274,9 +275,14 @@ export function slideFixtureOnWall(
       const freeX = a[0] + (rawLen / len) * dx;
       const freeY = a[1] + (rawLen / len) * dy;
       const dist = Math.hypot(at[0] - freeX, at[1] - freeY);
-      if (best && dist >= best.dist) continue;
       // 两端各留半个宽；墙比门窗还窄时就居中
       const half = Math.min(width / 2, len / 2);
+      // 鼠标顺着墙的方向越过墙端多远：门扇中心最远只能贴到离墙端半个宽处，所以允许越过这么多；
+      // 再远就不算在这面墙上了。只看垂直距离的话，与这面墙共线、隔着半个户型远的另一面墙
+      // 也会被当成"就在旁边"，门会瞬移到那面墙的末端。
+      const overshoot = Math.max(-rawLen, rawLen - len, 0);
+      if (overshoot > Math.max(half, SNAP_TOLERANCE_M)) continue;
+      if (best && dist >= best.dist) continue;
       const clamped = Math.min(Math.max(rawLen, half), len - half);
       best = { point: [r3(a[0] + (clamped / len) * dx), r3(a[1] + (clamped / len) * dy)], dist };
     }

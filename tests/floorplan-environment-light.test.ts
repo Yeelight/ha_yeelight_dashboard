@@ -161,6 +161,19 @@ describe("classifyWeather", () => {
 });
 
 describe("readEnvironmentInput", () => {
+  it("prefers a real weather entity over the demo integration and falls back to demo only alone", () => {
+    const state = (weather: string) => ({
+      states: {
+        "sun.sun": { state: "above_horizon", attributes: { elevation: 30, azimuth: 200 } },
+        ...Object.fromEntries(weather.split(",").map((id) => [id.split(":")[0], { state: id.split(":")[1] ?? "cloudy" }])),
+      },
+    });
+    expect(readEnvironmentInput(state("weather.demo_weather_north:rainy,weather.forecast_yi_lai_jia_ting_zhong_shu:cloudy"))).toMatchObject({
+      weatherState: "cloudy",
+    });
+    expect(readEnvironmentInput(state("weather.demo_weather_north:rainy"))).toMatchObject({ weatherState: "rainy" });
+  });
+
   it("returns null instead of throwing for missing hass or states", () => {
     expect(readEnvironmentInput(null)).toBeNull();
     expect(readEnvironmentInput(undefined)).toBeNull();

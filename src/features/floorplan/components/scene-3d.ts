@@ -18,6 +18,7 @@ import {
   DirectionalLight,
   EdgesGeometry,
   Box3,
+  BufferGeometry,
   Group,
   LineBasicMaterial,
   Object3D,
@@ -35,8 +36,7 @@ import {
   SpotLight,
   SRGBColorSpace,
   Scene,
-  Shape,
-  ShapeGeometry,
+  ShapeUtils,
   SphereGeometry,
   Sprite,
   SpriteMaterial,
@@ -45,7 +45,7 @@ import {
   WebGLRenderer,
   PMREMGenerator,
   RepeatWrapping,
-  type BufferAttribute,
+  BufferAttribute,
   type Texture
 } from "three";
 
@@ -97,7 +97,12 @@ import type {
   FloorplanWindowGeometry
 } from "../../../domain/floorplan/types";
 import { fixtureFootprint, furnitureCategory, lightCategory, type FurnitureFinish } from "../../../domain/floorplan/catalog";
-import { effectiveFurnitureBaseHeight } from "../../../domain/floorplan/fixture-heights";
+import {
+  defaultLightShadeHeight,
+  effectiveFurnitureBaseHeight,
+  effectiveFurnitureHeight,
+  standingLightDefaults
+} from "../../../domain/floorplan/fixture-heights";
 import { COVER_FURNITURE_TYPES, SCREEN_FURNITURE_TYPES, isPowerFurniture } from "../../../domain/floorplan/fixture-state";
 import { CAMERA_FIT_SPAN } from "../../../domain/floorplan/projection";
 import { relativeBrightness, type BoundEntityState } from "../../../domain/floorplan/entities";
@@ -227,27 +232,6 @@ const ROOM_LIGHT_SHADOW_MAP = 512;
 const SUN_SHADOW_SPAN_M = 12;
 /** 太阳阴影的 normalBias ≈ 4 个贴图 texel（跨度 24 m、贴图 2048）；阴影范围放宽时按比例放大。 */
 const SUN_SHADOW_NORMAL_BIAS = 0.05;
-
-/**
- * 家具高度（米）的兜底表。
- * 正常路径是读品类目录的 `height`（与编辑器下拉里看到的尺寸是同一份数据），
- * 这里只给目录里没有的 key 一个合理值，避免未登记类型在 3D 里塌成薄片。
- */
-const FURNITURE_HEIGHT_M: Record<string, number> = {
-  bed: 0.5,
-  sofa: 0.75,
-  table: 0.72,
-  tv: 0.42,
-  cabinet: 0.85,
-  plant: 0.55,
-  other: 0.45
-};
-
-/** 取某品类的高度：目录优先，其次兜底表。 */
-
-function furnitureHeight(type: string): number {
-  return furnitureCategory(type).height ?? FURNITURE_HEIGHT_M[type] ?? FURNITURE_HEIGHT_M.other;
-}
 
 /** 帘布缩放的下限：全开时也留 4% 的褶，帘布不会缩成一根线。 */
 const CLOTH_MIN_SCALE = 0.04;
@@ -1174,27 +1158,26 @@ export function buildFloorGroup(
   // 地面：没自定义时沿用主题派生的木地板；自定义了就按"材质 + 颜色"现画贴图
   // 房间多边形会互相重叠：AI 识图常把客餐厅画成一整块、再把卧室落在里面。两块地面完全共面时
   // 谁盖住谁只取决于深度值的浮点舍入——转视角时整片地面在两种地板之间翻来覆去，就是"闪烁的色块"。
-  // 按面积分层（最大的 0 层，依次往下），小房间永远压在大房间上。
+  // 根治靠几何：按面积分层（最大的 0 层，依次往下），大房间的地面把压在它上面的小房间那块挖掉，
+  // 场景里不再有互相重叠的地面（roomFloorPieces）。以前靠 polygonOffset / 亮灯抬高几毫米分先后，
+  // 都是在赌 GPU 的深度精度：精度差的设备上照闪，抬高的大房间还会整个盖住嵌在里面的卧室。
   const floorTier = new Map<string, number>();
   layer.rooms
     .map((room, index) => ({ roomId: room.roomId, area: Math.abs(polygonArea(room.polygon)), index }))
     .sort((a, b) => b.area - a.area || a.index - b.index)
     .forEach((entry, tier) => floorTier.set(entry.roomId, tier));
-  const floorMaterialFor = (room: FloorplanRoomGeometry, lit: boolean): MeshStandardMaterial => {
+  // 每间房上面压着哪些更小的重叠房间：它们的地面要从这间房的地面里挖掉
+  const roomsAbove = new Map<string, FloorplanRoomGeometry[]>();
+  for (const room of layer.rooms) {
     const tier = floorTier.get(room.roomId) ?? 0;
-    if (tier === 0) return baseFloorMaterialFor(room, lit);
-    // polygonOffset 按深度缓冲的最小刻度把小房间往相机方向提，不挑 GPU 的深度精度：
-    // 每层 2 个刻度（24 位深度、15 米处一个刻度约 7 微米），十层也只相当于地面抬了零点一毫米，
-    // 碰不到 6 毫米高的墙脚暗带；层数进缓存键，同层的亮 / 不亮、各房间各一份材质。
-    return cachedStyle(`floor-tier|${tier}|${lit ? "lit" : "plain"}|${room.roomId}`, () => {
-      const material = baseFloorMaterialFor(room, lit).clone();
-      material.polygonOffset = true;
-      material.polygonOffsetFactor = 0;
-      material.polygonOffsetUnits = -tier * 2;
-      return material;
-    });
-  };
-  const baseFloorMaterialFor = (room: FloorplanRoomGeometry, lit: boolean): MeshStandardMaterial => {
+    roomsAbove.set(
+      room.roomId,
+      layer.rooms.filter(
+        (other) => other !== room && (floorTier.get(other.roomId) ?? 0) > tier && polygonsOverlap(room.polygon, other.polygon)
+      )
+    );
+  }
+  const floorMaterialFor = (room: FloorplanRoomGeometry, lit: boolean): MeshStandardMaterial => {
     const style = room.floor;
     const kind = style?.material ?? "wood";
     // 选了木地板但没指定颜色 = 保持默认观感
@@ -1595,16 +1578,21 @@ export function buildFloorGroup(
 
   for (const room of layer.rooms) {
     const poly = room.polygon;
-    // 地面：用房间多边形（Shape 支持任意多边形；直接用 PlaneGeometry 覆盖 bounds 会溢到墙外）
+    // 地面：用房间多边形（Shape 支持任意多边形；直接用 PlaneGeometry 覆盖 bounds 会溢到墙外）。
+    // 压在它上面的小房间那块挖掉，全场没有两块重叠的地面——所有房间同一高度、不分亮灯与否，
+    // 不再靠抬高 4 毫米或深度偏移分先后（抬高的那一块会整个盖住嵌在里面的卧室，深度偏移在
+    // 精度不够的 GPU 上又压不住，转视角就闪）。
     const lit = litRoomIds.has(room.roomId);
-    const geometry = shapeToGeometry(room.polygon.map(([x, y]) => toWorld(x, y, 0, center)));
+    // 裁剪结果为空 = 这间房被上面的小房间整个盖住了，不画
+    const floorPieces = roomFloorPieces(room, roomsAbove.get(room.roomId) ?? []);
+    const geometry = floorPieces.length ? piecesToGeometry(floorPieces, center) : null;
     if (geometry) {
       const mesh = new Mesh(geometry, floorMaterialFor(room, lit));
-      mesh.position.y = lit ? 0.004 : 0;
+      mesh.position.y = 0;
       mesh.receiveShadow = true;
-      // 标记房间 id：仪表盘点地面要能打开这个房间的设备清单（pickRoomAt）；面积用来在重叠地面里挑最小的那间
+      // 标记房间 id：仪表盘点地面要能打开这个房间的设备清单（pickRoomAt）；面积留给 pickRoomAt 在重叠时挑最小的那间
       mesh.userData.roomId = room.roomId;
-      mesh.userData.roomArea = floorTier.has(room.roomId) ? Math.abs(polygonArea(room.polygon)) : 0;
+      mesh.userData.roomArea = Math.abs(polygonArea(room.polygon));
       group.add(mesh);
 
       // 墙脚暗带：房间每条边内侧贴一条，深色那一边贴墙
@@ -1618,7 +1606,7 @@ export function buildFloorGroup(
           const strip = new Mesh(new PlaneGeometry(length, WALL_AO_WIDTH_M), wallAoMaterial);
           strip.position.set(
             r7((a[0] + b[0]) / 2) - center[0] + normal[0] * (WALL_AO_WIDTH_M / 2),
-            (lit ? 0.004 : 0) + 0.006,
+            0.006,
             r7((a[1] + b[1]) / 2) - center[1] + normal[1] * (WALL_AO_WIDTH_M / 2)
           );
           // 先绕 y 轴转到墙的朝向、再摊平（欧拉序 YXZ）：贴图的深色边（画布顶行）
@@ -1792,28 +1780,55 @@ export function buildFloorGroup(
     const rotation = -(item.rotation * Math.PI) / 180;
 
     if (lightKind) {
-      // 灯具：灯罩几何 + 发光材质 + 点光源，安装高度按品类给。
+      // 灯具：灯罩几何 + 发光材质 + 点光源，安装高度按品类给，离地 / 自身高度可覆盖（见 fixture-heights）。
       // 关键：灯泡装高（吸顶灯 2.75m）远超剖切墙顶（1.6m），
       // 直接放原位会变成悬在户型上方的一个孤零零的球。
       // 这里把灯罩压到剖切面下方一点，视觉上"从顶上挂下来"，
       // 与 2D 平面图里"灯具就该在天花板"的认知一致，又不会跑到画外。
-      // 高度覆盖（baseHeightM）优先于灯具的安装高度（mountHeight），再退回品类默认
-      const mountY = Math.min(
-        item.baseHeightM ?? item.mountHeight ?? lightKind.mountHeight,
-        wallH - 0.08
-      );
+      // 高度语义与普通家具一致：离地高度（baseHeightM）= 安装高度，自身高度（heightM）= 灯体高度。
+      // 两者都优先于旧字段 mountHeight（早期文档的「安装高度」），再退回品类默认。
+      // 落地式灯具（落地灯 / 台灯 / 草坪灯）是从底座往上立的：离地高度 = 底座所在面，
+      // 自身高度 = 底座到灯罩顶的整灯高度；旧文档的 mountHeight 给的是灯罩离地高，折算成整灯高度。
+      const baseOverride = Number.isFinite(item.baseHeightM) ? (item.baseHeightM as number) : null;
+      const legacyMount = Number.isFinite(item.mountHeight) ? (item.mountHeight as number) : null;
+      const naturalShadeHeight = defaultLightShadeHeight(lightKind.shape, [w, d]);
+      const standing = standingLightDefaults(lightKind.key);
+      let mountY: number;
+      let shadeHeight: number;
+      let baseY = 0;
+      if (standing) {
+        baseY = Math.min(baseOverride ?? standing.base, wallH - 0.2);
+        const lampHeight = Math.max(
+          0.12,
+          Math.min(item.heightM ?? (legacyMount !== null ? legacyMount + naturalShadeHeight / 2 : standing.height), wallH - 0.1 - baseY)
+        );
+        // 灯罩保持自然尺寸，灯太矮时才压矮，灯罩顶 = 整灯高度
+        shadeHeight = Math.min(naturalShadeHeight, Math.max(0.04, lampHeight - 0.06));
+        mountY = baseY + lampHeight - shadeHeight / 2;
+      } else {
+        const installY = baseOverride ?? legacyMount ?? lightKind.mountHeight;
+        mountY = Math.min(installY, wallH - 0.08);
+        shadeHeight = Number.isFinite(item.heightM) ? Math.max(0.01, item.heightM as number) : naturalShadeHeight;
+        if (shadeHeight > naturalShadeHeight) {
+          // 灯罩比自然尺寸高（文档把自身高度调大了）：整体挪到墙顶以下、地面以上，
+          // 不会穿出天花伸到户型上空，也不会钻进地板
+          shadeHeight = Math.min(shadeHeight, wallH - 0.1);
+          mountY = Math.max(0.02 + shadeHeight / 2, Math.min(mountY, wallH - 0.02 - shadeHeight / 2));
+        }
+      }
+      const shadeTop = mountY + shadeHeight / 2;
       const on = bound?.on ?? false;
       const lit = on && lightKind.key !== "light-strip" ? true : on;
 
-      // 吊线/支臂：没有它，吊灯就是悬在空中的球
-      if (lightKind.pendant && mountY < wallH - 0.2) {
-        const cord = pendantCord(wallH - mountY);
+      // 吊线/支臂：没有它，吊灯就是悬在空中的球（从灯罩顶垂到剖切墙顶）
+      if (lightKind.pendant && shadeTop < wallH - 0.2) {
+        const cord = pendantCord(wallH - shadeTop);
         const cordMesh = new Mesh(cord.geometry, accentMaterial);
-        cordMesh.position.set(x, mountY, z);
+        cordMesh.position.set(x, shadeTop, z);
         group.add(cordMesh);
       }
 
-      const shadeGeometry = lightShadeGeometry(lightKind.shape, { width: w, depth: d });
+      const shadeGeometry = lightShadeGeometry(lightKind.shape, { width: w, depth: d, height: shadeHeight });
       // 灯罩是漫射体，不是有色玻璃。
       //
       // 直接把实体光色（比如粉色灯 #ff7f7d）刷到灯罩上，会得到一个饱和色的
@@ -1833,26 +1848,28 @@ export function buildFloorGroup(
         : new MeshStandardMaterial({ color: shadeColor, roughness: 0.5, metalness: 0.05 });
       // 吸顶/筒灯/射灯没有吊线，只放一个圆盘会读成"悬空的盘子"。
       // 补一段向上的短柱通到剖切墙顶之外，观感上就是"装在天花板上"。
-      if (lightKind.key === "floor-lamp" || lightKind.key === "table-lamp") {
-        // 落地灯 / 台灯是从下往上立的：灯杆落地加一个圆底座。
+      if (standing) {
+        // 落地灯 / 台灯 / 草坪灯是从下往上立的：灯杆从底座面立到灯罩底下，加一个圆底座。
         // 以前这里给它接的是一根通到剖切墙顶的短柱——灯罩悬在半空，
         // 顶上还凭空多出一截，在深色门洞前看着像挂在天花板上的锥体。
         // 灯杆与底座走黄铜：一盏灯上是全屋最合适的金属点缀位。
-        const poleHeight = Math.max(0.02, mountY - 0.02);
+        const poleBottom = baseY + 0.02;
+        const poleHeight = Math.max(0.02, mountY - shadeHeight / 2 - poleBottom);
         const pole = new Mesh(new CylinderGeometry(0.016, 0.016, poleHeight, 8), accentMaterial);
-        pole.position.set(x, poleHeight / 2, z);
+        pole.position.set(x, poleBottom + poleHeight / 2, z);
         pole.castShadow = true;
         group.add(pole);
         const baseRadius = Math.max(0.07, Math.min(w, d) * 0.28);
         const base = new Mesh(new CylinderGeometry(baseRadius, baseRadius, 0.02, 16), accentMaterial);
-        base.position.set(x, 0.01, z);
+        base.position.set(x, baseY + 0.01, z);
         base.receiveShadow = true;
         group.add(base);
-        addContactShadow(x, z, rotation, 0.7, 0.7);
-      } else if (!lightKind.pendant && mountY <= wallH - 0.2) {
-        const stubHeight = Math.max(0.06, wallH - mountY + 0.12);
+        // 底座落在地面上才补脚下阴影；抬到台面高度的（离地高度 > 0）下面没有地可接
+        if (baseY < 0.05) addContactShadow(x, z, rotation, 0.7, 0.7);
+      } else if (!lightKind.pendant && shadeTop <= wallH - 0.2) {
+        const stubHeight = Math.max(0.06, wallH - shadeTop + 0.12);
         const stub = new Mesh(new CylinderGeometry(0.018, 0.018, stubHeight, 8), furnitureMaterial);
-        stub.position.set(x, mountY + stubHeight / 2, z);
+        stub.position.set(x, shadeTop + stubHeight / 2, z);
         group.add(stub);
       }
 
@@ -1877,7 +1894,7 @@ export function buildFloorGroup(
           level * FIXTURE_LIGHT_INTENSITY,
           Math.max(2.4, Math.min(7, Math.max(w, d) * 6))
         );
-        point.position.set(x, mountY - 0.06, z);
+        point.position.set(x, mountY - shadeHeight / 2 + 0.03, z);
         point.castShadow = false;
         group.add(point);
 
@@ -1889,9 +1906,17 @@ export function buildFloorGroup(
 
     // 普通家具/设备：先查设备模型库（易来产品线），没有再回落到家具库，最后才是通用盒
     const category = furnitureCategory(item.type);
-    // 自身高度：文档覆盖（heightM）优先，否则按品类默认
-    const itemHeight = Number.isFinite(item.heightM) ? (item.heightM as number) : furnitureHeight(item.type);
+    // 自身高度：文档覆盖（heightM）优先，否则按品类默认（domain 里统一给答案，与属性面板一致）
+    const itemHeight = effectiveFurnitureHeight(item);
     const modelSize = { width: w, depth: d, height: itemHeight };
+    // 窗帘轨道：自身高度 = 帘布高度（用户要的就是"帘布多高"），轨道粗细固定用目录值（0.06），
+    // 轨道顶边跟着离地高度走。模型库里轨道的帘布是定高的短褶，这里换成 heightM 高的一整片
+    const isCurtainTrack = item.type === "curtain-track";
+    const railHeight = furnitureCategory("curtain-track").height;
+    const rawMount = effectiveFurnitureBaseHeight(item);
+    const railTop = Math.min(rawMount, wallH - 0.02);
+    // 剖切墙只画到 1.6m：帘布垂到墙顶下沿为止，不会伸到"墙外"
+    const clothHeight = Math.max(0.05, Math.min(itemHeight, railTop - railHeight - 0.02));
     // 按品类 finish 挑底色：地毯几乎与地面同色、布艺走燕麦色（椅子类炭灰）、柜架深木、家电冷白、
     // 建筑结构灰白、其余暖棕木器。目录里每一项都标了 finish，这里不再按品类名猜。
     // 全屋家具一个颜色是"积木感"的主要来源之一。
@@ -1912,7 +1937,20 @@ export function buildFloorGroup(
                 : finish === "appliance"
                   ? applianceMaterial
                   : furnitureMaterial;
-    const parts = buildModel(item.type, isRug ? { ...modelSize, height: Math.max(0.015, Math.min(itemHeight, 0.04)) } : modelSize);
+    const parts = buildModel(
+      item.type,
+      isRug ? { ...modelSize, height: Math.max(0.015, Math.min(itemHeight, 0.04)) } : isCurtainTrack ? { ...modelSize, height: railHeight } : modelSize
+    );
+    if (isCurtainTrack) {
+      for (const part of parts) {
+        if (!part.cloth) continue;
+        part.geometry.computeBoundingBox();
+        const fold = part.geometry.boundingBox?.getSize(new Vector3());
+        if (!fold) continue;
+        part.geometry = new BoxGeometry(fold.x, clothHeight, fold.z);
+        part.position = [part.position[0], -clothHeight / 2, part.position[2]];
+      }
+    }
     const baseMaterials: Record<MaterialSlot, MeshStandardMaterial> = {
       body: bodyMaterial,
       // 软包件内部的分块（座垫、枕头、床垫）比外框浅一档，层次才立起来
@@ -1933,22 +1971,33 @@ export function buildFloorGroup(
     }
     // 风扇开着：扇叶组进入旋转态，宿主看到 hasSpinning 才起动画帧
     if (item.type === "fan" && bound?.available && bound.on) setSpinning(model, true);
-    // 安装高度：目录里标了 mountHeight 的（开关 1.3m、吸顶传感器 2.6m、窗帘电机 2.45m…）
+    // 安装高度（rawMount）：目录里标了 mountHeight 的（开关 1.3m、吸顶传感器 2.6m、窗帘电机 2.45m…）
     // 抬到对应高度，文档里的 baseHeightM / mountHeight 可覆盖。
     // 墙只画到剖切面（1.6m）：装得比墙高的件会悬在户型上空，所以
     //  - 贴墙件：安装高度压到剖切面附近；
     //  - 吸顶件 / 顶部悬挂件（hangs）：原点在顶边，整体压到剖切面下沿再往下垂，
     //    垂下的长度按可见高度裁掉（帘布不会伸到地板以下）。
-    const rawMount = effectiveFurnitureBaseHeight(item);
     const topAnchored = category.mount === "ceiling" || Boolean(category.hangs);
     let mountHeight = rawMount;
-    if (topAnchored) {
+    if (isCurtainTrack) {
+      // 轨道底边 = 顶边减轨道粗细；帘布从轨道底下垂 clothHeight
+      mountHeight = railTop - railHeight;
+    } else if (topAnchored) {
       const top = Math.min(rawMount, wallH - 0.02);
       const visible = Math.max(0.05, Math.min(itemHeight, top - 0.02));
       model.scale.y = itemHeight > 0 ? visible / itemHeight : 1;
       mountHeight = top - visible;
     } else if (category.mount === "wall") {
       mountHeight = Math.min(rawMount, Math.max(wallH - itemHeight, 0.05));
+    }
+    // 离地高度 = 物件底边离地多高（types.ts 的约定）。模型库里不少模型的原点在中心（挂画、空调、微波炉…）
+    // 或自带悬空 / 入地的零件（摇椅、蹦床、太阳能板…），直接摆会半截陷进地板或浮在半空，
+    // 所以落地件 / 贴墙件统一按"模型最低点 = 离地高度"对齐；地毯是贴地层，保持原样
+    if (!topAnchored && !isRug && !isCurtainTrack) {
+      model.rotation.y = rotation;
+      model.updateMatrixWorld(true);
+      const local = new Box3().setFromObject(model);
+      if (Number.isFinite(local.min.y)) mountHeight -= local.min.y;
     }
     model.position.set(x, mountHeight, z);
     model.rotation.y = rotation;
@@ -2353,26 +2402,190 @@ export function buildRoomLights(
   return group;
 }
 
-/**
- * 房间多边形 → 贴地几何体。
- *
- * 用 ShapeGeometry 而不是包围盒：L 形/折线房间用包围盒会溢出到墙外，
- * 3D 俯视时一眼就能看出地面盖住了别的房间。Shape 在 XY 平面，
- * 后续用 rotation.x = -PI/2 摊到 XZ 平面，所以入参是 (x, y) 平面坐标。
- */
-function shapeToGeometry(points: Vector3[]): ShapeGeometry | null {
-  if (points.length < 3) return null;
-  const shape = new Shape();
-  // 轮廓点的 z 先取反：下面 rotateX(-90°) 会把形状的 y 轴映到世界 -z，
-  // 不取反的话整块地面会绕楼层中心南北翻转（厨房的地面跑到阳台那一头）。
-  shape.moveTo(points[0].x, -points[0].z);
-  for (let index = 1; index < points.length; index += 1) {
-    shape.lineTo(points[index].x, -points[index].z);
+// ---- 地面裁剪：房间多边形互相重叠时，大房间的地面把压在它上面的小房间那块挖掉 ----
+//
+// 两块共面的地面谁盖住谁，只取决于深度值的浮点舍入——按层 polygonOffset、亮灯抬高几毫米都只是在
+// 赌深度精度（嵌入式 GPU、手机上赌输就是转视角时整片地面在两种地板间翻来覆去）。真正的解法是
+// 场景里不出现重叠的地面：每间房的地面 = 自己的多边形 − 压在它上面的重叠房间。做法是把两边都
+// 三角剖分成凸块，再用小房间每个三角形的边当刀，一次次把大房间的凸块切成"内侧 / 外侧"，外侧留下。
+
+/** 平面坐标点（米）。 */
+type PlanPoint = [number, number];
+/** 切出来的碎块面积小于这个数就不要了（1 平方毫米）：共边、擦边时会切出零面积的细条。 */
+const PIECE_MIN_AREA_M2 = 1e-6;
+/** 边的左右判定容差（叉积，平方米）。 */
+const EDGE_EPS = 1e-9;
+
+type PlanBounds = { minX: number; minY: number; maxX: number; maxY: number };
+
+function planBounds(points: readonly PlanPoint[]): PlanBounds {
+  const bounds: PlanBounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const [x, y] of points) {
+    bounds.minX = Math.min(bounds.minX, x);
+    bounds.minY = Math.min(bounds.minY, y);
+    bounds.maxX = Math.max(bounds.maxX, x);
+    bounds.maxY = Math.max(bounds.maxY, y);
   }
-  shape.closePath();
-  const geometry = new ShapeGeometry(shape);
-  // ShapeGeometry 的顶点在 XY 平面；绕 X 转 -90° 后形状的 y 轴落到世界 -z、法线朝上
-  geometry.rotateX(-Math.PI / 2);
+  return bounds;
+}
+
+function boundsOverlap(a: PlanBounds, b: PlanBounds): boolean {
+  return a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
+}
+
+/** 点 p 在有向边 a→b 的哪一侧：左（逆时针多边形的内部）为正。 */
+function edgeSide(a: PlanPoint, b: PlanPoint, p: PlanPoint): number {
+  return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+}
+
+function planSignedArea(a: PlanPoint, b: PlanPoint, c: PlanPoint): number {
+  return edgeSide(a, b, c) / 2;
+}
+
+/** 凸多边形面积（顶点顺序不限）。 */
+function convexArea(poly: readonly PlanPoint[]): number {
+  let sum = 0;
+  for (let index = 1; index + 1 < poly.length; index += 1) sum += planSignedArea(poly[0], poly[index], poly[index + 1]);
+  return Math.abs(sum);
+}
+
+function onSegment(p: PlanPoint, s: PlanPoint, e: PlanPoint): boolean {
+  return (
+    p[0] >= Math.min(s[0], e[0]) - EDGE_EPS &&
+    p[0] <= Math.max(s[0], e[0]) + EDGE_EPS &&
+    p[1] >= Math.min(s[1], e[1]) - EDGE_EPS &&
+    p[1] <= Math.max(s[1], e[1]) + EDGE_EPS
+  );
+}
+
+/** 线段 a–b 与 c–d 是否相交（端点相触、共线重叠都算）。 */
+function segmentsCross(a: PlanPoint, b: PlanPoint, c: PlanPoint, d: PlanPoint): boolean {
+  const d1 = edgeSide(c, d, a);
+  const d2 = edgeSide(c, d, b);
+  const d3 = edgeSide(a, b, c);
+  const d4 = edgeSide(a, b, d);
+  if (d1 * d2 < 0 && d3 * d4 < 0) return true;
+  return (
+    (Math.abs(d1) <= EDGE_EPS && onSegment(a, c, d)) ||
+    (Math.abs(d2) <= EDGE_EPS && onSegment(b, c, d)) ||
+    (Math.abs(d3) <= EDGE_EPS && onSegment(c, a, b)) ||
+    (Math.abs(d4) <= EDGE_EPS && onSegment(d, a, b))
+  );
+}
+
+/** 两个房间多边形有没有重叠。共边也算：裁剪时共边那一侧切不出面积，无害。 */
+function polygonsOverlap(a: ReadonlyArray<PlanPoint>, b: ReadonlyArray<PlanPoint>): boolean {
+  if (!boundsOverlap(planBounds(a), planBounds(b))) return false;
+  if (a.some((point) => pointInPolygon(point, b)) || b.some((point) => pointInPolygon(point, a))) return true;
+  for (let i = 0; i < a.length; i += 1) {
+    for (let j = 0; j < b.length; j += 1) {
+      if (segmentsCross(a[i], a[(i + 1) % a.length], b[j], b[(j + 1) % b.length])) return true;
+    }
+  }
+  return false;
+}
+
+/** 平面多边形 → 三角形（earcut，和 ShapeGeometry 同一套，凹多边形的切法一致）。 */
+function triangulatePlan(polygon: ReadonlyArray<PlanPoint>): PlanPoint[][] {
+  if (polygon.length < 3) return [];
+  const contour = polygon.map(([x, y]) => new Vector2(x, y));
+  return ShapeUtils.triangulateShape(contour, []).map(([i, j, k]) => [
+    [contour[i].x, contour[i].y],
+    [contour[j].x, contour[j].y],
+    [contour[k].x, contour[k].y]
+  ]);
+}
+
+function toCounterClockwise(tri: PlanPoint[]): PlanPoint[] {
+  return planSignedArea(tri[0], tri[1], tri[2]) < 0 ? [tri[0], tri[2], tri[1]] : tri;
+}
+
+/** 凸块沿有向边 a→b 切成内侧（左侧，含线上的点）和外侧；线上的点两边都放，切点也两边都放。 */
+function splitByEdge(piece: readonly PlanPoint[], a: PlanPoint, b: PlanPoint): { inside: PlanPoint[]; outside: PlanPoint[] } {
+  const inside: PlanPoint[] = [];
+  const outside: PlanPoint[] = [];
+  for (let index = 0; index < piece.length; index += 1) {
+    const p = piece[index];
+    const q = piece[(index + 1) % piece.length];
+    const dp = edgeSide(a, b, p);
+    const dq = edgeSide(a, b, q);
+    if (dp >= 0) inside.push(p);
+    if (dp <= 0) outside.push(p);
+    if (dp * dq < 0) {
+      const t = dp / (dp - dq);
+      const cross: PlanPoint = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+      inside.push(cross);
+      outside.push(cross);
+    }
+  }
+  return { inside, outside };
+}
+
+/** 凸块 − 一个逆时针的凸多边形：返回落在它外面的所有凸块（落在里面的那块丢弃）。 */
+function subtractConvex(piece: readonly PlanPoint[], cutter: readonly PlanPoint[]): PlanPoint[][] {
+  const out: PlanPoint[][] = [];
+  let rest: PlanPoint[] = [...piece];
+  for (let index = 0; index < cutter.length && rest.length >= 3; index += 1) {
+    const { inside, outside } = splitByEdge(rest, cutter[index], cutter[(index + 1) % cutter.length]);
+    if (outside.length >= 3 && convexArea(outside) > PIECE_MIN_AREA_M2) out.push(outside);
+    rest = inside;
+  }
+  return out;
+}
+
+/**
+ * 房间的地面区域：房间多边形 − 压在它上面的重叠房间，返回凸块列表。
+ * 房间被整个盖住、或多边形退化时返回空数组（调用方决定要不要兜底）。
+ */
+export function roomFloorPieces(room: FloorplanRoomGeometry, roomsAbove: readonly FloorplanRoomGeometry[]): PlanPoint[][] {
+  if (roomsAbove.length === 0) return triangulatePlan(room.polygon);
+  const cutters = roomsAbove
+    .flatMap((other) => triangulatePlan(other.polygon))
+    .map((tri) => ({ tri: toCounterClockwise(tri), bounds: planBounds(tri) }));
+  const pieces: PlanPoint[][] = [];
+  for (const tri of triangulatePlan(room.polygon)) {
+    let current: PlanPoint[][] = [tri];
+    for (const cutter of cutters) {
+      current = current.flatMap((piece) =>
+        boundsOverlap(planBounds(piece), cutter.bounds) ? subtractConvex(piece, cutter.tri) : [piece]
+      );
+      if (!current.length) break;
+    }
+    pieces.push(...current.filter((piece) => convexArea(piece) > PIECE_MIN_AREA_M2));
+  }
+  return pieces;
+}
+
+/**
+ * 地面凸块 → 贴地几何体。
+ *
+ * 不用包围盒：L 形/折线房间用包围盒会溢出到墙外，3D 俯视时一眼就能看出地面盖住了别的房间。
+ * 顶点、法线、UV 都直接写成 ShapeGeometry 摊平后的样子：平面三角形的顶点按 (x, y) 顺时针排，
+ * 绕 X 转 −90° 后法线才朝上（平面 y 轴向下，和 Shape 的 y 轴相反）；UV 取 (x, −z)，
+ * 和以前 Shape 的 (x, y) 一致，贴图相位不变。
+ */
+function piecesToGeometry(pieces: readonly PlanPoint[][], center: [number, number]): BufferGeometry | null {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const push = (a: PlanPoint, b: PlanPoint, c: PlanPoint) => {
+    // 平面顺时针 → 世界法线朝上
+    const [p, q, r] = planSignedArea(a, b, c) > 0 ? [a, c, b] : [a, b, c];
+    for (const point of [p, q, r]) {
+      const world = toWorld(point[0], point[1], 0, center);
+      positions.push(world.x, world.y, world.z);
+      normals.push(0, 1, 0);
+      uvs.push(world.x, -world.z);
+    }
+  };
+  for (const piece of pieces) {
+    for (let index = 1; index + 1 < piece.length; index += 1) push(piece[0], piece[index], piece[index + 1]);
+  }
+  if (!positions.length) return null;
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  geometry.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
+  geometry.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
   return geometry;
 }
 

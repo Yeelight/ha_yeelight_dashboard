@@ -456,7 +456,18 @@ describe("plan-appearance：3D 材质色值 → 2D 平面图调色", () => {
     expect(css).toContain(`var(--fx-body) ${PLAN_SLOT_PAPER_WEIGHT}%`);
     expect(css).toContain(`var(--fx-soft) ${PLAN_SLOT_PAPER_WEIGHT}%`);
     expect(css).toContain("var(--fx-glass) 78%");
-    expect(css).toContain("var(--fx-accent) 58%");
+    expect(css).toContain("var(--fx-accent, #1976d2) 58%");
+  });
+
+  it("房间热区关掉浏览器自带的焦点环，键盘焦点用自己的虚线描边", () => {
+    // 平面图的 viewBox 以米为单位：浏览器那圈 5px 的 auto 焦点环会被按用户单位描在热区上，
+    // 真实 Edge 里画成盖住半张图的实心黑盘加一圈白边（12-07 用户报的「点房间一圈黑」）。
+    const css = floorplanCanvasStyles.cssText.replace(/\s+/g, " ");
+    const base = css.match(/\.fp-hit \{ ([^}]*)\}/)?.[1] ?? "";
+    expect(base).toContain("outline: none");
+    const focus = css.match(/\.fp-hit:focus-visible \{ ([^}]*)\}/)?.[1] ?? "";
+    expect(focus).toContain("stroke-dasharray: var(--fp-dash, 0.04 0.03)");
+    expect(focus).toContain("stroke: var(--fp-accent, #1976d2)");
   });
 
   it("高窗与吊装的判定阈值", () => {

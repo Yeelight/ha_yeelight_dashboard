@@ -59,4 +59,12 @@ describe("scene widget on the floorplan", () => {
     expect(css).toContain(".fw[data-placed] { visibility: visible; }");
     expect(css).toContain("position: relative");
   });
+
+  it("lets the weather line wrap instead of spilling out of the widget", () => {
+    const css = widgetLayerStyles.cssText.replace(/\s+/g, " ");
+    // 温度带上单位、再加「示例」标记以后一行放不下（实测内容 262px、挂件内容区 190px），
+    // 最高 / 最低那一截从挂件卡片里溢出去。允许换行后它掉到第二行。
+    const now = css.slice(css.indexOf(".fw-now {"), css.indexOf(".fw-now > ha-icon"));
+    expect(now).toContain("flex-wrap: wrap");
+  });
 });

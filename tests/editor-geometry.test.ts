@@ -168,6 +168,36 @@ describe("slideFixtureOnWall", () => {
     // 鼠标贴着右墙（x=5.1）：应吸附到右墙而不是留在上墙
     expect(slideFixtureOnWall(doc, "f1", "door", door.id!, [5.1, 2])).toEqual([5, 2]);
   });
+
+  it("keeps the door in place when the pointer runs past the end of the wall along its line", () => {
+    // 另一间房的上墙与本间的上墙共线（都在 y=0），中间隔着 3 米
+    const base = seed();
+    const [doc] = closeRoom(base, "f1", [[8, 0], [12, 0], [12, 4], [8, 4]]);
+    const door = doc.floors[0].doors![0];
+    // 鼠标在本间墙角外 0.6 米（越过半个门宽 0.45）：离墙的垂直距离虽小，但已不在这面墙上，门原地不动。
+    // 以前只看垂直距离：门会瞬移到墙端 [4.55, 0]；隔得再远的共线墙也一样中招。
+    expect(slideFixtureOnWall(doc, "f1", "door", door.id!, [5.6, -0.1])).toBeNull();
+    // 两间房之间 / 别的房间那一段：同样不动
+    expect(slideFixtureOnWall(doc, "f1", "door", door.id!, [6.5, 0.1])).toBeNull();
+    // 鼠标真的落在另一面墙上：照常跟过去
+    expect(slideFixtureOnWall(doc, "f1", "door", door.id!, [10, 0.1])).toEqual([10, 0]);
+    // 墙角外半个门宽以内仍然跟着走，夹在离墙端半个门宽处
+    expect(slideFixtureOnWall(doc, "f1", "door", door.id!, [5.3, -0.1])).toEqual([4.55, 0]);
+    // 把门挪到右边那间房的上墙中段后，再越过它自己的墙端：同样不动
+    const moved = moveFixture(doc, "f1", "door", door.id!, [10, 0])[0];
+    expect(slideFixtureOnWall(moved, "f1", "door", door.id!, [12.6, 0.05])).toBeNull();
+    expect(slideFixtureOnWall(moved, "f1", "door", door.id!, [12.3, 0.05])).toEqual([11.55, 0]);
+  });
+
+  it("does not jump to a far-away wall that merely shares the same line", () => {
+    // 真机复现：把门从自己那面墙往外拖 0.5 米，垂直方向恰好与户型另一头一面共线的墙相差 0.22 米，
+    // 门直接飞到十几米外那面墙的末端。
+    const base = seed();
+    const [doc] = closeRoom(base, "f1", [[-12, 0.75], [-10.5, 0.75], [-10.5, 2], [-12, 2]]);
+    const door = doc.floors[0].doors![0];
+    expect(slideFixtureOnWall(doc, "f1", "door", door.id!, [2.5, 0.53])).toBeNull();
+    expect(slideFixtureOnWall(doc, "f1", "door", door.id!, [2.5, 0.25])).toEqual([2.5, 0]);
+  });
 });
 
 describe("duplicateRoom", () => {

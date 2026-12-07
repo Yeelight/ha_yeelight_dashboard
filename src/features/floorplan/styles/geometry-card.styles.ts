@@ -51,7 +51,7 @@ const floorplanShellStyles = css`
          否则墙会和背后的网格、地面互相透出来。 */
       --fp-wall-solid: color-mix(in srgb, var(--primary-text-color, #212121) 34%, var(--yd-surface));
       --fp-lit-soft: color-mix(in srgb, var(--fp-lit) 26%, transparent);
-      --fp-accent: var(--yd-accent);
+      --fp-accent: var(--yd-accent, var(--primary-color, #1976d2));
       /* 主题里的 --yl-* 语义色（文字 / 次级文字 / 抬起面 / 柔和底 / 状态色）：
          户型图卡与挂件抽屉真正消费它们，主题换色时这里的浮层和条形一起跟着走；
          主题没定义时退回 HA 原生 token，再退回固定色。 */
