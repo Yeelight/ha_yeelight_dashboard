@@ -134,7 +134,7 @@ export const ZH_FLOORPLAN: Record<keyof typeof EN_FLOORPLAN, string> = {
   "floorplan.environment_sun_azimuth": "太阳方位",
   "floorplan.environment_intensity": "强度",
   "floorplan.environment_weather": "天气",
-  "floorplan.environment_backdrop": "底图",
+  "floorplan.environment_backdrop": "天空",
   "floorplan.environment_outdoor": "户外环境",
   "floorplan.outdoor_garden": "庭院",
   "floorplan.outdoor_residential": "小区",

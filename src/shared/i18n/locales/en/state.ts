@@ -21,6 +21,7 @@ export const EN_STATE = {
   "state.exceptional":     "Exceptional",
   "state.fan_only":        "Fan only",
   "state.fog":             "Fog",
+  "state.hail":            "Hail",
   "state.heat":            "Heating",
   "state.heat_cool":       "Heat / cool",
   "state.heating":         "Heating",

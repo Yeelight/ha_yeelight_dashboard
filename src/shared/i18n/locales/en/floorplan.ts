@@ -133,7 +133,7 @@ export const EN_FLOORPLAN = {
   "floorplan.environment_sun_azimuth": "Sun direction",
   "floorplan.environment_intensity": "Brightness",
   "floorplan.environment_weather": "Weather",
-  "floorplan.environment_backdrop": "Backdrop",
+  "floorplan.environment_backdrop": "Sky",
   "floorplan.environment_outdoor": "Surroundings",
   "floorplan.outdoor_garden": "Garden",
   "floorplan.outdoor_residential": "Residential",

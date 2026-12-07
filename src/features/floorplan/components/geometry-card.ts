@@ -1301,16 +1301,35 @@ export class FloorplanGeometryCard extends LitElement {
     const viewport = this.renderRoot.querySelector<HTMLElement>(".fp-viewport");
     if (!pop || !viewport || !this.selection) return;
     const bounds = { w: viewport.clientWidth, h: viewport.clientHeight };
+    // 每帧现量：平移 / 缩放户型后挂件换了位置，浮层要让开的格子也跟着变
+    const obstacles = this.popoverObstacles(viewport);
     const heightBefore = pop.offsetHeight;
-    const placed = this.computePlacement(pop, bounds);
+    const placed = this.computePlacement(pop, bounds, obstacles);
     this.applyPlacement(pop, placed);
     // 限高之后内容可能被压矮（出现内部滚动）：按真实高度再摆一次，纵向居中才准
-    if (pop.offsetHeight !== heightBefore) this.applyPlacement(pop, this.computePlacement(pop, bounds));
+    if (pop.offsetHeight !== heightBefore) this.applyPlacement(pop, this.computePlacement(pop, bounds, obstacles));
+  }
+
+  /**
+   * 选中浮层要让开的挂件占位（视口坐标）。挂件叠在画布上时占着两角，点角落里的设备，
+   * 浮层不躲就会正好盖住天气、灯光这些挂件；挂件排在画布下方（窄屏）时没有占位。
+   */
+  private popoverObstacles(viewport: HTMLElement): PopoverRect[] {
+    const layer = this.boardEl;
+    if (!layer) return [];
+    const view = viewport.getBoundingClientRect();
+    return layer.placedWidgetBoxes().map((box) => ({
+      x: box.x - view.left,
+      y: box.y - view.top,
+      w: box.w,
+      h: box.h
+    }));
   }
 
   private computePlacement(
     pop: HTMLElement,
-    bounds: { w: number; h: number }
+    bounds: { w: number; h: number },
+    obstacles: PopoverRect[]
   ): PopoverPlacement {
     const size = { w: pop.offsetWidth, h: pop.offsetHeight };
     if (this.popLock) return lockPopover(this.popLock, size, bounds);
@@ -1319,7 +1338,7 @@ export class FloorplanGeometryCard extends LitElement {
     if (!anchor && this.popPlaced) {
       return { left: this.popPlaced.left, top: this.popPlaced.top, side: "none", tip: 0, maxH: bounds.h };
     }
-    return placePopover(anchor, size, bounds);
+    return placePopover(anchor, size, bounds, obstacles);
   }
 
   private applyPlacement(pop: HTMLElement, placed: PopoverPlacement): void {
@@ -3450,7 +3469,7 @@ export class FloorplanGeometryCard extends LitElement {
   }
 
   /**
-   * 「环境」面板（仅 3D 展开）：来源、时间 / 太阳高度与方位 / 强度滑杆、天气与底图、保存。
+   * 「环境」面板（仅 3D 展开）：来源、时间 / 太阳高度与方位 / 强度滑杆、天气与天空、保存。
    * 拖动只改内存里的草稿并实时预览；点「保存」或收起面板才写进 dashboard 配置。
    */
   private renderEnvironmentBar(): Renderable {

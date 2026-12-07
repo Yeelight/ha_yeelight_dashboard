@@ -24,6 +24,74 @@ function around(rect: PopoverRect | null, point: { x: number; y: number } | null
   return { rect, point, spacious: false };
 }
 
+describe("placePopover 躲开挂件", () => {
+  // 平板横屏的画布：左下、右下两角各有一块看板挂件
+  const TABLET = { w: 900, h: 520 };
+  const CORNERS = [box(12, 372, 200, 136), box(688, 372, 200, 136)];
+  // 平板横屏的真实摆位：下沿被「场景」「灯光」两块挂件占满，右上角还有一块「正在播放」
+  const TABLET_WIDGETS = [box(12, 376, 280, 159), box(444, 375, 280, 160), box(504, 66, 220, 267)];
+
+  function covered(
+    placed: { left: number; top: number },
+    size: { w: number; h: number },
+    rects: PopoverRect[]
+  ): number {
+    return rects.reduce((sum, rect) => {
+      const w = Math.max(0, Math.min(placed.left + size.w, rect.x + rect.w) - Math.max(placed.left, rect.x));
+      const h = Math.max(0, Math.min(placed.top + size.h, rect.y + rect.h) - Math.max(placed.top, rect.y));
+      return sum + w * h;
+    }, 0);
+  }
+
+  it("右侧放得下但会压住右下角的挂件：改放到上方", () => {
+    const device = around(box(360, 372, 60, 60));
+    expect(placePopover(device, POP, TABLET).side).toBe("right");
+    const placed = placePopover(device, POP, TABLET, CORNERS);
+    expect(placed.side).toBe("top");
+    expect(covered(placed, POP, CORNERS)).toBe(0);
+  });
+
+  it("上半部分的设备：候选只压到「正在播放」一条边，横着挪开 19px", () => {
+    const size = { w: 340, h: 117 };
+    const placed = placePopover(around(box(325, 162, 40, 40)), size, TABLET, TABLET_WIDGETS);
+    expect(placed.side).toBe("bottom");
+    expect([placed.left, placed.top]).toEqual([156, 214]);
+    expect(covered(placed, size, TABLET_WIDGETS)).toBe(0);
+  });
+
+  it("下半部分的设备：四个候选都压挂件，推到挂件上方并让开「正在播放」", () => {
+    const size = { w: 340, h: 109 };
+    const placed = placePopover(around(box(330, 400, 40, 40)), size, TABLET, TABLET_WIDGETS);
+    expect(placed.side).toBe("top");
+    expect([placed.left, placed.top]).toEqual([156, 259]);
+    // 不压挂件，也不盖住被点的那件
+    expect(covered(placed, size, TABLET_WIDGETS)).toBe(0);
+    expect(covered(placed, size, [box(330, 400, 40, 40)])).toBe(0);
+  });
+
+  it("只压到一条边时竖着挪开，仍然贴着被点的物件", () => {
+    const viewport = { w: 520, h: 420 };
+    const corner = box(12, 272, 200, 136);
+    const placed = placePopover(around(box(240, 300, 40, 40)), POP, viewport, [corner]);
+    expect(placed.side).toBe("top");
+    expect(placed.top).toBe(64);
+    expect(covered(placed, POP, [corner])).toBe(0);
+  });
+
+  it("推不开时仍然给出一个落在视口里的位置", () => {
+    const placed = placePopover(around(box(140, 90, 40, 40)), POP, { w: 360, h: 240 }, [box(12, 12, 336, 216)]);
+    expect(placed.left).toBeGreaterThanOrEqual(12);
+    expect(placed.top).toBeGreaterThanOrEqual(12);
+    expect(placed.left + POP.w).toBeLessThanOrEqual(348);
+    expect(placed.top + POP.h).toBeLessThanOrEqual(228);
+  });
+
+  it("没有挂件占位时与从前一样", () => {
+    const device = around(box(360, 372, 60, 60));
+    expect(placePopover(device, POP, TABLET, [])).toEqual(placePopover(device, POP, TABLET));
+  });
+});
+
 describe("placePopover", () => {
   it("贴在小物件的右侧、纵向对齐物件中线，箭头指向物件中线", () => {
     const placed = placePopover(around(box(200, 200, 80, 80)), POP, VIEWPORT);

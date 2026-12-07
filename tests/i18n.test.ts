@@ -25,6 +25,46 @@ describe("i18n locale handling", () => {
   });
 });
 
+describe("天气状态文案", () => {
+  // HA 天气实体的全部 15 种状态；挂件与抽屉都用 stateText 取说法
+  const CONDITIONS = [
+    "clear-night",
+    "cloudy",
+    "exceptional",
+    "fog",
+    "hail",
+    "lightning",
+    "lightning-rainy",
+    "partlycloudy",
+    "pouring",
+    "rainy",
+    "snowy",
+    "snowy-rainy",
+    "sunny",
+    "windy",
+    "windy-variant"
+  ];
+
+  it("每种天气状态都有中文说法，不会把英文原文显示给用户", () => {
+    const zh = hassWithLanguage("zh-Hans");
+    const en = hassWithLanguage("en");
+    for (const condition of CONDITIONS) {
+      expect(stateText(zh, condition), condition).not.toBe(condition);
+      expect(stateText(zh, condition), condition).not.toBe(stateText(en, condition));
+    }
+  });
+
+  it("阴与多云不混用（cloudy 是阴，partlycloudy 才是多云），大小风与 HA 一致", () => {
+    const zh = hassWithLanguage("zh-Hans");
+    expect(stateText(zh, "cloudy")).toBe("阴");
+    expect(stateText(zh, "partlycloudy")).toBe("多云");
+    expect(stateText(zh, "pouring")).toBe("暴雨");
+    expect(stateText(zh, "lightning-rainy")).toBe("雷阵雨");
+    expect(stateText(zh, "windy")).toBe("大风");
+    expect(stateText(zh, "hail")).toBe("冰雹");
+  });
+});
+
 describe("实体状态文案", () => {
   it("场景、按钮这类没有状态可说的实体不显示状态，脚本和自动化说人话", () => {
     const hass = hassWithLanguage("zh-Hans");

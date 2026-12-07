@@ -8,7 +8,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Floorplan editor: new documents start with one floor instead of an empty canvas.
 - Floorplan editor: "Detect rooms without AI" traces the walls of an uploaded plan image in the browser and offers the enclosed regions as dashed outlines; adopting them turns each one into a room on the current floor. Nothing is uploaded.
 - Floorplan editor: image recognition goes through Home Assistant by default. The bundled Extended OpenAI Conversation integration (2.0.3, shipped with the image) is configured from the editor itself — provider preset, endpoint, API key and vision model are saved into a Home Assistant config entry through the new `lucore_floorplan.ai_status` and `ai_configure` services (administrators only; the key never lives in the browser).
 - Floorplan editor: a new document starts with one floor, so drawing and recognition work without adding a floor first.
@@ -86,6 +85,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Advanced profile recipes: lighting is one Lights card (on now, all lights grouped by room) next to a per-room section; routines is one "All routines" card in five zones (scenes, scripts, automations, schedules, buttons, six rows per zone) with a merged calendar and to-do lists; health is device health, security, presence and — when such devices exist — network and hosts, plus five HA cards (alarm panel, map, logbook, history, statistics). Every card type stays registered and can still be added by hand.
 - Dashboard cards: "Turn off all lights" on the overview hero is a secondary button; the status card no longer repeats the hero's room list; health and host cards leave out config and diagnostic entities; statistics graphs show two series; logbooks list only entities that changed in the last 24 hours.
 ### Fixed
+- Floorplan card: the device popover no longer covers board widgets. At tablet widths the widgets fill the bottom of the canvas, so tapping a device there put the popover on top of the scenes, lights or weather widget; it now picks a side that covers nothing, or slides to the nearest clear position (the tapped device counts too).
+- Floorplan card: weather conditions follow Home Assistant's Chinese names — overcast (`cloudy`) is 阴, partly cloudy (多云), pouring (暴雨), thunderstorms (雷阵雨), windy (大风) — and hail has a translation (冰雹) instead of showing the raw state.
+- Floorplan card: the environment panel labels the sky row 天空 / Sky instead of 底图 / Backdrop, which sounded like the plan image. The stored key is unchanged.
 - Floorplan 3D: the followed weather no longer comes from Home Assistant's demo integration when a real weather entity exists — the scene kept raining the demo's rain after a real weather service was set up.
 - Floorplan 3D: a room that sits inside another room's outline (a bedroom inside an L-shaped living room) no longer flickers between two floors while the view rotates — each floor is cut geometrically where a smaller room covers it, instead of relying on depth offsets.
 - Floorplan editor: the edge-length label shown while drawing a room no longer turns into a solid wedge — its 3px text outline was read as 3 metres on the metre-based canvas; it now keeps a constant on-screen width.

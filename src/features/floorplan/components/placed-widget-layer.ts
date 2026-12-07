@@ -1356,6 +1356,22 @@ export class FloorplanWidgetLayer extends LitElement {
   }
 
   /**
+   * 已就位的挂件在页面坐标里的占位。宿主的选中浮层拿它当障碍：挂件叠在画布上时占着两角，
+   * 浮层不躲就会盖住挂件。挂件排在画布下方（窄屏）时不占画布，返回空。
+   */
+  placedWidgetBoxes(): Box[] {
+    if (this.compact) return [];
+    const boxes: Box[] = [];
+    for (const widget of this.visibleWidgets()) {
+      const el = this.renderRoot.querySelector<HTMLElement>(`.fw[data-id="${cssEscape(widget.id)}"]`);
+      if (!el || !el.dataset.placed) continue;
+      const rect = el.getBoundingClientRect();
+      boxes.push({ x: rect.left, y: rect.top, w: rect.width, h: rect.height });
+    }
+    return boxes;
+  }
+
+  /**
    * 重新摆放全部挂件。宿主在 2D 平移缩放、3D 相机变化后每帧调用；
    * 没有跟随户型的挂件、且尺寸没变时，只做一次很轻的遍历。
    */
