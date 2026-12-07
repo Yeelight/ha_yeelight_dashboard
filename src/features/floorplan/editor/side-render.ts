@@ -37,6 +37,7 @@ import {
   type WallMaterial
 } from "../../../domain/floorplan/appearance";
 import { lightCategory } from "../../../domain/floorplan/catalog";
+import { WALL_THICKNESS_M } from "../../../domain/floorplan/geometry";
 import {
   type FloorplanDocDoor,
   type FloorplanDocWindow,
@@ -194,6 +195,8 @@ export type SideHandlers = {
   onSetFurnitureStyle: (id: string, style: FurnitureStyle | null) => void;
   /** 当前楼层的层高（米），立体视图「全高」按它画 */
   onSetCeilingHeight: (height: number) => void;
+  /** 整份文档的墙厚（米）：平面墙带与立体墙体、门窗套都按它画 */
+  onSetWallThickness: (value: number) => void;
 };
 
 const DOOR_STATE_OPTIONS: ReadonlyArray<ChoiceOption> = DOOR_STATES.map(
@@ -850,6 +853,20 @@ function renderLabelSheet(state: SideState, handlers: SideHandlers): TemplateRes
         <span class="unit">米</span>
       </label>
       <p class="sheet-note">立体图切到全高时按这个高度立墙；默认 2.7 米，常规住宅 2.2–4.5 米。</p>
+      <label class="select-row ceiling-row">
+        <span>墙厚</span>
+        <input
+          class="ceiling-height wall-thickness"
+          type="number"
+          min="0.05"
+          max="0.4"
+          step="0.01"
+          .value=${String(state.doc.wallThickness ?? WALL_THICKNESS_M)}
+          @change=${(event: Event) => handlers.onSetWallThickness(Number((event.target as HTMLInputElement).value))}
+        />
+        <span class="unit">米</span>
+      </label>
+      <p class="sheet-note">平面图的墙带与门窗洞口、立体图的墙体与门窗套都按它画，整份户型共用；默认 0.12 米，可填 0.05–0.4。</p>
     </div>
   `;
 }

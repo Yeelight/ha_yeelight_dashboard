@@ -11,7 +11,6 @@ import { nothing, svg } from "lit";
 
 import { localize, type TranslationKey } from "../../../shared/i18n/index";
 import {
-  WALL_THICKNESS_M,
   computeLayerViewBox,
   doorPlanSymbol,
   edgeInwardNormal,
@@ -20,6 +19,7 @@ import {
   formatMeters,
   gridLines,
   gridStep,
+  layerWallThickness,
   layerExtent,
   openRatioFromPosition,
   r7,
@@ -403,7 +403,7 @@ function renderWalls(layer: FloorplanGeometryLayer): Renderable {
         rails.push(svg`<line class="fp-railing" x1=${r7(a[0])} y1=${r7(a[1])} x2=${r7(b[0])} y2=${r7(b[1])}></line>`);
         continue;
       }
-      const band = wallBand(room, a, b, split.has(edgeKey(a, b)));
+      const band = wallBand(room, a, b, split.has(edgeKey(a, b)), layerWallThickness(layer));
       if (!band) continue;
       rects.push(
         svg`<rect
@@ -511,7 +511,8 @@ function renderWindow(
   const dx = seg.x2 - seg.x1;
   const dy = seg.y2 - seg.y1;
   const len = Math.hypot(dx, dy) || 1;
-  const half = WALL_THICKNESS_M / 2;
+  const thickness = layerWallThickness(layer);
+  const half = thickness / 2;
   const nx = r7((-dy / len) * half);
   const ny = r7((dx / len) * half);
   // 窗洞抹掉墙体（露出两侧的地面），再压两条细线，观感是"墙被挖开装了玻璃"；线的颜色随窗的材质与自定义色。
@@ -520,7 +521,7 @@ function renderWindow(
   const ratio = openRatioFromPosition(state?.position);
   const live = ratio !== null && kind !== "opening";
   // 推拉 / 平开窗有实时数据时，扇的位置直接取自 windowSymbol（与立体图同一个答案）
-  const symbol = live && (kind === "sliding" || kind === "casement") ? windowSymbol(room, win, ratio) : null;
+  const symbol = live && (kind === "sliding" || kind === "casement") ? windowSymbol(room, win, ratio, thickness) : null;
   const arcs = symbol?.arcs ?? [];
   // 推拉窗：两扇就是那两条"窗线"，按比例滑，不再另画固定的双线；
   // 平开窗：第一条是贴墙玻璃线（与双线重合，不画），第二条才是扇，双线照画
@@ -538,7 +539,7 @@ function renderWindow(
   const inward = edgeInwardNormal(room, win.edgeIndex) ?? [0, 0];
   const inx = inward[0];
   const iny = inward[1];
-  const scaleOff = half + WALL_THICKNESS_M * 0.55;
+  const scaleOff = half + thickness * 0.55;
   const sx1 = r7(seg.x1 + inx * scaleOff);
   const sy1 = r7(seg.y1 + iny * scaleOff);
   const sx2 = r7(seg.x2 + inx * scaleOff);
@@ -1287,7 +1288,7 @@ export function renderFloorplan2d(input: Plan2dInput): Renderable {
   // 洞口宽度必须挖穿墙体：早先按固定 5px 给，墙有 16px 厚时缺口根本穿不过去，
   // 观感是"墙上贴了一张白纸"而不是"墙被挖开一个洞"。
   // 换算与变量名和编辑器画布共用（plan-2d-common），两处观感才可能一致。
-  const strokeVars = planStrokeVarsCss(planStrokeVars(unit));
+  const strokeVars = planStrokeVarsCss(planStrokeVars(unit, layerWallThickness(layer)));
   // 放大时房名适度变大：基准是适配视图下的 px 字号，最多放大 1.6 倍
   const zoom = (input.fitWidthMeters ?? view.w) / view.w;
   const effectiveLabelScale = (labelScale ?? 1) * Math.min(Math.max(zoom, 1), 1.6);

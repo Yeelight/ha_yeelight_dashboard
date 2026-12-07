@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EDITOR_TAG, FOLLOW_USER_THEME } from "../src/features/dashboard/config";
-import { hass } from "./fixtures";
+import { entity, hass } from "./fixtures";
 import "../src/register";
 
 describe("strategy editor", () => {
@@ -153,52 +153,98 @@ describe("strategy editor", () => {
   it("edits managed canvas layout overrides as strategy config", async () => {
     const editor = document.createElement(EDITOR_TAG) as HTMLElement & {
       setConfig: (config: Record<string, unknown>) => void;
+      hass: unknown;
       updateComplete: Promise<boolean>;
       shadowRoot: ShadowRoot;
     };
-    editor.setConfig({ layout_mode: "canvas" });
+    editor.hass = hass(
+      { "light.ceiling": entity("light.ceiling", "on") },
+      {
+        areas: [{ area_id: "living", name: "Living Room" }],
+        devices: [{ id: "device-1", area_id: "living", manufacturer: "Yeelight" }],
+        entities: [{ entity_id: "light.ceiling", platform: "yeelight_pro", device_id: "device-1" }]
+      }
+    );
+    editor.setConfig({ layout_mode: "canvas", views: { floorplan: false } });
     document.body.append(editor);
     await editor.updateComplete;
+    await settlePreview();
 
-    expect(editor.shadowRoot.textContent).toContain("画布布局表单");
-    expect(editor.shadowRoot.textContent).toContain("快速位置");
-    expect(editor.shadowRoot.textContent).toContain("占位预览");
+    expect(editor.shadowRoot.textContent).toContain("画布布局");
+    expect(editor.shadowRoot.textContent).toContain("整页骨架");
+    expect(editor.shadowRoot.textContent).toContain("整页预览");
     expect(editor.shadowRoot.textContent).toContain("高级 JSON");
+    // 预览里列出这一页真实的卡名，而不是一堆 key。
+    expect(editor.shadowRoot.textContent).toContain("家庭概览");
+    // 五个骨架都带着各自的说明，_mini 骨架里有真实卡片的占位。
+    expect(editor.shadowRoot.querySelectorAll(".layout-preset").length).toBe(5);
+    expect(editor.shadowRoot.querySelectorAll(".layout-preset .layout-skeleton > span").length).toBeGreaterThan(5);
+    for (const button of editor.shadowRoot.querySelectorAll<HTMLButtonElement>(".layout-preset")) {
+      expect(button.disabled).toBe(false);
+      expect(button.title).not.toBe("editor.strategy.layout_preset_hint." + button.className);
+    }
 
-    buttonByText(editor.shadowRoot, "右半").click();
-    await editor.updateComplete;
-    expect(editor.shadowRoot.textContent).toContain("左 6 · 上 0 · 6 x 4");
-
+    // 「主视觉在左」直接落盘：主视觉 8 列、灯卡进右侧 4 列窄栏；只写骨架动到的卡。
     const presetEvent = nextConfigEvent(editor);
-    buttonByText(editor.shadowRoot, "应用布局").click();
-    expect((await presetEvent).detail.config.layout_overrides).toEqual({
-      overview: {
-        "overview.hero": { x: 6, y: 0, w: 6, h: 4, z: 0 }
-      }
-    });
+    buttonByText(editor.shadowRoot, "主视觉在左").click();
+    const presetConfig = (await presetEvent).detail.config as { layout_overrides: Record<string, Record<string, unknown>> };
+    expect(Object.keys(presetConfig.layout_overrides.overview).sort()).toEqual(["overview.hero", "overview.lights"]);
+    expect(presetConfig.layout_overrides.overview["overview.hero"]).toMatchObject({ x: 0, y: 0, w: 8, h: 5 });
+    expect(presetConfig.layout_overrides.overview["overview.lights"]).toMatchObject({ x: 8, y: 0, w: 4, h: 5 });
     await editor.updateComplete;
+    await settlePreview();
+    expect(editor.shadowRoot.textContent).toContain("整页布局已应用");
+    // 落盘后对应骨架按钮高亮（aria-pressed），预览里能看到 8 列的主视觉。
+    expect(buttonByText(editor.shadowRoot, "主视觉在左").getAttribute("aria-pressed")).toBe("true");
+    expect(buttonByText(editor.shadowRoot, "主视觉在右").getAttribute("aria-pressed")).toBe("false");
 
+    // 单卡微调：草稿里的尺寸回落到这张卡在骨架里的位置（主视觉 8 x 5），而不是一律 12 x 4。
     const formEvent = nextConfigEvent(editor);
     const layoutInputs = layoutNumberInputs(editor.shadowRoot);
+    expect(layoutInputs.map((input) => input.value)).toEqual(["0", "0", "8", "5", "0"]);
     changeInput(layoutInputs[0], "1");
-    changeInput(layoutInputs[1], "2");
     changeInput(layoutInputs[2], "12");
     changeInput(layoutInputs[3], "3");
     buttonByText(editor.shadowRoot, "应用布局").click();
     expect((await formEvent).detail.config.layout_overrides).toEqual({
       overview: {
-        "overview.hero": { x: 1, y: 2, w: 12, h: 3, z: 0 }
+        "overview.hero": { x: 1, y: 0, w: 12, h: 3, z: 0 },
+        "overview.lights": { x: 8, y: 0, w: 4, h: 5, z: 0 }
       }
     });
     await editor.updateComplete;
+    await settlePreview();
     expect(editor.shadowRoot.textContent).toContain("布局已应用");
+    // 手动改过之后不再等于任何骨架，高亮消失。
+    expect(buttonByText(editor.shadowRoot, "主视觉在左").getAttribute("aria-pressed")).toBe("false");
     expect(buttonByText(editor.shadowRoot, "overview · overview.hero")).toBeTruthy();
 
+    // 「移除该卡片布局」只移除当前选中的这一张；之后这一页还有灯卡的覆盖，骨架高亮消失。
     const removeEvent = nextConfigEvent(editor);
     buttonByText(editor.shadowRoot, "移除该卡片布局").click();
-    expect((await removeEvent).detail.config.layout_overrides).toBeUndefined();
+    expect((await removeEvent).detail.config.layout_overrides).toEqual({
+      overview: { "overview.lights": { x: 8, y: 0, w: 4, h: 5, z: 0 } }
+    });
     await editor.updateComplete;
+    await settlePreview();
     expect(editor.shadowRoot.textContent).toContain("卡片布局已移除");
+
+    // 「恢复默认布局」清掉这一页的覆盖，与画布里的按钮同一语义；清完按钮自己变灰。
+    const resetEvent = nextConfigEvent(editor);
+    buttonByText(editor.shadowRoot, "恢复默认布局").click();
+    expect((await resetEvent).detail.config.layout_overrides).toBeUndefined();
+    await editor.updateComplete;
+    await settlePreview();
+    expect(editor.shadowRoot.textContent).toContain("布局已重置");
+    expect(buttonByText(editor.shadowRoot, "恢复默认布局").disabled).toBe(true);
+    // 清完之后表单里显示这张卡真实的默认摆位（主视觉 12 x 5 在左上角），而不是空白的 12 x 4。
+    expect(layoutNumberInputs(editor.shadowRoot).map((input) => input.value)).toEqual(["0", "0", "12", "5", "0"]);
+    // 用户正在输入的数字不会被迟到的预览重算覆盖。
+    changeInput(layoutNumberInputs(editor.shadowRoot)[1], "2");
+    editor.hass = hass({ "light.ceiling": entity("light.ceiling", "on") }, { areas: [{ area_id: "living", name: "Living Room" }] });
+    await editor.updateComplete;
+    await settlePreview();
+    expect(layoutNumberInputs(editor.shadowRoot)[1].value).toBe("2");
 
     const layoutEvent = nextConfigEvent(editor);
     const textarea = editor.shadowRoot.querySelector("textarea");
@@ -216,6 +262,40 @@ describe("strategy editor", () => {
     textarea.dispatchEvent(new Event("change"));
     await editor.updateComplete;
     expect(editor.shadowRoot.textContent).toContain("JSON 格式无效");
+  });
+
+  it("disables page skeletons until the page's cards are known", async () => {
+    // 没有 hass 就拿不到这一页的卡：骨架按钮禁用并说明原因，单卡表单仍可用。
+    const editor = document.createElement(EDITOR_TAG) as HTMLElement & {
+      setConfig: (config: Record<string, unknown>) => void;
+      hass: unknown;
+      updateComplete: Promise<boolean>;
+      shadowRoot: ShadowRoot;
+    };
+    editor.setConfig({ layout_mode: "canvas" });
+    document.body.append(editor);
+    await editor.updateComplete;
+
+    expect(editor.shadowRoot.textContent).toContain("还没拿到这一页的卡片");
+    for (const button of editor.shadowRoot.querySelectorAll<HTMLButtonElement>(".layout-preset")) expect(button.disabled).toBe(true);
+    expect(buttonByText(editor.shadowRoot, "恢复默认布局").disabled).toBe(true);
+    // 拿不到卡片的默认尺寸时表单回落到画布的通用兜底 6 x 4。
+    expect(layoutNumberInputs(editor.shadowRoot).map((input) => input.value)).toEqual(["0", "0", "6", "4", "0"]);
+    // 用户正在输入的数字不会被迟到的预览重算覆盖。
+    changeInput(layoutNumberInputs(editor.shadowRoot)[1], "2");
+    editor.hass = hass({ "light.ceiling": entity("light.ceiling", "on") }, { areas: [{ area_id: "living", name: "Living Room" }] });
+    await editor.updateComplete;
+    await settlePreview();
+    expect(layoutNumberInputs(editor.shadowRoot)[1].value).toBe("2");
+    const applied = nextConfigEvent(editor);
+    const inputs = layoutNumberInputs(editor.shadowRoot);
+    changeInput(inputs[2], "12");
+    changeInput(inputs[3], "4");
+    buttonByText(editor.shadowRoot, "应用布局").click();
+    // 用户改过的「上 2」原样落盘。
+    expect((await applied).detail.config.layout_overrides).toEqual({
+      overview: { "overview.hero": { x: 0, y: 2, w: 12, h: 4, z: 0 } }
+    });
   });
 
   it("shows a non-blocking notice when Yeelight themes are missing", async () => {
@@ -322,7 +402,15 @@ function changeInput(input: HTMLInputElement, value: string): void {
 }
 
 function buttonByText(root: ShadowRoot, text: string): HTMLButtonElement {
-  const button = [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === text);
+  const button = [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === text || item.querySelector(".layout-preset-label")?.textContent?.trim() === text);
   if (!button) throw new Error(`button not found: ${text}`);
   return button;
+}
+
+/** 预览的卡是异步从策略取的：等它落定（最多 1s），否则断言会抢在 requestUpdate 之前。 */
+async function settlePreview(): Promise<void> {
+  for (let i = 0; i < 50; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await Promise.resolve();
+  }
 }

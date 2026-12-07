@@ -78,7 +78,8 @@ export const RECIPES: DashboardRecipe[] = [
       // 但它必须挂在已有一个 section 里——单独成 section 会让那个 section
       // 因唯一子元素脱离文档流而塌成空列，就是页面上多出来的那一条空白。
       section(context, localize(context.hass, "section.home"), [
-        ...(onboardingPending(context.hass) ? [buildOnboardingCard()] : []),
+        // 向导的每一步都要进设置页（HA 的 /config 只对管理员开放），非管理员不该被一块点不动的悬浮层挡住。
+        ...(onboardingPending(context.hass) && context.hass?.user?.is_admin === true ? [buildOnboardingCard()] : []),
         // 总览里每个数字只出现一次：英雄卡头部留「实体 / 房间 / 在线」，
         // 亮灯数在标题句里，问题数给「提醒」卡，例程与控制项数在副标题里。
         dashboardCard(context, "hero", context.entities, "overview.hero", {

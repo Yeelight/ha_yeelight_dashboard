@@ -68,6 +68,11 @@ export const floorplanCanvasStyles = css`
       cursor: grabbing;
     }
 
+    /* 悬停在一台可点的设备上：光标变手型，提示"这里能点"。按下做手势时这个 class 会先摘掉，仍是抓手 */
+    .fp-canvas3d.is-hovering {
+      cursor: pointer;
+    }
+
     /* 2D 舞台：缩放/平移手势都落在这里，svg 只是它的内容。
        舞台拉伸填满视口，svg 再 100%/100% 跟随：卡片封顶后视口高度是确定的，
        图纸按 meet 缩进舞台；视口高度不确定时舞台高度 = svg 的固有高度。 */
@@ -676,6 +681,12 @@ export const floorplanCanvasStyles = css`
       font-size: 11px;
       font-weight: 700;
       line-height: 1;
+    }
+
+    /* 悬停的徽标：亮一圈、放大一点，和模型上的高亮框一起指明"点的是哪一件" */
+    .fp-mark3d.is-hover {
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--fp-accent) 34%, transparent);
+      scale: 1.2;
     }
 
     /* 被选中的设备（设备浮层正指着它）：立体里一圈强调色环，和平面里的选中环是同一个语义 */

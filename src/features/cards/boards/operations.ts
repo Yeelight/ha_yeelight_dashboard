@@ -43,7 +43,7 @@ export function renderPowerBoard(host: OperationsRenderHost, summary: DashboardC
 export function renderEnergyBoard(host: OperationsRenderHost, summary: DashboardCardSummary, subtype: string | undefined, limit: number): TemplateResult {
   const entities = preferMeaningfulEntities(energyEntities(summary.entities)).slice(0, limit);
   if (!entities.length) return empty(host, "empty.no_energy");
-  const primary = entities[0];
+  const primary = entities[energyHeadlineIndex(entities)];
   const insights = energyInsights(host, entities);
   return html`
     <div class=${`ops-board energy-board subtype-${subtype || "summary"}`}>
@@ -56,9 +56,20 @@ export function renderEnergyBoard(host: OperationsRenderHost, summary: Dashboard
         </span>
       </button>
       ${insights.length ? html`<div class="ops-insights energy-insights">${insights.map((item) => renderInsight(host, item))}</div>` : nothing}
-      <div class="ops-grid">${entities.slice(1, limit).map((entity) => renderOpsReading(host, entity))}</div>
+      <div class="ops-grid">${entities.filter((entity) => entity !== primary).slice(0, limit - 1).map((entity) => renderOpsReading(host, entity))}</div>
     </div>
   `;
+}
+
+/** 能源汇总的头条先认真正的用电读数（device_class / 单位 / 名字里的 energy、kWh、power）。 */
+const ENERGY_READING = /energy|kwh|power|电量|能耗|功率/i;
+
+/** 头条优先给用电读数：卡里混进气体、空气质量传感器时，不再把「一氧化碳 54ppm」当成能源汇总顶在最上面。 */
+function energyHeadlineIndex(entities: NormalizedEntity[]): number {
+  const index = entities.findIndex(
+    (item) => item.domain === "sensor" && ENERGY_READING.test(`${item.attributes.device_class || ""} ${item.attributes.unit_of_measurement || ""} ${item.name} ${item.entityId}`)
+  );
+  return index < 0 ? 0 : index;
 }
 
 export function renderInfrastructureBoard(host: OperationsRenderHost, summary: DashboardCardSummary, subtype: string | undefined, limit: number): TemplateResult {

@@ -269,7 +269,19 @@ try {
       document.body.append(editor);
       await editor.updateComplete;
       const text = editor.shadowRoot?.textContent || "";
-      const footprint = Boolean(editor.shadowRoot?.querySelector(".layout-footprint-track"));
+      // 布局预设按新网格重做：五个整页骨架按钮各带一张迷你骨架，外加「恢复默认布局」。
+      const presetButtons = editor.shadowRoot?.querySelectorAll(".layout-preset-grid > .layout-preset").length ?? 0;
+      const skeletonCount = editor.shadowRoot?.querySelectorAll(".layout-preset-grid > .layout-preset > .layout-skeleton").length ?? 0;
+      const resetButton = [...(editor.shadowRoot?.querySelectorAll(".layout-inline-note > button") || [])].some(
+        (button) => button.textContent?.trim() === "恢复默认布局"
+      );
+      const presets = Boolean(
+        text.includes("整页骨架") &&
+          presetButtons === 5 &&
+          skeletonCount === 5 &&
+          ["主视觉置顶", "主视觉在左", "主视觉在右", "单列通栏", "紧凑三栏"].every((label) => text.includes(label)) &&
+          resetButton
+      );
       const profilePresets = editor.shadowRoot?.querySelectorAll(".profile-preset").length ?? 0;
       const changedConfig = await changeStrategyProfile(editor);
       editor.remove();
@@ -278,11 +290,9 @@ try {
           text.includes("仪表盘模式预设") &&
           text.includes("中控屏") &&
           profilePresets === 4 &&
-          text.includes("快速位置") &&
-          text.includes("占位预览") &&
-          footprint &&
+          presets &&
           changedConfig?.type === "custom:yeelight-dashboard",
-        footprint,
+        presets,
         profilePresets,
         changedConfigType: changedConfig?.type,
         changedConfigProfile: changedConfig?.profile

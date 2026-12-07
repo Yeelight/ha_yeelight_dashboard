@@ -48,4 +48,15 @@ describe("scene widget on the floorplan", () => {
     expect(chips.map((chip) => chip.textContent?.trim())).toEqual(["观影模式", "回家模式", "睡眠模式", "晚安"]);
     layer.remove();
   });
+
+  it("keeps the base placement rules that a batch style rewrite once deleted", () => {
+    const css = widgetLayerStyles.cssText.replace(/\s+/g, " ");
+    // 2026-12-06 的回归：改窄屏规则时把基础 `.fw { … }` 整段删掉了，桌面与平板上挂件全塌在画布左上角，点不了也拖不了。
+    const base = css.slice(css.indexOf(".fw {"), css.indexOf(".fw[data-placed]"));
+    expect(base).toContain("position: absolute");
+    expect(base).toContain("pointer-events: auto");
+    expect(base).toContain("visibility: hidden");
+    expect(css).toContain(".fw[data-placed] { visibility: visible; }");
+    expect(css).toContain("position: relative");
+  });
 });

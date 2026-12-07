@@ -85,8 +85,28 @@ export function doorSwingPath(
   return leaf && arc ? { leaf, arc } : null;
 }
 
-/** 户型默认墙厚（米）：建筑图里墙体是有厚度的双线，不是一条细线。 */
+/** 户型默认墙厚（米）：建筑图里墙体是有厚度的双线，不是一条细线。旧文档没有 wallThickness 字段时就是这个值。 */
 export const WALL_THICKNESS_M = 0.12;
+/** 墙厚合理区间（米）：5cm 是最薄的单板隔断，40cm 是带保温的外墙。超出区间的输入夹回去。 */
+export const WALL_THICKNESS_MIN_M = 0.05;
+export const WALL_THICKNESS_MAX_M = 0.4;
+
+/**
+ * 墙厚归一：非数字回默认，超出区间夹回去，保留到厘米。
+ * 文档解析与图层构建都走这里，两处口径一致。
+ */
+export function resolveWallThickness(value: number | null | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return WALL_THICKNESS_M;
+  return Math.round(Math.min(Math.max(value, WALL_THICKNESS_MIN_M), WALL_THICKNESS_MAX_M) * 100) / 100;
+}
+
+/**
+ * 图层墙厚：图层都经 buildFloorplanGeometry 产出，字段一定在；
+ * 兜底（null 图层 / 手搓的测试夹具）回默认墙厚，渲染层不必各自判空。
+ */
+export function layerWallThickness(layer: { wallThickness?: number | null } | null | undefined): number {
+  return resolveWallThickness(layer?.wallThickness);
+}
 
 /** 墙上的开口（门洞 / 窗洞）在平面图上的完整画法。 */
 export type WallOpeningSymbol = {
@@ -96,7 +116,7 @@ export type WallOpeningSymbol = {
   leaves: Array<[number, number, number, number]>;
   /** 开启弧线（SVG path d）。 */
   arcs: string[];
-  /** 窗框双线（与墙垂直偏移 WALL_THICKNESS_M/2）。 */
+  /** 窗框双线（与墙垂直偏移半个墙厚）。 */
   frames: Array<[number, number, number, number]>;
 };
 
@@ -435,7 +455,8 @@ function arcPath(pivot: [number, number], from: [number, number], to: [number, n
 export function windowSymbol(
   room: FloorplanRoomGeometry,
   win: FloorplanWallFixture,
-  openRatio?: number | null
+  openRatio?: number | null,
+  wallThickness: number = WALL_THICKNESS_M
 ): WallOpeningSymbol | null {
   const basis = openingBasis(room, win);
   if (!basis) return null;
@@ -445,7 +466,7 @@ export function windowSymbol(
   const cut = { x1: seg.x1, y1: seg.y1, x2: seg.x2, y2: seg.y2 };
   if (kind === "opening") return { cut, leaves: [], arcs: [], frames: [] };
 
-  const half = WALL_THICKNESS_M / 2;
+  const half = wallThickness / 2;
   const inner: [number, number] = [nx * half, ny * half];
   const outer: [number, number] = [-nx * half, -ny * half];
   const live = clampOpenRatio(openRatio);

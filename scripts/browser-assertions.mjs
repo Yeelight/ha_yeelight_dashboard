@@ -146,9 +146,16 @@ try {
         configElement?.shadowRoot?.textContent?.includes("仪表盘模式预设") &&
           configElement?.shadowRoot?.textContent?.includes("中控屏") &&
           configElement?.shadowRoot?.querySelectorAll(".profile-preset").length === 4 &&
-          configElement?.shadowRoot?.textContent?.includes("快速位置") &&
-          configElement?.shadowRoot?.textContent?.includes("占位预览") &&
-          configElement?.shadowRoot?.querySelector(".layout-footprint-track")
+          // 布局预设按新网格重做：五个整页骨架按钮各带一张迷你骨架，外加「恢复默认布局」。
+          configElement?.shadowRoot?.textContent?.includes("整页骨架") &&
+          configElement?.shadowRoot?.querySelectorAll(".layout-preset-grid > .layout-preset").length === 5 &&
+          configElement?.shadowRoot?.querySelectorAll(".layout-preset-grid > .layout-preset > .layout-skeleton").length === 5 &&
+          ["主视觉置顶", "主视觉在左", "主视觉在右", "单列通栏", "紧凑三栏"].every((text) =>
+            configElement?.shadowRoot?.textContent?.includes(text)
+          ) &&
+          [...(configElement?.shadowRoot?.querySelectorAll(".layout-inline-note > button") || [])].some(
+            (button) => button.textContent?.trim() === "恢复默认布局"
+          )
       );
       const cardBox = root?.querySelector("ha-card")?.getBoundingClientRect();
       const actionBox = root?.querySelector("button")?.getBoundingClientRect();

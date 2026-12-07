@@ -197,6 +197,23 @@ describe("internal cards", () => {
     expect(element.shadowRoot.querySelector(".card")?.className).toContain("variant-panel");
   });
 
+  it("greys out turn-off-all while every light is already off", async () => {
+    // 「关闭全部灯光」是卡上最重的按钮：全关着时点它什么也不会发生，不该像可用的主操作。
+    const states = { "light.a": entity("light.a", "off"), "light.b": entity("light.b", "off") };
+    const element = document.createElement("yeelight-dashboard-light-card") as TestDashboardCardLike;
+    element.setConfig({ type: "custom:yeelight-dashboard-light-card", entities: Object.keys(states), show_actions: true });
+    element.hass = hass(states);
+    document.body.append(element);
+    await element.updateComplete;
+    const button = element.shadowRoot.querySelector<HTMLButtonElement>(".primary-action");
+    expect(button?.disabled).toBe(true);
+
+    element.hass = hass({ "light.a": entity("light.a", "on"), "light.b": entity("light.b", "off") });
+    await element.updateComplete;
+    expect(element.shadowRoot.querySelector<HTMLButtonElement>(".primary-action")?.disabled).toBe(false);
+    element.remove();
+  });
+
   it("renders room summaries without repeating entity rows", async () => {
     const element = document.createElement("yeelight-dashboard-rooms-card") as HTMLElement & {
       setConfig: (config: Record<string, unknown>) => void;

@@ -369,6 +369,20 @@ export const dashboardCardProductStyles = css`
     color: var(--yd-warn);
   }
 
+  .security-feature.danger ha-icon {
+    color: var(--yd-danger);
+  }
+
+  .security-feature.danger em {
+    color: var(--yd-danger-text);
+    font-weight: 600;
+  }
+
+  .security-feature.warn em {
+    color: var(--yd-warn-text);
+    font-weight: 600;
+  }
+
   .presence-people {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

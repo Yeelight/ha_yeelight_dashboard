@@ -61,7 +61,10 @@ const PROFILE_DEFAULTS: Record<
     // 灯景 / 面板两档以前各自固定一个主题，和 standard / advanced 一样会跟用户个人资料里的主题脱节；
     // 四档统一跟随用户主题，Yeelight Light / Yeelight Panel 仍可在 THEME_OPTIONS 里自选。
     theme: FOLLOW_USER_THEME,
-    scope: "yeelight_only",
+    // 灯景档曾钉死 yeelight_only：分类器只认 yeelight_pro 平台和 Yeelight / Lucore 厂商文本，
+    // 网关代管的灯、第三方灯一概不算「易来」，家里明明有灯，总览和灯光页却一起空。
+    // 范围规则与 standard 档和总览空态说明（「易来设备或已分配到区域的实体」）保持同一句承诺。
+    scope: "yeelight_and_area",
     layout_mode: "sections",
     views: { areas: true, environment: false, media: false },
     preferences: { show_non_yeelight_entities: false, scene_limit: 6 }

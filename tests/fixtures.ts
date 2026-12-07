@@ -11,6 +11,8 @@ export type RegistryFixture = {
   devices?: DeviceRegistryEntry[];
   entities?: EntityRegistryEntry[];
   floors?: Array<Record<string, unknown>>;
+  /** 传 null 模拟没有登录用户信息的 hass；传非管理员对象测权限分支。 */
+  user?: HomeAssistant["user"] | null;
 };
 
 export type ServiceCall = {
@@ -29,6 +31,8 @@ export function hass(states: Record<string, HassEntity>, registry: RegistryFixtu
     areas: registry.areas || [],
     connected: true,
     locale: { language: "zh-Hans" },
+    // 默认是管理员所有者（仪表盘的编辑入口、空态上的“去设置”都只给管理员）；要测非管理员传 registry.user。
+    user: registry.user === undefined ? { id: "owner", is_admin: true, is_owner: true } : (registry.user ?? undefined),
     callService: async (domain, service, data) => {
       calls.push({ domain, service, data });
     },

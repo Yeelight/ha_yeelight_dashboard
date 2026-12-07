@@ -7,6 +7,7 @@ export const EN_EMPTY = {
   "empty.no_cameras":             "No cameras yet.",
   "empty.no_climate":             "No climate devices yet.",
   "empty.no_energy":              "No energy readings yet.",
+  "empty.no_active_devices":       "No devices are in use right now",
   "empty.no_entities":            "Nothing to show yet.",
   "empty.no_environment":         "No environment sensors yet.",
   "empty.no_images":              "Add an image URL, multiple image URLs, or camera entities.",

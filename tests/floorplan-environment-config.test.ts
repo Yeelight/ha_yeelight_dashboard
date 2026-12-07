@@ -2,12 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import {
   ENVIRONMENT_BACKDROPS,
+  ENVIRONMENT_TIME_PRESETS,
+  ENVIRONMENT_WEATHERS,
   environmentInputFor,
   formatEnvironmentClock,
   manualEnvironmentConfig,
   manualEnvironmentAtTime,
   normalizeEnvironmentConfig,
   readEnvironmentInput,
+  sunArcAt,
   sunPositionAt
 } from "../src/domain/floorplan/environment-config";
 import { environmentDraftFromPreset, environmentSignature, resolveEnvironment } from "../src/features/floorplan/components/environment-light";
@@ -238,6 +241,97 @@ describe("sunPositionAt", () => {
   });
 });
 
+
+describe("the extended weather values", () => {
+  it("keeps every scene weather kind and drops unknown strings to sunny", () => {
+    expect(ENVIRONMENT_WEATHERS).toEqual(["sunny", "cloudy", "overcast", "drizzle", "rainy", "heavy-rain", "snowy", "fog", "clear-night"]);
+    for (const weather of ENVIRONMENT_WEATHERS) {
+      expect(normalizeEnvironmentConfig({ mode: "manual", weather }).weather).toBe(weather);
+    }
+    // 旧配置里的四种取值原样可用；没见过的字符串回晴天而不是抛错
+    expect(normalizeEnvironmentConfig({ mode: "manual", weather: "stormy" }).weather).toBe("sunny");
+    expect(normalizeEnvironmentConfig({ mode: "manual", weather: "" }).weather).toBe("sunny");
+  });
+
+  it("round-trips every manual value through the HA weather classification", () => {
+    // 手动配置里的 cloudy 是「多云」、HA 的 cloudy 是「阴」：合成的输入必须归回同一档，老配置的观感不变
+    const expected: Record<string, string> = {
+      sunny: "clear",
+      cloudy: "cloudy",
+      overcast: "overcast",
+      drizzle: "drizzle",
+      rainy: "rain",
+      "heavy-rain": "heavy-rain",
+      snowy: "snow",
+      fog: "fog",
+      "clear-night": "clear"
+    };
+    for (const [weather, kind] of Object.entries(expected)) {
+      const preset = resolveEnvironment(environmentInputFor(normalizeEnvironmentConfig({ mode: "manual", weather }), undefined));
+      expect(preset.weather, weather).toBe(kind);
+    }
+  });
+
+  it("flows through the dashboard config and the card like the legacy values", () => {
+    const stored = normalizeConfig({ floorplan_environment: { mode: "manual", localHour: 11, weather: "heavy-rain", backdrop: "dusk" } }).floorplan_environment;
+    expect(stored).toMatchObject({ mode: "manual", localHour: 11, weather: "heavy-rain", backdrop: "dusk" });
+    expect(buildFloorplanGeometryCard([], stored).environment).toMatchObject({ weather: "heavy-rain", backdrop: "dusk" });
+    const input = environmentInputFor(stored, hass);
+    // 合成的输入用 HA 的状态名（大雨 = pouring），再由 classifyWeather 归回大雨
+    expect(input?.weatherState).toBe("pouring");
+    expect(resolveEnvironment(input).weather).toBe("heavy-rain");
+  });
+});
+
+describe("ENVIRONMENT_TIME_PRESETS", () => {
+  it("lists the seven short-cut times of day in clock order", () => {
+    expect(ENVIRONMENT_TIME_PRESETS.map((preset) => preset.id)).toEqual(["dawn", "morning", "noon", "afternoon", "dusk", "evening", "late_night"]);
+    const hours = ENVIRONMENT_TIME_PRESETS.map((preset) => preset.localHour);
+    expect(hours).toEqual([...hours].sort((a, b) => a - b));
+    // 都落在滑杆的半点步进上
+    for (const hour of hours) expect(hour * 2).toBeCloseTo(Math.round(hour * 2), 5);
+  });
+
+  it("puts the sun on the arc for each short-cut: low at dawn and dusk, high at noon, below the horizon after dusk", () => {
+    const hourOf = (id: string): number => {
+      const preset = ENVIRONMENT_TIME_PRESETS.find((candidate) => candidate.id === id);
+      if (!preset) throw new Error(`unknown time preset ${id}`);
+      return preset.localHour;
+    };
+    const at = (id: string) => manualEnvironmentAtTime(manualEnvironmentConfig(), hourOf(id));
+    const height = (id: string) => sunArcAt(hourOf(id));
+    expect(height("dawn")).toBeGreaterThan(2);
+    expect(height("dawn")).toBeLessThan(14);
+    expect(height("dusk")).toBeGreaterThan(2);
+    expect(height("dusk")).toBeLessThan(14);
+    expect(height("noon")).toBe(65);
+    expect(height("morning")).toBeGreaterThan(height("dawn"));
+    expect(height("afternoon")).toBeGreaterThan(height("dusk"));
+    expect(height("evening")).toBeLessThan(0);
+    expect(height("late_night")).toBeLessThan(-40);
+    // 预设与拖滑杆同路：高度 / 方位滑杆回到该时刻的轨迹取整值
+    expect(at("dusk")).toMatchObject({ localHour: 17.5, sunElevationDeg: sunPositionAt(17.5).elevationDeg, sunAzimuthDeg: sunPositionAt(17.5).azimuthDeg });
+  });
+});
+
+describe("sunArcAt", () => {
+  it("is the continuous version of sunPositionAt: zero at 6 and 18, peak at noon, negative at night", () => {
+    expect(sunArcAt(6)).toBeCloseTo(0, 5);
+    expect(sunArcAt(18)).toBeCloseTo(0, 5);
+    expect(sunArcAt(12)).toBeCloseTo(65, 5);
+    expect(sunArcAt(24)).toBeCloseTo(-65, 5);
+    expect(sunArcAt(0)).toBeCloseTo(-65, 5);
+    expect(sunArcAt(23)).toBeLessThan(0);
+    // 与取整版相差不到 0.5°
+    for (const hour of [6.5, 9, 12, 14.5, 17.5]) expect(Math.abs(sunArcAt(hour) - sunPositionAt(hour).elevationDeg)).toBeLessThan(0.5);
+    // 单调：上午升、下午降
+    expect(sunArcAt(9)).toBeGreaterThan(sunArcAt(8));
+    expect(sunArcAt(15)).toBeGreaterThan(sunArcAt(16));
+    // 脏时间按正午处理，不产生 NaN
+    expect(sunArcAt(Number.NaN)).toBeCloseTo(65, 5);
+    expect(Number.isFinite(sunArcAt(12.5))).toBe(true);
+  });
+});
 
 describe("formatEnvironmentClock", () => {
   it("renders hours with fractions as a wall-clock time", () => {

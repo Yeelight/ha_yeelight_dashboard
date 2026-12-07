@@ -37,18 +37,19 @@ export function renderAirBoard(host: ComfortRenderHost, summary: DashboardCardSu
   if (!entities.length) return empty(host, "empty.no_air");
   const primary = entities[0];
   const action = showActions ? actionFor(primary) : "";
+  const gauge = primaryValue(host.hass, primary);
   return html`
     <div class=${`comfort-board air-board subtype-${subtype || "fan"}`}>
       <div class="comfort-feature air-feature">
         <button class="comfort-main" type="button" @click=${() => fireMoreInfo(host, primary.entityId)}>
           <span class="comfort-gauge">
             <ha-icon .icon=${primary.icon}></ha-icon>
-            <strong>${primaryValue(host.hass, primary)}</strong>
+            <strong>${gauge}</strong>
           </span>
           <span class="comfort-copy">
             <small>${localize(host.hass, subtype === "humidifier" ? "label.humidity_focus" : "label.air_focus")}</small>
             <strong>${primary.name}</strong>
-            <span>${entityStateText(host.hass, primary) || entityReadingText(host.hass, primary)}</span>
+            <span>${airDetail(host.hass, primary, gauge)}</span>
           </span>
         </button>
         ${action
@@ -84,6 +85,14 @@ export function renderWaterBoard(host: ComfortRenderHost, summary: DashboardCard
   `;
 }
 
+/** 空气重点的第二行：风扇这类没有读数的设备，状态词已经在左侧圆标里写过，这里不再重复一遍「关闭」。 */
+function airDetail(hass: HomeAssistant | undefined, entity: NormalizedEntity, gauge: string): string {
+  const reading = entityReadingText(hass, entity);
+  if (reading && reading !== gauge) return reading;
+  const state = entityStateText(hass, entity);
+  return state === gauge ? "" : state;
+}
+
 function renderComfortReading(host: ComfortRenderHost, entity: NormalizedEntity): TemplateResult {
   return html`
     <button class=${`comfort-reading ${entity.available ? "" : "muted"}`} type="button" @click=${() => fireMoreInfo(host, entity.entityId)}>
@@ -96,7 +105,11 @@ function renderComfortReading(host: ComfortRenderHost, entity: NormalizedEntity)
 
 function climateEntities(entities: NormalizedEntity[], subtype: string | undefined): NormalizedEntity[] {
   if (subtype === "single") return pickByDomain(entities, ["climate"]);
-  return [...preferMeaningfulEntities(pickByDomain(entities, ["climate", "weather"])), ...preferMeaningfulEntities(entities.filter(isClimateReading))];
+  const thermostats = preferMeaningfulEntities(pickByDomain(entities, ["climate"]));
+  const readings = preferMeaningfulEntities(entities.filter(isClimateReading));
+  // 室外天气不是温控设备，不和温控器混排；只有家里一个温控器都没有时才拿它兜底。
+  const weather = thermostats.length ? [] : preferMeaningfulEntities(pickByDomain(entities, ["weather"]));
+  return [...thermostats, ...weather, ...readings];
 }
 
 function airEntities(entities: NormalizedEntity[], subtype: string | undefined): NormalizedEntity[] {
@@ -108,16 +121,25 @@ function waterEntities(entities: NormalizedEntity[]): NormalizedEntity[] {
   return entities.filter((entity) => entity.domain === "sensor" || entity.domain === "binary_sensor");
 }
 
-function renderValue(value: unknown, unit: unknown): string {
-  if (typeof value === "number" || typeof value === "string") return `${value}${unitText(unit)}`;
+function renderValue(value: unknown, unit: unknown, fallbackUnit = ""): string {
+  if (typeof value === "number" || typeof value === "string") return `${value}${unitText(unit) || fallbackUnit}`;
   return "";
 }
 
+/** HA 的温度单位在 hass.config.unit_system 里；实体自己没带单位属性时用它兜底，卡上每个温度读数都带单位。 */
+function temperatureUnit(hass: HomeAssistant | undefined): string {
+  return unitText(hass?.config?.unit_system?.temperature);
+}
+
+function temperatureValue(hass: HomeAssistant | undefined, value: unknown, unit: unknown): string {
+  return renderValue(value, unit, temperatureUnit(hass));
+}
+
 function primaryValue(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
-  const temperature = renderValue(entity.attributes.current_temperature, entity.attributes.temperature_unit || entity.attributes.unit_of_measurement);
+  const temperature = temperatureValue(hass, entity.attributes.current_temperature, entity.attributes.temperature_unit || entity.attributes.unit_of_measurement);
   if (temperature) return temperature;
   if (entity.domain === "weather" && typeof entity.attributes.temperature !== "undefined") {
-    return renderValue(entity.attributes.temperature, entity.attributes.temperature_unit || entity.attributes.unit_of_measurement);
+    return temperatureValue(hass, entity.attributes.temperature, entity.attributes.temperature_unit || entity.attributes.unit_of_measurement);
   }
   return entity.domain === "sensor" ? sensorValue(hass, entity) : entityStateText(hass, entity);
 }
@@ -125,7 +147,7 @@ function primaryValue(hass: HomeAssistant | undefined, entity: NormalizedEntity)
 /** 温控副标题：「目标温度 24°C · 制热中 · 节能」——当前动作与预设模式有译文才显示（词表由 HA 提供）。 */
 function climateDetail(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
   const parts: string[] = [];
-  const target = renderValue(entity.attributes.temperature, entity.attributes.temperature_unit || entity.attributes.unit_of_measurement);
+  const target = temperatureValue(hass, entity.attributes.temperature, entity.attributes.temperature_unit || entity.attributes.unit_of_measurement);
   if (target) parts.push(`${localize(hass, "label.target_temperature")} ${target}`);
   const action = domainStateText(hass, "climate", "hvac_action", entity.attributes.hvac_action);
   if (action && action !== localize(hass, "state.idle") && action !== localize(hass, "state.off")) parts.push(action);
@@ -140,8 +162,10 @@ function waterDetail(hass: HomeAssistant | undefined, entity: NormalizedEntity):
 }
 
 function sensorValue(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
-  const unit = unitText(entity.attributes.unit_of_measurement);
   if (entity.state === "unknown" || entity.state === "unavailable") return entityStateText(hass, entity);
+  // 温湿度传感器偶尔不带单位属性：按设备类别补上系统温度单位 / %，读数不会光秃秃地只剩数字。
+  const deviceClass = String(entity.attributes.device_class || "");
+  const unit = unitText(entity.attributes.unit_of_measurement) || (deviceClass === "temperature" ? temperatureUnit(hass) : deviceClass === "humidity" ? "%" : "");
   return unit ? `${entity.state}${unit}` : entityStateText(hass, entity);
 }
 

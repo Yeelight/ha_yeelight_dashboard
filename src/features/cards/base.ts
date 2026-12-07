@@ -21,7 +21,7 @@ import { renderEnergyBoard, renderInfrastructureBoard, renderPowerBoard } from "
 import { renderCameraBoard, renderCameraWallBoard, renderMediaBoard, renderPresenceBoard, renderSecurityBoard } from "./boards/media";
 import { renderHealthBoard } from "./boards/health";
 import { renderLightsBoard } from "./boards/lights";
-import { renderDevicesBoard, renderEnvironmentBoard, renderRoutinesBoard } from "./boards/product";
+import { DEVICE_LIST_PAGE, renderDevicesBoard, renderEnvironmentBoard, renderRoutinesBoard } from "./boards/product";
 import { renderEntityTile, type EntityTileOptions } from "./boards/entity-tile";
 import { renderImageBoard, renderNoteBoard, renderPanelActionsBoard } from "./boards/utility";
 import type {
@@ -59,7 +59,16 @@ export class YeelightDashboardBaseCard extends LitElement {
 
   setConfig(config: Partial<NormalizedDashboardCardConfig>): void {
     this.config = normalizeDashboardCardConfig(config);
+    this.revealedPages = 0;
   }
+
+  /** 「设备列表」卡「查看其余 N 条」点过的次数：每点一次多显示一页（DEVICE_LIST_PAGE 行）。 */
+  private revealedPages = 0;
+
+  private revealMoreRows = (): void => {
+    this.revealedPages += 1;
+    this.requestUpdate();
+  };
 
   set hass(value: HomeAssistant | undefined) {
     this._hass = value;
@@ -111,7 +120,8 @@ export class YeelightDashboardBaseCard extends LitElement {
     return html`
       <ha-card>
         <div class=${`card ${this.kind} density-${this.config.density} variant-${this.config.variant}${subtypeClass}${heightClass}`} aria-label=${title}>
-          ${this.renderHeader(title, summary.lights.length > 0)} ${this.renderMetrics(summary, areas)}
+          <!-- 「关闭全部灯光」是卡上最重的按钮：一盏灯都没开着时点了什么也不会发生，按灰掉处理。 -->
+          ${this.renderHeader(title, summary.activeLights.length > 0)} ${this.renderMetrics(summary, areas)}
           <!-- 正文统一包一层：小标题和列表是同一个栅格项，不会被卡片栅格拆到两行去拉伸；
                固定行数时超出正文也只在这一层内滚动。 -->
           <div class="card-body">${this.renderBody(summary, areas)}</div>
@@ -122,7 +132,7 @@ export class YeelightDashboardBaseCard extends LitElement {
   }
 
   /** 一盏灯都没有时「关闭全部灯光」不可点：亮着一个按不动的按钮只会让人困惑。 */
-  private renderHeader(title: string, lightsAvailable: boolean): TemplateResult {
+  private renderHeader(title: string, lightsOn: boolean): TemplateResult {
     return html`
       <header class="header">
         <div class="title-row">
@@ -135,7 +145,7 @@ export class YeelightDashboardBaseCard extends LitElement {
         <!-- 「关闭全部灯光」只放在灯光卡：hero 与灯光卡同屏各出一个、点下去范围还不一样（hero 传的是全部实体），
              用户没法预判两者是否等价。hero 的职责是一眼看清，操作归灯光区。 -->
         ${this.config.show_actions && this.kind === "light"
-          ? html`<button class="primary-action" ?disabled=${!lightsAvailable} @click=${this.turnOffAllLights}>${localize(this.hass, "action.turn_off_all")}</button>`
+          ? html`<button class="primary-action" ?disabled=${!lightsOn} @click=${this.turnOffAllLights}>${localize(this.hass, "action.turn_off_all")}</button>`
           : nothing}
       </header>
     `;
@@ -176,7 +186,9 @@ export class YeelightDashboardBaseCard extends LitElement {
     if (this.kind === "light") return this.renderLights(summary, areas);
     if (this.kind === "rooms") return this.renderRooms(areas);
     if (this.kind === "room") return this.renderRoom(summary, areas[0]);
-    if (this.kind === "devices") return renderDevicesBoard(this, summary, areas, this.limit(5), this.config.show_actions, (area) => this.renderAreaPill(area), this.config.subtype);
+    if (this.kind === "devices") {
+      return renderDevicesBoard(this, summary, areas, this.limit(5) + this.revealedPages * DEVICE_LIST_PAGE, this.config.show_actions, (area) => this.renderAreaPill(area), this.config.subtype, this.revealMoreRows);
+    }
     if (this.kind === "routines") return renderRoutinesBoard(this, summary, this.limit(6), this.config.show_actions, (entity) => this.renderActionTile(entity), this.config.subtype, this.config.zones);
     if (this.kind === "environment") return renderEnvironmentBoard(this, summary, this.limit(6), this.config.subtype);
     if (this.kind === "media") return renderMediaBoard(this, summary, this.config.subtype, this.limit(5));

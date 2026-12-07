@@ -57,7 +57,9 @@ describe("native dashboard recipes", () => {
     expect(typesFor(standard, "lighting")).toEqual(["custom:yeelight-dashboard-light-card", "custom:yeelight-dashboard-rooms-card"]);
     expect(typesFor(advanced, "lighting")).toEqual(["custom:yeelight-dashboard-light-card", "custom:yeelight-dashboard-rooms-card"]);
     const standardLightingSections = standard.views.find((view) => view.path === "lighting")!.sections!;
-    expect(standardLightingSections.map((section) => section.title)).toEqual(["灯光", "按房间看灯光"]);
+    // 每列只有一张卡、卡自己的标题就是原来的分区名：列标题不再压着卡标题重复一遍。
+    expect(standardLightingSections.map((section) => section.title)).toEqual([undefined, undefined]);
+    expect(standardLightingSections.map((section) => section.cards?.[0]?.title)).toEqual(["灯光", "按房间看灯光"]);
     expect(standardLightingSections[0].cards).toHaveLength(1);
     expect(standardLightingSections[1].cards).toHaveLength(1);
     for (const path of ["areas", "health"]) {

@@ -4,7 +4,7 @@ import type { CanvasLayoutOverride } from "../../../shared/layout/types";
 import { resolveRecipeSections, type RecipeTarget } from "../../../recipes/index";
 import { EN } from "../../../shared/i18n/en";
 import { localize, type TranslationKey } from "../../../shared/i18n/index";
-import type { LovelaceCardConfig, LovelaceSectionConfig, LovelaceViewConfig } from "../../../types";
+import type { HomeAssistant, LovelaceCardConfig, LovelaceSectionConfig, LovelaceViewConfig } from "../../../types";
 import { CANVAS_VIEW_TAG } from "./canvas-view";
 import { BALANCED_COLUMNS, balanceSections, dedupeSectionCards } from "./balance-sections";
 import { FOLLOW_USER_THEME } from "../config";
@@ -101,13 +101,21 @@ function balancedView(target: RecipeTarget, sections: LovelaceSectionConfig[]): 
   return balanceSections(sections, { consolidate: target !== "lighting" });
 }
 
+/**
+ * 设置面板只对管理员开放（HA 把 /config 注册为 require_admin），非管理员点进去只会看到“找不到页面”。
+ * 所以空态卡上的“去添加/去创建”只给管理员；非管理员保留说明文字，知道为什么空。
+ */
+function canReachConfig(hass: HomeAssistant | undefined): boolean {
+  return hass?.user?.is_admin === true;
+}
+
 /** 视图一张卡都没有：一张空态卡讲清楚“为什么空、下一步去哪”，取代原来的 markdown 占位行。 */
 function emptyViewCards(context: DashboardContext, target: RecipeTarget): LovelaceCardConfig[] {
   const meta = VIEW_META[target];
   const titleKey = `empty.view.${target}.title` as TranslationKey;
   const hasCopy = titleKey in EN;
   const textKey = (hasCopy ? `empty.view.${target}.text` : "empty.no_entities") as TranslationKey;
-  const action = EMPTY_VIEW_ACTIONS[target];
+  const action = canReachConfig(context.hass) ? EMPTY_VIEW_ACTIONS[target] : undefined;
   return [
     emptyStateCard(
       {
@@ -132,23 +140,29 @@ function overviewEmptySection(context: DashboardContext): LovelaceSectionConfig 
   const text = setup
     ? `${localize(context.hass, "setup.intro")}\n\n${localize(context.hass, "setup.why_empty")} ${localize(context.hass, "setup.why_empty_detail")}`
     : localize(context.hass, "empty.view.overview.text");
+  const admin = canReachConfig(context.hass);
   return {
     type: "grid",
     title: localize(context.hass, setup ? "setup.section_title" : VIEW_META.overview.titleKey),
     cards: [
       // 向导卡是悬浮层，必须挂在已有的 section 里；放在最前，保证它仍是总览的第一张卡。
-      ...(setup ? [buildOnboardingCard()] : []),
+      // 向导的每一步都是设置页里的操作，非管理员看不到它。
+      ...(setup && admin ? [buildOnboardingCard()] : []),
       emptyStateCard(
         {
           icon: setup ? "mdi:robot-happy-outline" : VIEW_META.overview.icon,
           title,
           text,
-          action_label: localize(context.hass, "setup.gateway"),
-          action_path: "/config/integrations/dashboard",
-          links: [
-            { label: localize(context.hass, "setup.areas"), path: "/config/areas" },
-            { label: localize(context.hass, "setup.discovered"), path: "/config/devices" }
-          ]
+          ...(admin
+            ? {
+                action_label: localize(context.hass, "setup.gateway"),
+                action_path: "/config/integrations/dashboard",
+                links: [
+                  { label: localize(context.hass, "setup.areas"), path: "/config/areas" },
+                  { label: localize(context.hass, "setup.discovered"), path: "/config/devices" }
+                ]
+              }
+            : {})
         },
         setup ? "overview.setup" : "overview.empty"
       )

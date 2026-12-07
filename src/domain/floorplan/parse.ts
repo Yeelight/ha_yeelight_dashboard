@@ -20,6 +20,7 @@ import type {
   FloorplanLabelKind,
   FloorplanPoint
 } from "./types";
+import { resolveWallThickness, WALL_THICKNESS_M } from "./geometry";
 
 /**
  * 户型文档的宽松解析：结构错误整体拒绝（返回 doc=null），
@@ -308,6 +309,8 @@ export function parseFloorplanDocument(raw: unknown): FloorplanDocParseResult {
   const labelMode =
     source.labelMode === "name" || source.labelMode === "hidden" ? source.labelMode : null;
   const labels = parseLabels(source.labels);
+  // 墙厚：缺字段 / 非数字 = 默认；超出区间夹回去、保留到厘米。等于默认值不落键，文档里只留改过的
+  const wallThickness = asFinite(source.wallThickness) ? resolveWallThickness(source.wallThickness) : WALL_THICKNESS_M;
   return {
     doc: {
       version: 1,
@@ -315,6 +318,7 @@ export function parseFloorplanDocument(raw: unknown): FloorplanDocParseResult {
       ...(labelScale !== null && labelScale !== 1 ? { labelScale } : {}),
       ...(labelMode ? { labelMode } : {}),
       ...(labels !== null ? { labels } : {}),
+      ...(wallThickness !== WALL_THICKNESS_M ? { wallThickness } : {}),
       floors
     },
     warnings

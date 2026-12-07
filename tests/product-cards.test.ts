@@ -33,7 +33,51 @@ describe("product dashboard cards", () => {
     expect(devices.shadowRoot.querySelector(".area-strip")).not.toBeNull();
     expect(devices.shadowRoot.querySelector(".device-feature")).toBeNull();
     expect(devices.shadowRoot.querySelectorAll(".device-lane")).toHaveLength(0);
-    expect(devices.shadowRoot.querySelectorAll(".device-row")).toHaveLength(2);
+    // 总览档只列正在使用的设备（亮着的 Living Light）加一行总数；关着的 Plug 归「设备列表」卡，两张卡不再铺同一批设备。
+    expect(devices.shadowRoot.textContent).toContain("1 个设备正在使用");
+    expect([...devices.shadowRoot.querySelectorAll(".device-row strong")].map((node) => node.textContent)).toEqual(["Living Light"]);
+    devices.remove();
+
+    const idle = document.createElement("yeelight-dashboard-devices-card") as TestDashboardCard;
+    idle.setConfig({
+      type: "custom:yeelight-dashboard-devices-card",
+      entities: ["switch.plug"],
+      area_summaries: [{ areaId: "living", name: "客厅", entityCount: 1, lightCount: 0, activeLightCount: 0, routineCount: 0, issueCount: 0 }]
+    });
+    idle.hass = hass(states);
+    document.body.append(idle);
+    await idle.updateComplete;
+    // 在用的比一屏多（limit 3 时给 3 行）：其余也收进「查看其余 N 条」，和「设备列表」卡一个机制。
+    const busy = document.createElement("yeelight-dashboard-devices-card") as TestDashboardCard;
+    busy.setConfig({ type: "custom:yeelight-dashboard-devices-card", item_limit: 2, entities: ["light.living", "switch.plug", "fan.ceiling"], area_summaries: [] });
+    busy.hass = hass({ ...states, "switch.plug": entity("switch.plug", "on"), "fan.ceiling": entity("fan.ceiling", "on") });
+    document.body.append(busy);
+    await busy.updateComplete;
+    expect(busy.shadowRoot.textContent).toContain("3 个设备正在使用");
+    expect(busy.shadowRoot.querySelectorAll(".device-row")).toHaveLength(2);
+    expect(busy.shadowRoot.textContent).toContain("查看其余 1 条");
+    busy.remove();
+    // 一台在用的都没有：给一句明确的「现在没有在用」，不是一张只剩房间条的空卡。
+    expect(idle.shadowRoot.querySelector(".devices-clear")?.textContent).toContain("现在没有正在使用的设备");
+    expect(idle.shadowRoot.querySelectorAll(".device-row")).toHaveLength(0);
+    idle.remove();
+
+    const list = document.createElement("yeelight-dashboard-devices-card") as TestDashboardCard;
+    list.setConfig({ type: "custom:yeelight-dashboard-devices-card", subtype: "list", entities: ["light.living", "switch.plug", "scene.movie", "weather.home", "sensor.temperature"], item_limit: 3 });
+    list.hass = hass(states);
+    document.body.append(list);
+    await list.updateComplete;
+    // 列表卡「全部设备逐条列出」：先给 item_limit 行，其余收进「查看其余 N 条」，点一次多显示一页。
+    expect(list.shadowRoot.querySelectorAll(".device-row")).toHaveLength(3);
+    // 房间条和上一张「设备」卡一模一样，列表卡不再重复一遍。
+    expect(list.shadowRoot.querySelector(".area-strip")).toBeNull();
+    // 例程（场景）不算设备，被排除在外：一共 4 台，先列 3 台，其余 1 台收进展开器。
+    expect(list.shadowRoot.textContent).toContain("查看其余 1 条");
+    list.shadowRoot.querySelector<HTMLButtonElement>(".list-more button")!.click();
+    await list.updateComplete;
+    expect(list.shadowRoot.querySelectorAll(".device-row")).toHaveLength(4);
+    expect(list.shadowRoot.querySelector(".list-more")).toBeNull();
+    list.remove();
 
     const universal = document.createElement("yeelight-dashboard-devices-card") as TestDashboardCard;
     universal.setConfig({
@@ -46,8 +90,11 @@ describe("product dashboard cards", () => {
     document.body.append(universal);
     await universal.updateComplete;
     expect(universal.shadowRoot.textContent).toContain("设备重点");
-    expect(universal.shadowRoot.querySelector(".device-feature")).not.toBeNull();
-    expect(universal.shadowRoot.querySelectorAll(".device-lane")).toHaveLength(3);
+    // 重点块给正在用的那台（亮着的 Living Light），它不再在下面的行里重复一遍；
+    // 「活跃 / 关注 / 可控」泳道和头部指标是同一组数字（而且原来按截断后的 5 台数数），不再报第二遍。
+    expect(universal.shadowRoot.querySelector(".device-feature strong")?.textContent).toBe("Living Light");
+    expect(universal.shadowRoot.querySelectorAll(".device-lane")).toHaveLength(0);
+    expect([...universal.shadowRoot.querySelectorAll(".device-row strong")].map((node) => node.textContent)).toEqual(["Plug"]);
     universal.remove();
 
     const routines = document.createElement("yeelight-dashboard-routines-card") as TestDashboardCard;
@@ -328,6 +375,8 @@ describe("product dashboard cards", () => {
       "camera.yard": entity("camera.yard", "idle", { friendly_name: "Yard Camera" }),
       "alarm_control_panel.home": entity("alarm_control_panel.home", "armed_home", { friendly_name: "Home Alarm" }),
       "lock.front": entity("lock.front", "locked", { friendly_name: "Front Door" }),
+      "lock.back": entity("lock.back", "unlocked", { friendly_name: "Back Door" }),
+      "lock.garage": entity("lock.garage", "unlocked", { friendly_name: "Garage Door" }),
       "person.alice": entity("person.alice", "home", { friendly_name: "Alice" }),
       "binary_sensor.motion": entity("binary_sensor.motion", "on", { friendly_name: "Hall Motion", device_class: "motion" })
     };
@@ -363,15 +412,50 @@ describe("product dashboard cards", () => {
     expect(wall.shadowRoot.querySelectorAll(".camera-thumb")).toHaveLength(2);
     expect(wall.shadowRoot.querySelectorAll(".camera-thumb-frame img")).toHaveLength(2);
 
-    const security = document.createElement("yeelight-dashboard-security-card") as TestDashboardCard;
-    security.setConfig({ type: "custom:yeelight-dashboard-security-card", subtype: "lock", entities: ["alarm_control_panel.home", "lock.front"] });
+    let security = document.createElement("yeelight-dashboard-security-card") as TestDashboardCard;
+    security.setConfig({ type: "custom:yeelight-dashboard-security-card", subtype: "lock", entities: ["alarm_control_panel.home", "lock.front", "lock.back", "lock.garage"] });
     security.hass = hass(states);
     document.body.append(security);
     await security.updateComplete;
     expect(security.shadowRoot.textContent).toContain("安防");
     expect(security.shadowRoot.textContent).toContain("Front Door");
-    expect(security.shadowRoot.querySelector(".security-feature")).not.toBeNull();
-    expect(security.shadowRoot.querySelectorAll(".security-groups span")).toHaveLength(3);
+    // 重点块给最需要留意的那台（未锁的 Back Door）并带警示色；已锁的 Front Door 是普通行。
+    // 报警 / 门锁 / 传感器的小计已经在头部指标里，正文不再铺一排同样的数字。
+    expect(security.shadowRoot.querySelector(".security-feature")?.className).toContain("warn");
+    expect(security.shadowRoot.querySelector(".security-feature strong")?.textContent).toBe("Back Door");
+    expect(security.shadowRoot.querySelector(".security-groups")).toBeNull();
+    security.remove();
+
+    const energy = document.createElement("yeelight-dashboard-energy-card") as TestDashboardCard;
+    energy.setConfig({
+      type: "custom:yeelight-dashboard-energy-card",
+      entities: ["sensor.co", "sensor.total_energy", "sensor.plug_power"]
+    });
+    energy.hass = hass({
+      ...states,
+      "sensor.co": entity("sensor.co", "54", { friendly_name: "Carbon monoxide", device_class: "carbon_monoxide", unit_of_measurement: "ppm" }),
+      "sensor.total_energy": entity("sensor.total_energy", "519", { friendly_name: "Total energy", device_class: "energy", unit_of_measurement: "kWh" }),
+      "sensor.plug_power": entity("sensor.plug_power", "100", { friendly_name: "Power consumption", device_class: "power", unit_of_measurement: "W" })
+    });
+    document.body.append(energy);
+    await energy.updateComplete;
+    // 能源汇总的头条给真正的用电读数，不再把混进卡里的一氧化碳传感器顶在最上面；其余读数保持原顺序。
+    expect(energy.shadowRoot.querySelector(".energy-feature strong")?.textContent).toBe("Total energy");
+    expect([...energy.shadowRoot.querySelectorAll(".ops-reading span")].map((node) => node.textContent)).toEqual(["Carbon monoxide", "Power consumption"]);
+    expect([...energy.shadowRoot.querySelectorAll(".ops-reading strong")].map((node) => node.textContent)).toEqual(["54ppm", "100W"]);
+    energy.remove();
+
+    security = document.createElement("yeelight-dashboard-security-card") as TestDashboardCard;
+    security.setConfig({ type: "custom:yeelight-dashboard-security-card", subtype: "lock", entities: ["alarm_control_panel.home", "lock.front", "lock.back", "lock.garage"] });
+    security.hass = hass(states);
+    document.body.append(security);
+    await security.updateComplete;
+    // 另一扇未锁的门排在已锁的前面，同样带警示色。
+    const [garageRow, frontRow] = Array.from(security.shadowRoot.querySelectorAll(".entity-row"));
+    expect(garageRow.className).toContain("attention warn");
+    expect(garageRow.querySelector(".tile-state")?.textContent).toBe("未锁定");
+    expect(frontRow.className).not.toContain("attention");
+    expect(frontRow.querySelector(".tile-state")?.textContent).toBe("已锁定");
 
     const presence = document.createElement("yeelight-dashboard-presence-card") as TestDashboardCard;
     presence.setConfig({ type: "custom:yeelight-dashboard-presence-card", entities: ["person.alice", "binary_sensor.motion"] });
@@ -388,6 +472,9 @@ describe("product dashboard cards", () => {
     const calls: Array<{ domain: string; service: string; data?: Record<string, unknown> }> = [];
     const states = {
       "climate.living": entity("climate.living", "cool", { friendly_name: "Living AC", current_temperature: 25, temperature: 24, temperature_unit: "°C" }),
+      // 不带 temperature_unit 的温控器：单位要从 hass.config.unit_system 兜底。
+      "climate.bare": entity("climate.bare", "heat", { friendly_name: "Bare Thermostat", current_temperature: 21.5, temperature: 22 }),
+      "weather.outside": entity("weather.outside", "sunny", { friendly_name: "Outside Weather", temperature: -5 }),
       "sensor.humidity": entity("sensor.humidity", "48", { friendly_name: "Humidity", device_class: "humidity", unit_of_measurement: "%" }),
       "fan.ceiling": entity("fan.ceiling", "on", { friendly_name: "Ceiling Fan" }),
       "humidifier.room": entity("humidifier.room", "off", { friendly_name: "Humidifier" }),
@@ -397,14 +484,20 @@ describe("product dashboard cards", () => {
     };
 
     const climate = document.createElement("yeelight-dashboard-climate-card") as TestDashboardCard;
-    climate.setConfig({ type: "custom:yeelight-dashboard-climate-card", entities: ["climate.living", "sensor.humidity"] });
-    climate.hass = hass(states);
+    climate.setConfig({ type: "custom:yeelight-dashboard-climate-card", entities: ["climate.living", "climate.bare", "weather.outside", "sensor.humidity"] });
+    // HA 的温度单位挂在 hass.config.unit_system 上：温控器自己没带 temperature_unit 时拿它兜底。
+    climate.hass = { ...hass(states), config: { unit_system: { temperature: "°C" } } };
     document.body.append(climate);
     await climate.updateComplete;
     expect(climate.shadowRoot.textContent).toContain("温控");
     expect(climate.shadowRoot.textContent).toContain("Living AC");
     expect(climate.shadowRoot.textContent).toContain("目标 24°C");
     expect(climate.shadowRoot.querySelector(".climate-feature")).not.toBeNull();
+    // 读数单位统一：不带单位属性的温控器也写成「21.5°C」「目标 22°C」，不会一行有单位一行没有。
+    const bare = climate.shadowRoot.querySelector(".comfort-reading.domain-climate") ?? [...climate.shadowRoot.querySelectorAll(".comfort-reading")].find((node) => node.textContent?.includes("Bare Thermostat"));
+    expect(bare?.querySelector("strong")?.textContent).toBe("21.5°C");
+    // 室外天气不是温控设备：家里有温控器时不再混进温控列表。
+    expect(climate.shadowRoot.textContent).not.toContain("Outside Weather");
 
     const air = document.createElement("yeelight-dashboard-air-card") as TestDashboardCard;
     air.setConfig({ type: "custom:yeelight-dashboard-air-card", subtype: "fan", entities: ["fan.ceiling", "humidifier.room", "sensor.air_quality"] });
@@ -414,8 +507,14 @@ describe("product dashboard cards", () => {
     expect(air.shadowRoot.textContent).toContain("空气");
     expect(air.shadowRoot.textContent).toContain("Ceiling Fan");
     expect(air.shadowRoot.querySelector(".comfort-action")).not.toBeNull();
+    // 风扇没有读数时状态词只出现一次（原来圆标里写「开启」/「关闭」，第二行又原样再写一遍）。
+    expect(air.shadowRoot.querySelector(".air-feature")?.textContent?.match(/开启/g)).toHaveLength(1);
     air.shadowRoot.querySelector<HTMLButtonElement>(".comfort-action")!.click();
     expect(calls).toEqual([{ domain: "fan", service: "turn_off", data: { entity_id: "fan.ceiling" } }]);
+    states["fan.ceiling"].state = "off";
+    air.hass = hass(states, {}, calls);
+    await air.updateComplete;
+    expect(air.shadowRoot.querySelector(".air-feature")?.textContent?.match(/关闭/g)).toHaveLength(1);
 
     const humidifier = document.createElement("yeelight-dashboard-air-card") as TestDashboardCard;
     humidifier.setConfig({ type: "custom:yeelight-dashboard-air-card", subtype: "humidifier", entities: ["humidifier.room", "sensor.humidity"] });

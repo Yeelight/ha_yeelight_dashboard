@@ -9,6 +9,7 @@ export const ZH_EMPTY: Record<keyof typeof EN_EMPTY, string> = {
   "empty.no_cameras":             "还没有摄像头。",
   "empty.no_climate":             "还没有温控设备。",
   "empty.no_energy":              "还没有能源读数。",
+  "empty.no_active_devices":       "现在没有正在使用的设备",
   "empty.no_entities":            "暂时没有可显示的内容。",
   "empty.no_environment":         "还没有环境传感器。",
   "empty.no_images":              "请添加图片 URL、多行图片 URL，或选择摄像头实体。",

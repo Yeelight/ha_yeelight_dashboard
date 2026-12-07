@@ -230,6 +230,8 @@ export function parseRoomWallStyle(value: unknown): RoomWallStyle | undefined {
 export function appearanceSignature(layer: FloorplanGeometryLayer): string {
   return JSON.stringify({
     ceiling: layer.ceilingHeight,
+    // 墙厚决定墙体、门窗套的几何与并线容差，改了就得重建
+    wall: layer.wallThickness ?? null,
     rooms: layer.rooms.map((room) => [room.roomId, room.name, room.polygon, room.floor, room.wall]),
     doors: layer.doors.map((door) => [
       door.id, door.kind, door.state, door.hinge, door.swing, door.material, door.color,

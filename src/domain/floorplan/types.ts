@@ -199,6 +199,11 @@ export type FloorplanDocument = {
   labelMode?: "full" | "name" | "hidden";
   /** 分类标注字号（房间名 / 家具名 / 门窗名各自可调） */
   labels?: FloorplanDocLabels;
+  /**
+   * 墙厚（米），整份文档一个值，平面图与立体图共用；缺字段 = 默认 0.12。
+   * 解析时夹到 0.05–0.4 并保留到厘米，等于默认值时不落键（见 resolveWallThickness）。
+   */
+  wallThickness?: number;
 };
 
 export type FloorplanDocParseResult = {
@@ -292,6 +297,8 @@ export type FloorplanGeometryLayer = {
   haFloorName: string | null;
   /** 层高（米），已折算默认值 */
   ceilingHeight: number;
+  /** 墙厚（米），已折算默认值：由 buildFloorplanGeometry 从文档带下来，平面 / 立体渲染都从这里取 */
+  wallThickness: number;
   rooms: FloorplanRoomGeometry[];
   doors: FloorplanDoorGeometry[];
   windows: FloorplanWindowGeometry[];

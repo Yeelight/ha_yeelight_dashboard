@@ -16,7 +16,12 @@
 import { css, html, LitElement, type PropertyValues, type TemplateResult } from "lit";
 
 import type { BoundEntityState } from "../../../domain/floorplan/entities";
-import { ISO_PRESET, matchedViewPreset, type IsoViewPreset } from "../../../domain/floorplan/projection";
+import {
+  ISO_PRESET,
+  loadNearWallsPref,
+  matchedViewPreset,
+  type IsoViewPreset,
+} from "../../../domain/floorplan/projection";
 import { appearanceSignature } from "../../../domain/floorplan/appearance";
 import type { FloorplanGeometryLayer } from "../../../domain/floorplan/types";
 import {
@@ -321,8 +326,8 @@ export class LucoreFloorplanPreview3d extends LitElement {
     const wallHeight = state.cutaway ? mod.CUT_WALL_HEIGHT_M : state.layer.ceilingHeight;
     const fit = mod.positionCamera(context.camera, state.layer, this.cam.yaw, this.cam.pitch, width / height, wallHeight);
     mod.applyCameraView(context.camera, fit, this.cam.yaw, this.cam.pitch, this.cam.zoom, this.cam.panX, this.cam.panY);
-    // 近墙降矮、立挺显隐跟着当前视角走（只切显隐，见 applyWallView）
-    if (this.group) mod.applyWallView(this.group.group, this.cam.yaw, this.cam.pitch);
+    // 近墙降矮（跟随用户在户型图卡片里定的开关）、立挺显隐跟着当前视角走（只切显隐，见 applyWallView）
+    if (this.group) mod.applyWallView(this.group.group, this.cam.yaw, this.cam.pitch, undefined, loadNearWallsPref());
     // 房名名牌按屏幕位置让位：低角度时后排名牌不再压到前排上
     if (this.group) mod.declutterLabels(context.camera, this.group.group, { width, height });
     if (render) context.renderer.render(context.scene, context.camera);
@@ -375,6 +380,8 @@ export class LucoreFloorplanPreview3d extends LitElement {
       [...state.litRoomIds].sort().join(",")
     ].join("|");
     if (!this.group || this.group.key !== key) {
+      // 重建前记下每面墙"是不是矮墙"：迟滞状态存在组上，灯一开关就重建会把它清零
+      const previousWallView = this.group?.group.userData.wallView;
       if (this.group) {
         context.scene.remove(this.group.group);
         this.group.dispose();
@@ -390,7 +397,8 @@ export class LucoreFloorplanPreview3d extends LitElement {
         this.cam.yaw,
         boundStates,
         this.cam.pitch,
-        wallHeight
+        wallHeight,
+        previousWallView
       );
       context.scene.add(group);
       this.group = { key, group, dispose: () => mod.disposeObject3D(group) };

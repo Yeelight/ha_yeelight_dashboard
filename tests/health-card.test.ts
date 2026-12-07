@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import "../src/register";
 import { YeelightDashboardStrategy } from "../src/features/dashboard/strategy";
@@ -66,14 +66,21 @@ describe("health card", () => {
   });
 
   it("shows event timestamps as relative time instead of raw ISO strings", async () => {
-    const card = await mount(
-      "yeelight-dashboard-health-card",
-      { type: "custom:yeelight-dashboard-health-card", entities: [DOORBELL, "sensor.temperature"], zones: ["hero", "events"] },
-      healthHass("u1")
-    );
-    const text = card.shadowRoot.textContent || "";
-    expect(text).not.toContain("2026-12-05T21:19:23.790+00:00");
-    expect(text).toMatch(/刚刚|分钟前|小时前|天前/);
+    // 夹具里的事件时间是写死的：把「现在」也钉在事件之后一分钟，
+    // 免得这条用例在事件过去 24 小时之后自己变红（超过一天显示的是本地日期时间）
+    vi.setSystemTime(new Date("2026-12-05T21:20:30Z"));
+    try {
+      const card = await mount(
+        "yeelight-dashboard-health-card",
+        { type: "custom:yeelight-dashboard-health-card", entities: [DOORBELL, "sensor.temperature"], zones: ["hero", "events"] },
+        healthHass("u1")
+      );
+      const text = card.shadowRoot.textContent || "";
+      expect(text).not.toContain("2026-12-05T21:19:23.790+00:00");
+      expect(text).toMatch(/分钟前/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("labels the signed-in user's own person as 本人 in the presence card instead of unknown", async () => {

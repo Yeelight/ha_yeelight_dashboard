@@ -245,6 +245,51 @@ describe("dashboard strategy", () => {
     expect(JSON.stringify(selected)).not.toContain("light.bedroom");
   });
 
+  it("shows lights on the lighting page when the lights are not Yeelight-branded but sit in an area", async () => {
+    // 回归：灯景档默认范围曾钉死 yeelight_only，而分类器只认 yeelight_pro 平台与 Yeelight 厂商文本。
+    // 家里只有第三方灯（或网关代管的子设备）时总览和灯光页一起空，灯光页还写着「还没有灯光」。
+    const ha = hass(
+      {
+        "light.ceiling": entity("light.ceiling", "on"),
+        "light.strip": entity("light.strip", "off"),
+        "light.loose": entity("light.loose", "on"),
+        "input_boolean.yl_setup_done": entity("input_boolean.yl_setup_done", "on")
+      },
+      {
+        areas: [{ area_id: "living", name: "Living Room" }],
+        devices: [
+          { id: "tpl-1", manufacturer: "Shelly", model: "RGBW2" },
+          { id: "gw-1", manufacturer: "Other Brand", model: "Spot X" }
+        ],
+        entities: [
+          { entity_id: "light.ceiling", platform: "template", device_id: "tpl-1", area_id: "living" },
+          { entity_id: "light.strip", platform: "lucore_gateway", device_id: "gw-1" },
+          { entity_id: "light.loose", platform: "demo" }
+        ]
+      }
+    );
+    const dashboard = await YeelightDashboardStrategy.generate({ profile: "lighting" }, ha);
+    const cardsOf = (path: string) =>
+      dashboard.views.find((view) => view.path === path)?.sections?.flatMap((section) => section.cards) || [];
+
+    // 灯光页出灯光卡：分了区域的灯 + 网关代管的灯；没分区域的第三方灯仍按范围规则排除。
+    const lightingCards = cardsOf("lighting");
+    const lightingEntities = (): string[] =>
+      ((lightingCards.find((card) => card.type === "custom:yeelight-dashboard-light-card")?.entities || []) as string[]).slice().sort();
+    expect(lightingEntities()).toEqual(["light.ceiling", "light.strip"]);
+    expect(lightingCards.some((card) => card.type === "custom:yeelight-dashboard-empty-state-card")).toBe(false);
+    // 总览和灯光页读的是同一份范围：hero 报的灯数必须等于灯光卡里的灯数。
+    const overviewCards = cardsOf("overview");
+    expect(overviewCards.some((card) => card.type === "custom:yeelight-dashboard-empty-state-card")).toBe(false);
+    expect(overviewCards.find((card) => card.type === "custom:yeelight-dashboard-hero-card")?.entities).toEqual(
+      expect.arrayContaining(["light.ceiling", "light.strip"])
+    );
+    expect(
+      ((overviewCards.find((card) => card.type === "custom:yeelight-dashboard-light-card")?.entities || []) as string[]).slice().sort()
+    ).toEqual(["light.ceiling", "light.strip"]);
+    expect(JSON.stringify(dashboard)).not.toContain("light.loose");
+  });
+
   it("generates Phase A product cards for media, cameras, security and presence", async () => {
     const ha = hass(
       {
@@ -271,7 +316,8 @@ describe("dashboard strategy", () => {
     const media = dashboard.views.find((view) => view.path === "media")!;
     // 三列按高度均衡：产品卡和 HA 原生卡混在一列里，不再有单独的「Home Assistant 卡片」列；列标题不重复。
     const mediaTitles = (media.sections || []).map((section) => section.title);
-    expect(mediaTitles).toEqual(expect.arrayContaining(["媒体", "摄像头"]));
+    // 列标题不压在自己的第一张卡上：「摄像头」列的第一张卡就叫「摄像头」，这一列不再重复一遍标题。
+    expect(mediaTitles).toEqual(expect.arrayContaining(["媒体"]));
     expect(new Set(mediaTitles.filter(Boolean)).size).toBe(mediaTitles.filter(Boolean).length);
     expect(media.max_columns).toBe(3);
     const mediaCards = media.sections?.flatMap((section) => section.cards) || [];
@@ -338,9 +384,10 @@ describe("dashboard strategy", () => {
     const environmentCards = environmentSections.flatMap((section) => section.cards || []);
     const environmentNativeCards = environmentCards.filter((card) => !String(card.type).startsWith("custom:"));
     expect(environment.title).toBe("环境");
-    // 三列均衡：第一列仍叫「环境」，同一个标题不会出现在两列上，后面混进原生卡的列不再硬套「环境」。
+    // 三列均衡：同一个标题不会出现在两列上，后面混进原生卡的列不再硬套「环境」；
+    // 第一列的第一张卡自己就叫「环境」，列标题不再压着卡标题重复一遍。
     expect(environmentSections).toHaveLength(3);
-    expect(environmentSections[0].title).toBe("环境");
+    expect(environmentSections[0].title).toBeUndefined();
     expect(new Set(environmentSections.map((section) => section.title).filter(Boolean)).size).toBe(
       environmentSections.map((section) => section.title).filter(Boolean).length
     );
@@ -367,8 +414,10 @@ describe("dashboard strategy", () => {
     const healthNativeCards = healthSections.flatMap((section) => section.cards || []).filter((card) => !String(card.type).startsWith("custom:"));
     // 健康页收敛为 4 张：设备健康 / 安防 / 人员 / 网络与主机，再无按子类型铺开的十几张。
     // 三列按高度均衡后卡在列间混排，先后顺序由高度决定，这里比集合。
-    expect(healthSections[0].title).toBe("设备健康");
+    // 第一列的第一张卡自己就叫「设备健康」，列标题不再压着卡标题重复一遍。
+    expect(healthSections[0].title).toBeUndefined();
     expect(healthCards[0].type).toBe("custom:yeelight-dashboard-health-card");
+    expect(healthCards[0].title).toBe("设备健康");
     expect([...healthCards.map((card) => card.type)].sort()).toEqual(
       [
         "custom:yeelight-dashboard-health-card",
@@ -390,7 +439,8 @@ describe("dashboard strategy", () => {
     expect(json).not.toContain('"type":"glance"');
     // 标准档的健康页只有易来自己的 4 张卡。
     const standardHealthSections = standard.views.find((view) => view.path === "health")!.sections!;
-    expect(standardHealthSections[0].title).toBe("设备健康");
+    expect(standardHealthSections[0].title).toBeUndefined();
+    expect(standardHealthSections[0].cards?.[0]?.title).toBe("设备健康");
     expect(standardHealthSections.flatMap((section) => section.cards || []).filter((card) => String(card.type).startsWith("custom:"))).toHaveLength(4);
     expect(JSON.stringify(standard)).not.toContain('"type":"calendar"');
     expect(JSON.stringify(standard)).not.toContain('"type":"logbook"');
@@ -619,6 +669,55 @@ describe("dashboard strategy", () => {
     expect(json).toContain("custom:yeelight-dashboard-light-card");
     expect(json).not.toContain("ha_yeelight_cards");
     expect(json).not.toContain("custom:yeelight-light-card");
+  });
+});
+
+describe("empty states for non-admins", () => {
+  const nonAdmin = { user: { id: "member", is_admin: false, is_owner: false } };
+  const emptyStates = (dashboard: unknown) => JSON.stringify(dashboard).match(/"action_label":"[^"]*","action_path":"[^"]*"/g) || [];
+
+  it("keeps the explanation but drops setup links a non-admin cannot open", async () => {
+    // 设置面板在 HA 里是 require_admin：非管理员点「添加设备 / 创建场景」只会落到“找不到页面”。
+    const ha = hass({ "input_boolean.yl_setup_done": entity("input_boolean.yl_setup_done", "on") }, nonAdmin);
+    const dashboard = await YeelightDashboardStrategy.generate({}, ha);
+    const json = JSON.stringify(dashboard);
+    expect(json).toContain("custom:yeelight-dashboard-empty-state-card");
+    expect(json).not.toContain("/config/");
+    expect(json).not.toContain("custom:yeelight-dashboard-onboarding-card");
+    expect(emptyStates(dashboard)).toEqual([]);
+  });
+
+  it("does not float the onboarding wizard over a non-admin's dashboard", async () => {
+    // 向导没走完 + 范围里有设备：非管理员的总览不该出现那块“已完成 3/4 步”的悬浮层，它的每一步都在设置页里。
+    const ha = hass({ "light.ceiling": entity("light.ceiling", "on") }, {
+      user: { id: "member", is_admin: false, is_owner: false },
+      areas: [{ area_id: "living", name: "Living Room" }],
+      entities: [{ entity_id: "light.ceiling", platform: "yeelight_pro", device_id: "device-1" }],
+      devices: [{ id: "device-1", area_id: "living", manufacturer: "Yeelight" }]
+    });
+    const nonAdmin = await YeelightDashboardStrategy.generate({}, ha);
+    const cards = (view: { sections?: Array<{ cards?: unknown[] }> }) => (view.sections || []).flatMap((section) => section.cards || []);
+    expect(JSON.stringify(cards(nonAdmin.views[0]))).not.toContain("onboarding");
+    expect(cards(nonAdmin.views[0]).some((card) => JSON.stringify(card).includes("hero-card"))).toBe(true);
+    // 同样的数据给管理员：向导层照常出现。
+    const admin = await YeelightDashboardStrategy.generate({}, { ...ha, user: { id: "owner", is_admin: true, is_owner: true } });
+    expect(JSON.stringify(cards(admin.views[0]))).toContain("onboarding");
+  });
+
+  it("still offers setup links to admins", async () => {
+    const ha = hass({ "input_boolean.yl_setup_done": entity("input_boolean.yl_setup_done", "on") });
+    const json = JSON.stringify(await YeelightDashboardStrategy.generate({}, ha));
+    expect(json).toContain('"/config/devices"');
+  });
+
+  it("drops the empty-view action for non-admins and keeps the card itself", async () => {
+    // 一盏灯都没有、也没有场景：灯光页与场景页都是空态卡，非管理员只看到说明文字。
+    const ha = hass({ "input_boolean.yl_setup_done": entity("input_boolean.yl_setup_done", "on") }, { ...nonAdmin, areas: [{ area_id: "living", name: "Living Room" }] });
+    const dashboard = await YeelightDashboardStrategy.generate({}, ha);
+    const scenes = dashboard.views.find((view) => view.path === "scenes");
+    const cards = (scenes?.sections || []).flatMap((section) => section.cards || []);
+    expect(cards.map((card) => card.type)).toContain("custom:yeelight-dashboard-empty-state-card");
+    expect(cards.find((card) => card.type === "custom:yeelight-dashboard-empty-state-card")).not.toHaveProperty("action_path");
   });
 });
 

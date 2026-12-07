@@ -15,6 +15,7 @@ import type { PropertyValues } from "lit";
 import { createRef, ref, type Ref } from "lit/directives/ref.js";
 
 import { fireMoreInfo, navigateToDashboardView } from "../../../domain/actions";
+import { canWriteDashboardConfig } from "../../../domain/floorplan/dashboard-access";
 import { areaEntries } from "../../../domain/home/registry";
 import type { ServiceCallSpec } from "../../../domain/floorplan/controls";
 import {
@@ -24,7 +25,6 @@ import {
   type MediaItem
 } from "../../../domain/floorplan/widgets";
 import {
-  WIDGET_WIDTH,
   nextWidgetId,
   widgetTitleKey,
   type FloorplanWidget,
@@ -35,6 +35,8 @@ import {
   type WidgetViewMode
 } from "../../../domain/floorplan/widgets-model";
 import {
+  WIDGET_GAP,
+  WIDGET_INSET,
   clampToViewport,
   dropAnchor,
   resolveWidgetCollisions,
@@ -54,6 +56,9 @@ export const WIDGET_LAYER_TAG = "yeelight-dashboard-floorplan-widget-layer";
 const PLAN_LIFT_PX = 16;
 /** 视口窄于这个宽度（手机竖屏）时挂件改成两列窄卡。 */
 export const COMPACT_VIEWPORT_WIDTH = 640;
+const NARROW_VIEWPORT_WIDTH = 900;
+/** 抽屉开着时，面板旁边至少还得放得下一块最小号（s）挂件，否则面板自动收回一条 */
+const MIN_WIDGET_ROOM = 220;
 
 function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
@@ -130,6 +135,42 @@ export const widgetLayerStyles = css`
     z-index: 2;
     pointer-events: none;
   }
+  /* 拖动中的挂件要浮在宿主的「家庭看板」抽屉（z-index: 3）之上：拖着经过抽屉时不会从指针底下消失 */
+  :host(.is-dragging) {
+    z-index: 4;
+  }
+  :host,
+  :host * {
+    box-sizing: border-box;
+  }
+  .fw {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100% - 24px);
+    pointer-events: auto;
+    visibility: hidden;
+    background: color-mix(in srgb, var(--fp-surface-raised, var(--card-background-color, #1b1e25)) 90%, transparent);
+    backdrop-filter: blur(14px) saturate(1.15);
+    border: 1px solid color-mix(in srgb, var(--primary-text-color, #fff) 9%, transparent);
+    border-radius: 14px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2), 0 1px 2px rgba(0, 0, 0, 0.16);
+    color: var(--fp-text, var(--primary-text-color, #fff));
+    transition: box-shadow 0.15s, border-color 0.15s;
+  }
+  /* 摆好位（layout 写入 left / top）才显示：首帧不至于全部叠在左上角闪一下 */
+  .fw[data-placed] {
+    visibility: visible;
+  }
+  /* 「挂件设置」菜单开在哪块挂件上，哪块就浮到编辑面板（z-index: 3）之上：贴着面板的挂件，菜单不会被面板盖住点不到 */
+  .fw[data-menu-open] {
+    z-index: 5;
+  }
+  .fw.is-dragging {
+    z-index: 6;
+  }
   /* 手机竖屏：挂件排到画布下方，单列铺满、跟着内容走，不叠在户型图上。
      卡内布局沿用桌面那套——358px 宽的一张卡放得下「图标 温度 天气 高/低」和两列场景按钮 */
   :host([data-compact]) {
@@ -143,8 +184,9 @@ export const widgetLayerStyles = css`
     width: auto;
     max-height: none;
   }
-  /* 编辑面板在窄屏里也跟着内容排，不压住挂件 */
+  /* 编辑面板在窄屏里也跟着内容排，不压住挂件；「完成」要一眼够得着，所以排在挂件前面 */
   :host([data-compact]) .fw-palette {
+    order: -1;
     position: static;
     width: auto;
     max-width: none;
@@ -159,13 +201,32 @@ export const widgetLayerStyles = css`
   .fw.size-l {
     width: 352px;
   }
+  /* 编辑态整块挂件都是拖动把手：按住标题或内容都行，内容本身此时不响应点击（见 .fw-body 的 inert） */
   .fw.is-edit {
     border-color: color-mix(in srgb, var(--fp-accent, #ffa811) 55%, transparent);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .fw.is-edit:focus-visible {
+    outline: 2px solid var(--fp-accent, #ffa811);
+    outline-offset: 2px;
   }
   .fw.is-dragging {
     box-shadow: 0 18px 40px rgba(0, 0, 0, 0.34);
     transition: none;
     opacity: 0.96;
+    cursor: grabbing;
+  }
+  /* 键盘用户看得见焦点落在哪个按钮上（原生 button 在 HA 主题里没有默认焦点环） */
+  .fw button:focus-visible,
+  .fw-head:focus-visible,
+  .fw-palette button:focus-visible,
+  .fw-palette select:focus-visible,
+  .fw-palette textarea:focus-visible {
+    outline: 2px solid var(--fp-accent, #ffa811);
+    outline-offset: 2px;
   }
   .fw-head {
     display: flex;
@@ -185,6 +246,11 @@ export const widgetLayerStyles = css`
   }
   .is-dragging .fw-head {
     cursor: grabbing;
+  }
+  .fw-grip {
+    flex: none;
+    color: var(--fp-text-muted, var(--secondary-text-color, #9aa0a6));
+    --mdc-icon-size: 16px;
   }
   .fw-icon {
     flex: none;
@@ -213,6 +279,9 @@ export const widgetLayerStyles = css`
     place-items: center;
     background: transparent;
     color: inherit;
+    cursor: pointer;
+  }
+  .is-edit .fw-more {
     cursor: pointer;
   }
   .fw-more:hover,
@@ -541,6 +610,10 @@ export const widgetLayerStyles = css`
     border: 1px solid color-mix(in srgb, var(--primary-text-color, #fff) 10%, transparent);
     box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
   }
+  .fw-menu.is-above {
+    top: auto;
+    bottom: 8px;
+  }
   .fw-menu-row {
     display: grid;
     gap: 6px;
@@ -623,8 +696,8 @@ export const widgetLayerStyles = css`
   }
   .fw-palette {
     position: absolute;
-    left: 12px;
-    top: 12px;
+    left: 0;
+    top: 0;
     z-index: 3;
     width: 300px;
     max-width: calc(100% - 24px);
@@ -633,12 +706,77 @@ export const widgetLayerStyles = css`
     pointer-events: auto;
     padding: 12px;
     display: grid;
-    gap: 10px;
+    gap: 8px;
     border-radius: 16px;
     background: var(--fp-surface-raised, var(--card-background-color, #1b1e25));
     border: 1px solid color-mix(in srgb, var(--primary-text-color, #fff) 10%, transparent);
     box-shadow: 0 14px 32px rgba(0, 0, 0, 0.3);
     font-family: inherit;
+    /* 落点由 layout 挑（挑最空的角）再写 left / top；写之前先不露面，免得先在 (0,0) 闪一下 */
+    visibility: hidden;
+  }
+  .fw-palette[data-placed],
+  :host([data-compact]) .fw-palette {
+    visibility: visible;
+  }
+  /* 「添加挂件」是一条常驻的开关行：收起时面板只占标题 + 这一行 + 一句提示，不挡户型 */
+  .fw-palette-toggle {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 10px;
+    border: 1px solid color-mix(in srgb, var(--primary-text-color, #fff) 10%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--primary-text-color, #fff) 5%, transparent);
+    color: inherit;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .fw-palette-toggle:hover,
+  .fw-palette-toggle[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--fp-accent, #ffa811) 16%, transparent);
+    border-color: color-mix(in srgb, var(--fp-accent, #ffa811) 40%, transparent);
+  }
+  .fw-palette-toggle > ha-icon {
+    flex: none;
+    color: var(--fp-accent, #ffa811);
+    --mdc-icon-size: 16px;
+  }
+  .fw-palette-toggle > .fw-chevron {
+    margin-left: auto;
+    color: var(--fp-text-muted, var(--secondary-text-color, #9aa0a6));
+    transition: transform 0.15s ease;
+  }
+  .fw-palette-toggle[aria-expanded="true"] > .fw-chevron {
+    transform: rotate(180deg);
+  }
+  .fw-palette-picker {
+    display: grid;
+    gap: 8px;
+  }
+  /* 平时按住挂件想拖：一句话告诉他要先点「编辑挂件」，几秒后自己消失，不吃点击 */
+  .fw-nudge {
+    position: absolute;
+    left: 50%;
+    top: 12px;
+    transform: translateX(-50%);
+    z-index: 4;
+    max-width: calc(100% - 24px);
+    padding: 8px 14px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--primary-text-color, #fff) 10%, transparent);
+    background: color-mix(in srgb, var(--card-background-color, #1b1e25) 92%, transparent);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    color: var(--primary-text-color, #fff);
+    font-family: inherit;
+    font-size: 12.5px;
+    white-space: nowrap;
+    pointer-events: none;
   }
   .fw-palette-head {
     display: flex;
@@ -696,6 +834,9 @@ export const widgetLayerStyles = css`
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
   }
+  :host([data-narrow]) .fw-palette-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   .fw-palette-grid .fw-chip {
     border-radius: 10px;
   }
@@ -749,13 +890,230 @@ export const widgetLayerStyles = css`
     font-size: 12px;
   }
   @media (prefers-reduced-motion: reduce) {
-    .fw {
+    .fw,
+    .fw-palette-toggle > .fw-chevron {
       transition: none;
     }
   }
 `;
 
 const CLICK_SLOP_PX = 6;
+/** 平时（非编辑态）按住挂件挪出这么多像素，就认定是想拖：提示他先点「编辑挂件」。 */
+const NUDGE_SLOP_PX = 12;
+const NUDGE_TTL_MS = 4000;
+/** 编辑态聚焦挂件后，方向键每一下挪多少（按住 Shift 走大步）。 */
+const KEY_MOVE_PX = 10;
+const KEY_MOVE_LARGE_PX = 40;
+/** 连按方向键时不必每下都回写锚点：停手这么久后写一次。 */
+const MOVE_COMMIT_MS = 180;
+
+const ARROW_DELTA: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1]
+};
+
+type Viewport = { w: number; h: number };
+
+/** 两块矩形隔着 gap 还碰得到（gap = 0 就是普通相交）。 */
+function overlaps(a: Box, b: Box, gap = 0): boolean {
+  return a.x < b.x + b.w + gap && a.x + a.w + gap > b.x && a.y < b.y + b.h + gap && a.y + a.h + gap > b.y;
+}
+
+function overlapArea(a: Box, b: Box): number {
+  const width = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return width > 0 && height > 0 ? width * height : 0;
+}
+
+function insideViewport(rect: Box, viewport: Viewport): boolean {
+  return rect.x >= WIDGET_INSET && rect.y >= WIDGET_INSET && rect.x + rect.w <= viewport.w - WIDGET_INSET && rect.y + rect.h <= viewport.h - WIDGET_INSET;
+}
+
+/**
+ * 把一块挂件挪到不压住 obstacle 的位置：下、上、右、左四个落点里，先比「压到 avoid 里那些的面积」（优先不叠到
+ * 已经摆好的挂件上），再比位移，且整块仍留在视口内。哪边都放不下返回 null，调用方保留原位。
+ * 整体摆位走 placeNear；这里只服务键盘一下一下挪的场景——要的是「挪一小步就避开」，不是跳到最佳空位。
+ */
+export function dodgeRect(rect: Box, obstacle: Box, viewport: Viewport, gap = WIDGET_GAP, avoid: readonly Box[] = []): Box | null {
+  if (!overlaps(rect, obstacle, gap)) return rect;
+  const candidates: Box[] = [
+    { ...rect, y: obstacle.y + obstacle.h + gap },
+    { ...rect, y: obstacle.y - gap - rect.h },
+    { ...rect, x: obstacle.x + obstacle.w + gap },
+    { ...rect, x: obstacle.x - gap - rect.w }
+  ];
+  let best: Box | null = null;
+  let bestScore = Infinity;
+  for (const candidate of candidates) {
+    if (!insideViewport(candidate, viewport)) continue;
+    const crowded = avoid.reduce((sum, other) => sum + overlapArea(candidate, other), 0);
+    const score = crowded * 1000 + Math.hypot(candidate.x - rect.x, candidate.y - rect.y);
+    if (score < bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/** rect 压着 blocks 多少：每块按 gap 外扩后再算重叠面积——隔着不到 gap 也算「挤」，完全让开才是 0。 */
+function crowdedBy(rect: Box, blocks: readonly Box[], gap = WIDGET_GAP): number {
+  return blocks.reduce((sum, block) => {
+    const padded = { x: block.x - gap, y: block.y - gap, w: block.w + gap * 2, h: block.h + gap * 2 };
+    return sum + overlapArea(rect, padded);
+  }, 0);
+}
+
+/**
+ * 摆位时要避让的一块浮层，带权重：压到编辑面板最糟（它就是用来编辑的，被盖住按钮就点不到），压到抽屉次之
+ * （一关就恢复）。挂件互压另算两倍：两块都点不全，看着也像坏了。
+ */
+export interface Obstacle {
+  rect: Box;
+  weight: number;
+}
+
+const DRAWER_WEIGHT = 1;
+const PALETTE_WEIGHT = 4;
+
+/**
+ * 给一块挂件挑落点。候选项：自然位置，贴着每一块浮层 / 已摆挂件的左侧、右侧、上方、下方，与它们左边 / 右边 /
+ * 上边 / 下边对齐的位置，以及画布四角；整块必须留在画布内。
+ * 先比「压着多少」（按权重：面板 4、抽屉 1、别的挂件 2），再比离自然位置多远——有不压任何人的位置就一定挑最近的那个，
+ * 真放不下时返回压得最少的那个（多半就是自然位置，不会白挪）。
+ */
+export function placeNear(natural: Box, obstacles: readonly Obstacle[], widgets: readonly Box[], viewport: Viewport, gap = WIDGET_GAP): Box {
+  const blocks = [...obstacles.map((obstacle) => obstacle.rect), ...widgets];
+  const crowd = (rect: Box) => obstacles.reduce((sum, obstacle) => sum + obstacle.weight * crowdedBy(rect, [obstacle.rect], gap), 0) + 2 * crowdedBy(rect, widgets, gap);
+  const xs = new Set<number>([natural.x, WIDGET_INSET, viewport.w - WIDGET_INSET - natural.w]);
+  const ys = new Set<number>([natural.y, WIDGET_INSET, viewport.h - WIDGET_INSET - natural.h]);
+  for (const block of blocks) {
+    xs.add(block.x - gap - natural.w);
+    xs.add(block.x + block.w + gap);
+    xs.add(block.x);
+    xs.add(block.x + block.w - natural.w);
+    ys.add(block.y - gap - natural.h);
+    ys.add(block.y + block.h + gap);
+    ys.add(block.y);
+    ys.add(block.y + block.h - natural.h);
+  }
+  let best = natural;
+  let bestCrowded = insideViewport(natural, viewport) ? crowd(natural) : Infinity;
+  let bestDistance = 0;
+  for (const x of xs) {
+    for (const y of ys) {
+      const candidate: Box = { x, y, w: natural.w, h: natural.h };
+      if (!insideViewport(candidate, viewport)) continue;
+      const crowded = crowd(candidate);
+      const distance = Math.hypot(x - natural.x, y - natural.y);
+      if (crowded < bestCrowded || (crowded === bestCrowded && distance < bestDistance)) {
+        best = candidate;
+        bestCrowded = crowded;
+        bestDistance = distance;
+      }
+    }
+  }
+  return best;
+}
+
+/** 每有一块挂件被压到就另记的一笔（约等于一块最小号挂件的面积）：三块全露、一块藏起，好过两块各露一半。 */
+const COVERED_PENALTY = 15000;
+
+/** 摆完还压着多少（与 placeNear 同一套权重，再加每块被压到的固定一笔），用来在面板的几个角、几种摆法里挑最好的。 */
+function overlapLoad(boxes: readonly Box[], obstacles: readonly Obstacle[]): number {
+  return boxes.reduce((sum, box, i) => {
+    const crowded = obstacles.reduce((total, obstacle) => total + obstacle.weight * crowdedBy(box, [obstacle.rect]), 0) + 2 * crowdedBy(box, boxes.slice(0, i));
+    return sum + crowded + (crowded > 0 ? COVERED_PENALTY : 0);
+  }, 0);
+}
+
+/**
+ * 把一组挂件的自然位置摆成互不遮挡、也不压障碍的落点。
+ * 没有障碍时沿用 widgets-placement 的纵向推挤（靠角堆叠的语义不变）。
+ * 有障碍（编辑面板、宿主已开的抽屉）时：自然位置谁都碰不到的先原样定下（绝不被挪），其余一块块用 placeNear 挑、
+ * 后摆的避开先摆的。先后顺序影响结果（先摆的占了道，后摆的就没处站），所以按原顺序、高的先、矮的先、靠上的先
+ * 各摆一遍，取摆完压得最少的一版。最后逐块再看一遍：还压着的，只有能挪到完全空的位置才挪
+ * （不添新的重叠，有限步内停），画布真放不下就保持原位。
+ */
+export function arrangeWidgets(rects: Box[], obstacles: readonly Obstacle[], viewport: Viewport): Box[] {
+  let out: Box[];
+  if (obstacles.length) {
+    const moving = (index: number) =>
+      obstacles.some((obstacle) => overlaps(rects[index], obstacle.rect, WIDGET_GAP)) ||
+      rects.some((other, k) => k !== index && overlaps(rects[index], other, WIDGET_GAP));
+    const anchored = rects.map((_, index) => index).filter((index) => !moving(index));
+    const rest = rects.map((_, index) => index).filter(moving);
+    const orderings: Array<(a: number, b: number) => number> = [
+      (a, b) => a - b,
+      (a, b) => rects[b].h - rects[a].h || a - b,
+      (a, b) => rects[a].h - rects[b].h || a - b,
+      (a, b) => rects[a].y - rects[b].y || a - b
+    ];
+    out = rects;
+    let bestLoad = Infinity;
+    for (const ordering of orderings) {
+      const placed: Box[] = [];
+      const byIndex = new Map<number, Box>();
+      for (const index of [...anchored, ...[...rest].sort(ordering)]) {
+        const rect = anchored.includes(index) ? rects[index] : placeNear(rects[index], obstacles, placed, viewport);
+        placed.push(rect);
+        byIndex.set(index, rect);
+      }
+      const candidate = rects.map((_, index) => byIndex.get(index)!);
+      const load = overlapLoad(candidate, obstacles);
+      if (load < bestLoad) {
+        bestLoad = load;
+        out = candidate;
+      }
+    }
+  } else {
+    out = resolveWidgetCollisions(rects, viewport);
+  }
+  for (let pass = 0; pass <= out.length; pass += 1) {
+    let moved = false;
+    for (let i = 0; i < out.length; i += 1) {
+      const others = out.filter((_, k) => k !== i);
+      const blocks = [...obstacles.map((obstacle) => obstacle.rect), ...others];
+      if (crowdedBy(out[i], blocks) === 0) continue;
+      // 只接受「完全让开」的挪法：真放不下时宁可留着原样（抽屉、面板是瞬态的，关掉就恢复），不为了少压一点来回倒腾
+      const candidate = placeNear(out[i], obstacles, others, viewport);
+      if (crowdedBy(candidate, blocks) > 0) continue;
+      out[i] = candidate;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return out;
+}
+
+/**
+ * 编辑面板落哪个角：左上、右上、左下、右下依次试，取与「已在的挂件自然位置 + 已开的面板」重叠面积（带权重）
+ * 最小的一个；并列为先试的优先。四个角都有挂件时挑被压面积最小的那块，被压到的再由 placeNear 让位。
+ */
+export function paletteCorners(size: { w: number; h: number }, viewport: Viewport): Box[] {
+  return [
+    { x: WIDGET_INSET, y: WIDGET_INSET, w: size.w, h: size.h },
+    { x: viewport.w - WIDGET_INSET - size.w, y: WIDGET_INSET, w: size.w, h: size.h },
+    { x: WIDGET_INSET, y: viewport.h - WIDGET_INSET - size.h, w: size.w, h: size.h },
+    { x: viewport.w - WIDGET_INSET - size.w, y: viewport.h - WIDGET_INSET - size.h, w: size.w, h: size.h }
+  ].map((rect) => ({ ...rect, x: Math.max(WIDGET_INSET, rect.x), y: Math.max(WIDGET_INSET, rect.y) }));
+}
+
+export function choosePaletteCorner(size: { w: number; h: number }, viewport: Viewport, avoid: Array<{ rect: Box; weight: number }>): Box {
+  const candidates = paletteCorners(size, viewport);
+  let best = candidates[0];
+  let bestScore = Infinity;
+  for (const candidate of candidates) {
+    const score = avoid.reduce((sum, item) => sum + overlapArea(candidate, item.rect) * item.weight, 0);
+    if (score < bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
+}
 
 export class FloorplanWidgetLayer extends LitElement {
   static properties = {
@@ -793,14 +1151,25 @@ export class FloorplanWidgetLayer extends LitElement {
     // 挂件菜单开在挂件里面：点页面别处、按 Esc 都该收起，不能要求用户再点一次「…」
     document.addEventListener("pointerdown", this.onDocumentPointerDown, true);
     document.addEventListener("keydown", this.onDocumentKeydown, true);
+    // 挂件内容会变高矮（日程加载完、天气回来、媒体开始播放）：尺寸缓存失效就重摆，停靠角不会悬空也不会压到邻块
+    if (typeof ResizeObserver !== "undefined") {
+      this.sizeObserver = new ResizeObserver(this.onWidgetResize);
+      // 画布本身变高变矮（窗口缩放、侧栏收起）也要重摆：停靠角是按画布尺寸算的
+      this.sizeObserver.observe(this);
+    }
   }
 
   disconnectedCallback(): void {
+    this.sizeObserver?.disconnect();
+    this.sizeObserver = null;
+    if (this.layoutFrame) cancelAnimationFrame(this.layoutFrame);
     this.renderRoot.removeEventListener("pointerdown", this.rememberPress, true);
     this.renderRoot.removeEventListener("click", this.dropDraggedClick, true);
     document.removeEventListener("pointerdown", this.onDocumentPointerDown, true);
     document.removeEventListener("keydown", this.onDocumentKeydown, true);
     if (this.resetTimer) clearTimeout(this.resetTimer);
+    if (this.nudgeTimer) clearTimeout(this.nudgeTimer);
+    if (this.moveTimer) clearTimeout(this.moveTimer);
     super.disconnectedCallback();
   }
 
@@ -844,10 +1213,18 @@ export class FloorplanWidgetLayer extends LitElement {
   private remeasure = true;
   private drag: DragState | null = null;
   private menuId: string | null = null;
+  /** 上一次摆位时开着的挂件菜单：换了挂件就重量一次（菜单开在挂件正下方，占位要算进去）。 */
+  private menuIdAtLayout: string | null = null;
+  /** 上一帧摆位时宿主的抽屉是否开着：用来认出「抽屉刚打开」这一刻 */
+  private drawerWasOpen = false;
   /** 挂件菜单里的一句话提示（例如钉不住的原因）；换一块挂件或关菜单就清掉。 */
   private menuError = "";
-  /** 添加挂件面板：null 关闭；"root" 选类型；"card" 选 HA 卡片；"custom" 填卡片 JSON。 */
-  private palette: "root" | "card" | "custom" | null = null;
+  /** 开着菜单的挂件上下都放不下菜单：摆位时把菜单高度算进占位（见 fitMenu）。 */
+  private menuNeedsRoom = false;
+  /** 添加挂件面板停在哪一步："root" 选类型；"card" 选 HA 卡片；"custom" 填卡片 JSON。 */
+  private palette: "root" | "card" | "custom" = "root";
+  /** 「添加挂件」这一行是否展开：进编辑态默认收起，面板只占标题 + 这一行 + 一句提示，不挡户型。 */
+  private paletteOpen = false;
   private presetId: string | null = null;
   /** 「恢复默认看板」已经点过第一下（等用户确认）。 */
   private resetArmed = false;
@@ -856,6 +1233,13 @@ export class FloorplanWidgetLayer extends LitElement {
   private draftText = "";
   private draftError: string | null = null;
   private readonly paletteRef: Ref<HTMLElement> = createRef();
+  /** 平时（非编辑态）按住挂件的起点：挪出 NUDGE_SLOP_PX 就提示「先点编辑挂件」。 */
+  private nudgeShown = false;
+  private nudgeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 方向键挪挂件的回写定时器（连按时合并成一次）。 */
+  private moveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 这一次摆位时当作障碍的面板（宿主的看板抽屉、本层的编辑面板）：方向键挪挂件时同样绕开。 */
+  private obstacles: Box[] = [];
   /** 已挂载的 HA 卡片元素（card 类型挂件用），hass 更新时要跟着喂。 */
   private cardElements = new Map<string, CardHost>();
 
@@ -864,12 +1248,91 @@ export class FloorplanWidgetLayer extends LitElement {
       // 标题栏多出「…」按钮、挂件增删都会改尺寸：下一帧全部重量一遍
       this.remeasure = true;
     }
+    // 宿主也可以直接结束编辑态（工具条的「完成」、取消）：面板、菜单、提示一并收掉
+    if (changed.has("edit") && !this.edit) this.leaveEdit();
   }
 
   protected updated(): void {
     this.mountCards();
     this.layout(this.remeasure);
     this.remeasure = false;
+    this.fitMenu();
+    if (this.sizeObserver) {
+      for (const el of this.renderRoot.querySelectorAll<HTMLElement>(".fw, .fw-palette")) this.sizeObserver.observe(el);
+    }
+  }
+
+  /**
+   * 菜单开在挂件下方会被画布裁掉时翻到上方；上方也放不下才让摆位给菜单让出高度（菜单高度随内容变，所以渲染后再量）。
+   * 菜单本身在挂件里面绝对定位，上下放得下时挂件不用动。
+   * 上下都放得下时挑不压编辑面板 / 抽屉的一侧：贴着面板的挂件，菜单翻上去会被面板盖住。
+   */
+  private fitMenu(): void {
+    if (!this.edit || !this.menuId || this.compact) return;
+    const el = this.renderRoot.querySelector<HTMLElement>(`.fw[data-id="${cssEscape(this.menuId)}"]`);
+    const menu = el?.querySelector<HTMLElement>(".fw-menu");
+    if (!el || !menu) return;
+    const top = parseFloat(el.style.top) || 0;
+    const height = menu.offsetHeight;
+    const width = menu.offsetWidth;
+    const x = (parseFloat(el.style.left) || 0) + menu.offsetLeft;
+    const below = top + el.offsetHeight + height + WIDGET_INSET <= this.clientHeight;
+    const fitsAbove = top - height - 8 >= 0;
+    const blocked = (rect: Box) => this.obstacles.some((obstacle) => overlaps(rect, obstacle));
+    const above =
+      fitsAbove &&
+      (!below ||
+        (blocked({ x, y: top + el.offsetHeight, w: width, h: height }) && !blocked({ x, y: top - height - 8, w: width, h: height })));
+    menu.classList.toggle("is-above", above);
+    if (below || fitsAbove) {
+      if (this.menuNeedsRoom) {
+        this.menuNeedsRoom = false;
+        this.layout();
+      }
+      return;
+    }
+    if (!this.menuNeedsRoom) {
+      this.menuNeedsRoom = true;
+      this.layout();
+    }
+  }
+
+  private sizeObserver: ResizeObserver | null = null;
+  private layoutFrame = 0;
+
+  private readonly onWidgetResize = (entries: ResizeObserverEntry[]): void => {
+    let changed = false;
+    for (const entry of entries) {
+      const el = entry.target as HTMLElement;
+      const id = el.dataset.id;
+      if (!id) {
+        // 画布或编辑面板变了尺寸：没有缓存可比，直接重摆
+        changed = true;
+        continue;
+      }
+      const size = this.sizes.get(id);
+      if (size && size.w === el.offsetWidth && size.h === el.offsetHeight) continue;
+      this.sizes.set(id, { x: 0, y: 0, w: el.offsetWidth, h: el.offsetHeight });
+      changed = true;
+    }
+    if (!changed || this.layoutFrame) return;
+    // 同一帧里多块一起变，合并成一次重摆
+    this.layoutFrame = requestAnimationFrame(() => {
+      this.layoutFrame = 0;
+      this.layout();
+    });
+  };
+
+  private leaveEdit(): void {
+    this.flushMove();
+    this.menuId = null;
+    this.menuError = "";
+    this.palette = "root";
+    this.paletteOpen = false;
+    this.resetArmed = false;
+    if (this.resetTimer) clearTimeout(this.resetTimer);
+    this.nudgeShown = false;
+    this.classList.remove("is-dragging");
   }
 
   /**
@@ -885,6 +1348,8 @@ export class FloorplanWidgetLayer extends LitElement {
     const root = this.renderRoot;
     // 手机竖屏：挂件改成两列窄卡，四块默认挂件正好排成上下两排
     const compact = vw < COMPACT_VIEWPORT_WIDTH;
+    // 画布偏窄（平板横屏）：展开的添加面板排三列，矮一截，挂件才挤得下
+    this.toggleAttribute("data-narrow", !compact && vw < NARROW_VIEWPORT_WIDTH);
     if (compact !== this.compact) {
       this.compact = compact;
       forceMeasure = true;
@@ -902,6 +1367,9 @@ export class FloorplanWidgetLayer extends LitElement {
       }
       return;
     }
+    const force = forceMeasure || this.menuId !== this.menuIdAtLayout;
+    this.menuIdAtLayout = this.menuId;
+    const viewport: Viewport = { w: vw, h: vh };
     const placements: Array<{ el: HTMLElement; rect: Box }> = [];
     const docks = new Map<WidgetDock, Array<{ widget: FloorplanWidget; size: Box }>>();
     for (const widget of this.visibleWidgets()) {
@@ -910,30 +1378,28 @@ export class FloorplanWidgetLayer extends LitElement {
       // 正在拖的那块跟着指针走，这一帧不归位
       if (this.drag?.id === widget.id) continue;
       let size = this.sizes.get(widget.id);
-      if (!size || forceMeasure) {
+      if (!size || force) {
         size = { x: 0, y: 0, w: el.offsetWidth, h: el.offsetHeight };
         this.sizes.set(widget.id, size);
       }
+      // 「挂件设置」开在挂件正下方：贴着视口下沿的挂件按「挂件 + 菜单」的整体占位去摆，菜单才不会被画布裁掉
+      // 「挂件设置」默认开在挂件正下方、放不下就翻到正上方；上下都放不下（画布很矮）才按「挂件 + 菜单」的整体占位去摆
+      const menu = this.edit && this.menuNeedsRoom && this.menuId === widget.id ? el.querySelector<HTMLElement>(".fw-menu") : null;
+      const box: Box = menu ? { x: 0, y: 0, w: size.w, h: size.h + menu.offsetHeight } : size;
       if (widget.anchor.kind === "dock") {
         const group = docks.get(widget.anchor.dock) ?? [];
-        group.push({ widget, size });
+        group.push({ widget, size: box });
         docks.set(widget.anchor.dock, group);
         continue;
       }
       let rect: Box | null = null;
       if (widget.anchor.kind === "screen") {
-        rect = clampToViewport(
-          { x: widget.anchor.x * vw - size.w / 2, y: widget.anchor.y * vh - size.h / 2, w: size.w, h: size.h },
-          { w: vw, h: vh }
-        );
+        rect = clampToViewport({ x: widget.anchor.x * vw - box.w / 2, y: widget.anchor.y * vh - box.h / 2, w: box.w, h: box.h }, viewport);
       } else if (this.projectPlan) {
         const point = this.projectPlan(widget.anchor.floor_id, widget.anchor.x, widget.anchor.y);
         if (point) {
           // 贴在落点上方 16px：像一块立在户型里的牌子，不压住落点本身
-          rect = clampToViewport(
-            { x: point.x - size.w / 2, y: point.y - size.h - PLAN_LIFT_PX, w: size.w, h: size.h },
-            { w: vw, h: vh }
-          );
+          rect = clampToViewport({ x: point.x - box.w / 2, y: point.y - box.h - PLAN_LIFT_PX, w: box.w, h: box.h }, viewport);
         }
       }
       if (rect) placements.push({ el, rect });
@@ -944,19 +1410,78 @@ export class FloorplanWidgetLayer extends LitElement {
       const points = stackInDock(
         dock,
         group.map((item) => item.size),
-        { w: vw, h: vh }
+        viewport
       );
       group.forEach((item, index) => {
         const el = root.querySelector<HTMLElement>(`.fw[data-id="${cssEscape(item.widget.id)}"]`);
         if (el) placements.push({ el, rect: { x: points[index].x, y: points[index].y, w: item.size.w, h: item.size.h } });
       });
     }
-    // 四角各摆各的在窄屏里会互相压住：最后统一推一遍，谁也别盖住谁
-    const resolved = resolveWidgetCollisions(
-      placements.map((item) => item.rect),
-      { w: vw, h: vh }
-    );
-    placements.forEach((item, index) => this.place(item.el, resolved[index].x, resolved[index].y));
+    // 编辑面板挑最空的一个角落下（与挂件的自然位置、宿主已开的抽屉重叠最少），再把它和抽屉一起当作障碍：
+    // 面板先占位，挂件绕开——任何挂件都不会被面板盖住，也就没有「看得见却拖不到」的死角
+    const obstacles: Obstacle[] = [];
+    const drawer = this.openDrawerRect();
+    if (drawer) obstacles.push({ rect: drawer, weight: DRAWER_WEIGHT });
+    const natural = placements.map((item) => item.rect);
+    const palette = this.edit ? (this.paletteRef.value ?? null) : null;
+    // 画布不宽时，抽屉加展开的添加面板会把挂件挤到没处站：抽屉刚打开那一刻把面板收回一条，想加挂件再点开就是
+    const drawerJustOpened = Boolean(drawer) && !this.drawerWasOpen;
+    this.drawerWasOpen = Boolean(drawer);
+    if (palette && drawer && drawerJustOpened && this.paletteOpen && vw - drawer.w - palette.offsetWidth < 3 * WIDGET_INSET + MIN_WIDGET_ROOM) {
+      this.paletteOpen = false;
+      this.requestUpdate();
+    }
+    if (palette) {
+      const size = { w: palette.offsetWidth, h: palette.offsetHeight };
+      let corner = choosePaletteCorner(size, viewport, [
+        ...obstacles.map((obstacle) => ({ rect: obstacle.rect, weight: 4 * obstacle.weight })),
+        ...placements.map((item) => ({ rect: item.rect, weight: 1 }))
+      ]);
+      // 这个角压到挂件时，四个角各实摆一遍，取摆完还压着的面积最小的那个（光看自然位置会选到让不开的角）
+      if (natural.some((rect) => overlaps(rect, corner, WIDGET_GAP))) {
+        let bestLoad = Infinity;
+        for (const candidate of paletteCorners(size, viewport)) {
+          // 面板自己不能被抽屉盖住：压到抽屉的角不参与比较
+          if (obstacles.some((obstacle) => overlaps(candidate, obstacle.rect))) continue;
+          const trial: Obstacle[] = [...obstacles, { rect: candidate, weight: PALETTE_WEIGHT }];
+          const load = overlapLoad(arrangeWidgets(natural, trial, viewport), trial);
+          if (load < bestLoad) {
+            bestLoad = load;
+            corner = candidate;
+          }
+        }
+      }
+      palette.style.left = `${Math.round(corner.x)}px`;
+      palette.style.top = `${Math.round(corner.y)}px`;
+      palette.dataset.placed = "1";
+      obstacles.push({ rect: corner, weight: PALETTE_WEIGHT });
+    }
+    this.obstacles = obstacles.map((obstacle) => obstacle.rect);
+    const settled = arrangeWidgets(natural, obstacles, viewport);
+    placements.forEach((item, index) => this.place(item.el, settled[index].x, settled[index].y));
+  }
+
+  /**
+   * 宿主此刻开着的「家庭看板」抽屉在挂件层坐标系里的占位；没开返回 null。
+   * 抽屉与挂件层都绝对定位在 .fp-viewport 里，offsetLeft / offsetTop 同一个基准，相减即可；
+   * 读 offset 系而不是 getBoundingClientRect：抽屉进场是位移动画，前者量的是最终落点。
+   */
+  private openDrawerRect(): Box | null {
+    const root = this.getRootNode();
+    const drawer = root instanceof ShadowRoot ? root.querySelector<HTMLElement>(".fp-widgets") : null;
+    if (!drawer || !drawer.offsetWidth) return null;
+    // 抽屉的 offsetParent 是 .fp-viewport，挂件层的是外层卡片（两者只占同一块栅格区，并不互相包含），
+    // 所以先把抽屉换到页面坐标再减去挂件层的左上角；抽屉自己的位移动画不进 offset 系，量到的是最终落点
+    const anchor = drawer.offsetParent;
+    if (!(anchor instanceof HTMLElement)) return null;
+    const origin = this.getBoundingClientRect();
+    const base = anchor.getBoundingClientRect();
+    return {
+      x: base.left - origin.left + drawer.offsetLeft,
+      y: base.top - origin.top + drawer.offsetTop,
+      w: drawer.offsetWidth,
+      h: drawer.offsetHeight
+    };
   }
 
   private place(el: HTMLElement, left: number, top: number): void {
@@ -977,7 +1502,8 @@ export class FloorplanWidgetLayer extends LitElement {
   // ---------------- 渲染 ----------------
 
   protected render(): TemplateResult {
-    return html`${this.visibleWidgets().map((widget) => this.renderWidget(widget))}${this.edit ? this.renderPalette() : nothing}`;
+    return html`${this.nudgeShown ? html`<div class="fw-nudge" role="status">${localize(this.hass, "floorplan.widget_drag_locked")}</div>` : nothing}
+      ${this.visibleWidgets().map((widget) => this.renderWidget(widget))}${this.edit ? this.renderPalette() : nothing}`;
   }
 
   private titleOf(widget: FloorplanWidget): string {
@@ -993,21 +1519,33 @@ export class FloorplanWidgetLayer extends LitElement {
 
   private renderWidget(widget: FloorplanWidget): TemplateResult {
     const menuOpen = this.edit && this.menuId === widget.id;
+    const title = this.titleOf(widget);
     return html`<section
       class="fw fw-${widget.type} size-${widget.size}${this.edit ? " is-edit" : ""}"
       data-id=${widget.id}
-      aria-label=${this.titleOf(widget)}
+      ?data-menu-open=${this.menuId === widget.id}
+      aria-label=${title}
+      tabindex=${this.edit ? "0" : nothing}
+      aria-roledescription=${this.edit ? localize(this.hass, "floorplan.widget_movable") : nothing}
+      aria-describedby=${this.edit ? "fw-drag-hint" : nothing}
+      @pointerdown=${(event: PointerEvent) => this.dragStart(event, widget)}
+      @pointermove=${(event: PointerEvent) => this.dragMove(event, widget)}
+      @pointerup=${(event: PointerEvent) => this.dragEnd(event, widget)}
+      @pointercancel=${(event: PointerEvent) => this.dragEnd(event, widget)}
+      @keydown=${(event: KeyboardEvent) => this.widgetKeydown(event, widget)}
     >
+      ${/* 编辑态标题栏只是把手（整块挂件都能拖）；平时它是个按钮：点开详情，键盘回车 / 空格同样生效 */ nothing}
       <header
         class="fw-head"
-        @pointerdown=${(event: PointerEvent) => this.dragStart(event, widget)}
-        @pointermove=${(event: PointerEvent) => this.dragMove(event, widget)}
-        @pointerup=${(event: PointerEvent) => this.dragEnd(event, widget)}
-        @pointercancel=${(event: PointerEvent) => this.dragEnd(event, widget)}
+        role=${this.edit ? nothing : "button"}
+        tabindex=${this.edit ? nothing : "0"}
+        title=${!this.edit && this.canNudge() ? localize(this.hass, "floorplan.widget_drag_locked") : nothing}
         @click=${(event: MouseEvent) => this.headClick(event, widget)}
+        @keydown=${(event: KeyboardEvent) => this.onRowKeydown(event, () => this.openWidget(widget))}
       >
+        ${this.edit ? html`<ha-icon class="fw-grip" icon="mdi:drag" aria-hidden="true"></ha-icon>` : nothing}
         <ha-icon class="fw-icon" icon=${WIDGET_ICON[widget.type]}></ha-icon>
-        <span class="fw-title">${this.titleOf(widget)}</span>
+        <span class="fw-title">${title}</span>
         ${this.edit
           ? html`<button
               class="fw-more"
@@ -1018,6 +1556,7 @@ export class FloorplanWidgetLayer extends LitElement {
                 event.stopPropagation();
                 this.menuId = menuOpen ? null : widget.id;
                 this.menuError = "";
+                this.menuNeedsRoom = false;
                 this.requestUpdate();
               }}
             >
@@ -1025,7 +1564,8 @@ export class FloorplanWidgetLayer extends LitElement {
             </button>`
           : nothing}
       </header>
-      <div class="fw-body">${this.renderBody(widget)}</div>
+      ${/* 编辑态内容只是预览（半透明、点不动）：inert 同时把它移出 Tab 序，键盘也走不到那些此刻不该响应的按钮 */ nothing}
+      <div class="fw-body" ?inert=${this.edit}>${this.renderBody(widget)}</div>
       ${menuOpen ? this.renderMenu(widget) : nothing}
     </section>`;
   }
@@ -1290,7 +1830,7 @@ export class FloorplanWidgetLayer extends LitElement {
           </div>`
         : nothing}
       ${alarm
-        ? html`<div class="fw-row is-static" role="button" tabindex="0" data-entity-id=${alarm} @click=${() => fireMoreInfo(this, alarm)}>
+        ? html`<div class="fw-row is-static" role="button" tabindex="0" data-entity-id=${alarm} @click=${() => this.openMoreInfo(alarm)} @keydown=${(event: KeyboardEvent) => this.onRowKeydown(event, () => this.openMoreInfo(alarm))}>
             <span class="fw-dot"><ha-icon icon="mdi:shield-home-outline"></ha-icon></span>
             <span class="fw-line"><b>${states[alarm].attributes.friendly_name ?? alarm.slice("alarm_control_panel.".length)}</b><small>${stateText(this.hass, states[alarm].state)}</small></span>
           </div>`
@@ -1325,7 +1865,9 @@ export class FloorplanWidgetLayer extends LitElement {
   // ---------------- 编辑态：面板 / 菜单 ----------------
 
   private renderPalette(): TemplateResult {
-    return html`<div class="fw-palette" role="dialog" aria-label=${localize(this.hass, "floorplan.board_edit")} ref=${this.paletteRef}>
+    return html`<div class="fw-palette" role="dialog" aria-label=${localize(this.hass, "floorplan.board_edit")}
+      ${ref(this.paletteRef)}
+    >
       <header class="fw-palette-head">
         <b>${localize(this.hass, "floorplan.board_edit")}</b>
         <div class="fw-palette-actions">
@@ -1340,12 +1882,26 @@ export class FloorplanWidgetLayer extends LitElement {
           <button class="fw-btn is-accent is-wide" @click=${() => this.emitEdit(false)}>${localize(this.hass, "floorplan.board_done")}</button>
         </div>
       </header>
-      <p class="fw-palette-hint">${localize(this.hass, "floorplan.widget_drag_hint")}</p>
-      ${this.palette === "card"
-        ? this.renderCardPicker()
-        : this.palette === "custom"
-          ? this.renderCustomPicker()
-          : this.renderTypePicker()}
+      <button
+        class="fw-palette-toggle"
+        aria-expanded=${this.paletteOpen ? "true" : "false"}
+        aria-controls="fw-widget-picker"
+        @click=${() => {
+          this.paletteOpen = !this.paletteOpen;
+          this.requestUpdate();
+        }}
+      >
+        <ha-icon icon="mdi:plus"></ha-icon><span>${localize(this.hass, "floorplan.board_add")}</span
+        ><ha-icon class="fw-chevron" icon="mdi:chevron-down"></ha-icon>
+      </button>
+      ${this.paletteOpen
+        ? html`<div class="fw-palette-picker" id="fw-widget-picker">
+            ${this.palette === "card" ? this.renderCardPicker() : this.palette === "custom" ? this.renderCustomPicker() : this.renderTypePicker()}
+          </div>`
+        : nothing}
+      <p class="fw-palette-hint" id="fw-drag-hint">
+        ${localize(this.hass, this.compact ? "floorplan.widget_drag_hint_compact" : "floorplan.widget_drag_hint")}
+      </p>
     </div>`;
   }
 
@@ -1470,7 +2026,7 @@ export class FloorplanWidgetLayer extends LitElement {
     this.requestUpdate();
   }
 
-  /** 新挂件放进最空的一个角；四个角都有人了就放视口中间。 */
+  /** 新挂件放进最空的一个角；四个角都有人了就放视口中间。落点即使撞上编辑面板或抽屉，摆位时也会被让到面板旁边。 */
   private addWidget(type: FloorplanWidgetType, card?: Record<string, unknown>): void {
     const docks: WidgetDock[] = ["top-right", "bottom-right", "bottom-left", "top-left"];
     const dock =
@@ -1483,12 +2039,6 @@ export class FloorplanWidgetLayer extends LitElement {
       views: ["2d", "3d"],
       anchor: dock ? { kind: "dock", dock, order: 0 } : { kind: "screen", x: 0.5, y: 0.5 }
     };
-    // 添加面板就停在左上角：新挂件放那儿等于看不见（被面板盖住），先放在面板右侧
-    if (dock === "top-left" && this.palette) {
-      const box = this.getBoundingClientRect();
-      const half = WIDGET_WIDTH[widget.size] / 2;
-      widget.anchor = { kind: "screen", x: three(320 + half, box.width), y: three(72, box.height) };
-    }
     if (card) widget.card = card;
     this.emitWidgets([...this.widgets, widget]);
   }
@@ -1591,12 +2141,19 @@ export class FloorplanWidgetLayer extends LitElement {
     }
     const plan = placed ? this.toPlan?.(placed.x + placed.w / 2, placed.y + placed.h + PLAN_LIFT_PX) : null;
     if (!plan) {
-      this.menuError = localize(this.hass, "floorplan.widget_pin_failed" as TranslationKey);
-      this.requestUpdate();
+      this.setMenuError(localize(this.hass, "floorplan.widget_pin_failed" as TranslationKey));
       return;
     }
-    this.menuError = "";
+    this.setMenuError("");
     this.patchWidget(widget.id, { anchor: { kind: "plan", floor_id: plan.floorId, x: round3(plan.mx), y: round3(plan.my) } });
+  }
+
+  /** 菜单里多一行提示就多占一行高：下一帧按新的整体占位重摆，贴着下沿的挂件不会因此被裁。 */
+  private setMenuError(text: string): void {
+    if (this.menuError === text) return;
+    this.menuError = text;
+    this.remeasure = true;
+    this.requestUpdate();
   }
 
   /** 挂件此刻在层内的位置（样式里的 left/top + 量出来的宽高）；还没摆过返回 null。 */
@@ -1626,18 +2183,37 @@ export class FloorplanWidgetLayer extends LitElement {
 
   private emitEdit(edit: boolean): void {
     this.menuId = null;
-    this.palette = null;
+    this.palette = "root";
+    this.paletteOpen = false;
+    this.flushMove();
     this.dispatchEvent(new CustomEvent("board-edit", { detail: { edit }, composed: true }));
   }
 
   // ---------------- 拖动 ----------------
 
+  /** 在这块挂件上面按下算不算「想拖挂件」：挂件设置里的按钮、「…」自己有动作，在它们上面起手不算。 */
+  private isControl(target: EventTarget | null): boolean {
+    return !!((target as Element | null)?.closest?.(".fw-menu, .fw-more, button, a, input, select, textarea, [role='button']"));
+  }
+
+  /** 编辑态整块挂件都是把手（标题、内容都行）：按下即记起点，挪出 4px 才算开始拖。 */
   private dragStart(event: PointerEvent, widget: FloorplanWidget): void {
     // 窄屏里挂件跟着内容排，没有摆位可拖：增删、恢复默认照常可用
-    if (this.compact || !this.edit || (event.pointerType === "mouse" && event.button !== 0)) return;
-    const head = event.currentTarget as HTMLElement;
-    const el = head.closest<HTMLElement>(".fw");
+    if (this.compact) return;
+    const el = (event.currentTarget as HTMLElement).closest<HTMLElement>(".fw");
     if (!el) return;
+    if (!this.edit) {
+      // 平时不开放拖动（要和平移户型、点挂件里的按钮分开）：按住挪远了就提示「先点编辑挂件」。
+      // 挂件没有捕获指针，指针一移出挂件就收不到 move / up，所以这一次按压挂在 window 上看。
+      // 标题栏平时是 role=button（键盘可点），不算「控件」：用户最先就是去抓它
+      const onHead = !!(event.target as Element | null)?.closest?.(".fw-head");
+      if (this.isControl(event.target) && !onHead) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      this.watchPress(event);
+      return;
+    }
+    if (this.isControl(event.target)) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     this.menuId = null;
     this.drag = {
       id: widget.id,
@@ -1651,7 +2227,7 @@ export class FloorplanWidgetLayer extends LitElement {
     };
     // 拖动过程中不断读 offsetLeft 逼浏览器回流，所以先记下尺寸
     this.dragSize = { w: el.offsetWidth, h: el.offsetHeight };
-    head.setPointerCapture?.(event.pointerId);
+    el.setPointerCapture?.(event.pointerId);
     this.requestUpdate();
   }
 
@@ -1670,6 +2246,7 @@ export class FloorplanWidgetLayer extends LitElement {
     const el = this.renderRoot.querySelector<HTMLElement>(`.fw[data-id="${cssEscape(widget.id)}"]`);
     if (!el) return;
     el.classList.add("is-dragging");
+    this.classList.add("is-dragging");
     const rect = clampToViewport(
       { x: drag.left + dx, y: drag.top + dy, w: this.dragSize.w, h: this.dragSize.h },
       { w: this.clientWidth, h: this.clientHeight }
@@ -1683,25 +2260,111 @@ export class FloorplanWidgetLayer extends LitElement {
     if (!drag || drag.id !== widget.id) return;
     this.drag = null;
     (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
-    this.renderRoot.querySelector<HTMLElement>(`.fw[data-id="${cssEscape(widget.id)}"]`)?.classList.remove("is-dragging");
+    this.classList.remove("is-dragging");
+    const el = this.renderRoot.querySelector<HTMLElement>(`.fw[data-id="${cssEscape(widget.id)}"]`);
+    el?.classList.remove("is-dragging");
     if (!drag.moved) return;
     // 落点按挂件松手时的真实位置算，不是按下时的起点
-    const el = this.renderRoot.querySelector<HTMLElement>(`.fw[data-id="${cssEscape(widget.id)}"]`);
     const rect: Box = {
       x: parseFloat(el?.style.left || "") || drag.left,
       y: parseFloat(el?.style.top || "") || drag.top,
       w: this.dragSize.w,
       h: this.dragSize.h
     };
+    // 松手后浏览器还会补一次 click，不能让它变成「点标题」
+    this.suppressHeadClick = true;
+    this.commitAnchor(widget, this.anchorFor(widget, rect));
+  }
+
+  /**
+   * 松手位置 → 锚点。近角停靠，否则记视口比例；钉在户型上的只要不是拖去角落停靠，就还钉着
+   * （按新位置换算户型坐标），落到了户型外才退回自由位置。
+   */
+  private anchorFor(widget: FloorplanWidget, rect: Box): WidgetAnchor {
     const others = this.widgets.filter((item) => item.id !== widget.id);
     let anchor: WidgetAnchor = dropAnchor(rect, { w: this.clientWidth, h: this.clientHeight }, others);
-    // 钉在户型上的挂件：只要不是拖去角落停靠，就还钉着（按新位置换算户型坐标）；落到了户型外才退回自由位置
     if (widget.anchor.kind === "plan" && anchor.kind !== "dock") {
       const plan = this.toPlan?.(rect.x + rect.w / 2, rect.y + rect.h + PLAN_LIFT_PX);
       if (plan) anchor = { kind: "plan", floor_id: plan.floorId, x: round3(plan.mx), y: round3(plan.my) };
     }
-    this.suppressHeadClick = true;
+    return anchor;
+  }
+
+  private commitAnchor(widget: FloorplanWidget, anchor: WidgetAnchor): void {
     this.emitWidgets(this.widgets.map((item) => (item.id === widget.id ? { ...item, anchor } : item)));
+  }
+
+  /** 键盘挪挂件：编辑态聚焦某块挂件后，方向键一下挪 10px（按住 Shift 40px），同样绕开面板、不出视口。 */
+  private widgetKeydown(event: KeyboardEvent, widget: FloorplanWidget): void {
+    const delta = this.edit && !this.compact ? ARROW_DELTA[event.key] : undefined;
+    if (!delta) return;
+    event.preventDefault();
+    const placed = this.placedRect(widget.id);
+    const el = this.renderRoot.querySelector<HTMLElement>(`.fw[data-id="${cssEscape(widget.id)}"]`);
+    if (!placed || !el) return;
+    const viewport: Viewport = { w: this.clientWidth, h: this.clientHeight };
+    const step = event.shiftKey ? KEY_MOVE_LARGE_PX : KEY_MOVE_PX;
+    let rect = clampToViewport({ x: placed.x + delta[0] * step, y: placed.y + delta[1] * step, w: placed.w, h: placed.h }, viewport);
+    const others = this.visibleWidgets()
+      .filter((item) => item.id !== widget.id)
+      .map((item) => this.placedRect(item.id))
+      .filter((item): item is Box => item !== null);
+    for (const obstacle of this.obstacles) rect = dodgeRect(rect, obstacle, viewport, WIDGET_GAP, others) ?? rect;
+    this.place(el, rect.x, rect.y);
+    // 连按方向键不必每下都回写：攒着，停手后写一次（结束编辑态前由 flushMove 补写）
+    this.pendingMove = { widget, anchor: this.anchorFor(widget, rect) };
+    if (this.moveTimer) clearTimeout(this.moveTimer);
+    this.moveTimer = setTimeout(() => this.flushMove(), MOVE_COMMIT_MS);
+  }
+
+  private pendingMove: { widget: FloorplanWidget; anchor: WidgetAnchor } | null = null;
+
+  private flushMove(): void {
+    if (this.moveTimer) {
+      clearTimeout(this.moveTimer);
+      this.moveTimer = null;
+    }
+    const pending = this.pendingMove;
+    if (!pending) return;
+    this.pendingMove = null;
+    this.commitAnchor(pending.widget, pending.anchor);
+  }
+
+  /**
+   * 平时按住挂件挪了 NUDGE_SLOP_PX 以上：他多半是想拖。拖动只在编辑态开放，所以挂件不跟着走，
+   * 只提示一句「先点编辑挂件」。没有写权限的人进不了编辑态，不提。
+   */
+  /** 平时按住挂件挪动超过阈值：提示「要挪位置先进编辑挂件」。只在 window 上看这一次按压，松手即撤。 */
+  private watchPress(event: PointerEvent): void {
+    const { clientX: x, clientY: y } = event;
+    const stop = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+    const onMove = (moved: PointerEvent) => {
+      if (Math.hypot(moved.clientX - x, moved.clientY - y) < NUDGE_SLOP_PX) return;
+      stop();
+      this.showNudge();
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  }
+
+  private showNudge(): void {
+    if (this.edit || !this.canNudge()) return;
+    this.nudgeShown = true;
+    this.requestUpdate();
+    if (this.nudgeTimer) clearTimeout(this.nudgeTimer);
+    this.nudgeTimer = setTimeout(() => {
+      this.nudgeShown = false;
+      this.requestUpdate();
+    }, NUDGE_TTL_MS);
+  }
+
+  private canNudge(): boolean {
+    return !this.compact && canWriteDashboardConfig(this.hass?.user);
   }
 
   private suppressHeadClick = false;
@@ -1713,6 +2376,9 @@ export class FloorplanWidgetLayer extends LitElement {
   private rememberPress = (event: Event): void => {
     const { clientX, clientY } = event as PointerEvent;
     this.pressAt = { x: clientX, y: clientY };
+    // 「拖完那一下 click 不算点标题」只管紧接着的那一次：新一轮按下就重新算
+    // （拖动被系统打断——比如触摸被浏览器接管成滚动——不会有 click 跟上来，否则下一回真点击就被白白吞掉）
+    this.suppressHeadClick = false;
   };
 
   private dropDraggedClick = (event: Event): void => {
@@ -1731,10 +2397,21 @@ export class FloorplanWidgetLayer extends LitElement {
       return;
     }
     if (this.edit || (event.target as Element).closest?.(".fw-more")) return;
+    this.openWidget(widget);
+  }
+
+  /** 点挂件标题：有完整面板的类型打开抽屉对应页签；灯光、场景跳到仪表盘对应视图。 */
+  private openWidget(widget: FloorplanWidget): void {
+    if (this.edit) return;
     const tab = DETAIL_TAB[widget.type];
     if (tab) this.dispatchEvent(new CustomEvent("board-detail", { detail: { tab }, composed: true }));
     else if (widget.type === "lights") navigateToDashboardView("lighting");
     else if (widget.type === "scenes") navigateToDashboardView("scenes");
+  }
+
+  private openMoreInfo(entityId: string): void {
+    if (this.edit) return;
+    fireMoreInfo(this, entityId);
   }
 
   // ---------------- 动作 ----------------

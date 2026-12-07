@@ -368,6 +368,25 @@ export function loadIsoViewConfig(): { yaw: number; pitch: number } | null {
   }
 }
 
+const NEAR_WALLS_STORAGE_KEY = "lucore.floorplan.near-walls.v1";
+
+/** 「面向我的墙变矮」是看图习惯而不是户型配置：存在这台浏览器里，默认关（整墙、门窗都在）。 */
+export function loadNearWallsPref(): boolean {
+  try {
+    return localStorage.getItem(NEAR_WALLS_STORAGE_KEY) === "1";
+  } catch (_error) {
+    return false;
+  }
+}
+
+export function saveNearWallsPref(lowered: boolean): void {
+  try {
+    localStorage.setItem(NEAR_WALLS_STORAGE_KEY, lowered ? "1" : "0");
+  } catch (_error) {
+    // 隐私模式/配额异常时静默放弃持久化，本次会话内仍然生效
+  }
+}
+
 export function saveIsoViewConfig(config: { yaw: number; pitch: number }): void {
   const yaw = ((Math.round(config.yaw) % 360) + 360) % 360;
   const pitch = Math.min(Math.max(config.pitch, ISO_PRESET.minPitch), ISO_PRESET.maxPitch);

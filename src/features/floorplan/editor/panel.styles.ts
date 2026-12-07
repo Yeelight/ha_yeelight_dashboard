@@ -248,7 +248,9 @@ export const floorplanEditorStyles = css`
 .ai-settings .hint.warn { color: var(--warning-color, #f39c12); }
 /* 侧栏分三段：头部（楼层 + 工具）固定、中部属性区滚动、底部保存条固定。
    以前整列共用一个 overflow-y，滚到最底下才发现保存按钮，改一点东西还要再滚回去。 */
-.side { position: relative; width: 296px; border-left: 1px solid var(--fp-line, #2f333b); display: flex; flex-direction: column; min-height: 0; background: var(--fp-surface, #1b1e25); }
+/* 901px 以上侧栏随视口收放：1024 宽的笔记本上定宽 296px（含边框 297px）会把画布挤到 700px 出头，
+   窄一档（24vw，下限 236px）把宽度还给画布；1440 以上回到 296px。 */
+.side { position: relative; width: clamp(236px, 24vw, 296px); border-left: 1px solid var(--fp-line, #2f333b); display: flex; flex-direction: column; min-height: 0; background: var(--fp-surface, #1b1e25); }
 .side-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--fp-line, #2f333b); }
 .side-tools { display: flex; gap: 4px; }
 .side-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }

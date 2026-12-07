@@ -17,6 +17,8 @@ export type EntityTileOptions = {
   trailing?: (entity: NormalizedEntity) => TemplateResult | typeof nothing;
   /** 调用方算好的第二行读数（上次触发 / 上次激活等），有值时压过亮度与厂商型号。 */
   reading?: string;
+  /** 需要留意的行（未锁的门、触发的报警）：状态圆和状态文字走警示色；不传就是普通行。 */
+  tone?: "warn" | "danger" | "";
 };
 
 /**
@@ -41,14 +43,15 @@ export function renderEntityTile(
     if (!action || !("runEntityAction" in host)) return;
     void host.runEntityAction(entity, action);
   };
-  // 场景、按钮这类没有状态文案的实体，用动作文案告诉用户状态圆按下会发生什么。
-  const stateText = entityStateText(hass, entity) || (action ? actionLabel(hass, entity, action) : "");
+  // 场景、按钮这类没有状态文案的实体，用动作文案告诉用户状态圆按下会发生什么；
+  // 调用方已经给了第二行读数（「上次激活 1 小时前」）时不再补动作文案，否则读成「激活 · 上次激活 1 小时前」。
+  const stateText = entityStateText(hass, entity) || (action && !options.reading ? actionLabel(hass, entity, action) : "");
   const reading = options.reading ?? (options.detailed ? lightReading(hass, entity) : options.showDevice ? deviceLabel(entity) : "");
   const trailing = options.trailing?.(entity) ?? nothing;
   const icon = html`<ha-icon .icon=${entity.icon}></ha-icon>`;
   return html`
     <div
-      class=${`${className} domain-${entity.domain} ${entity.state === "on" ? "active" : ""} ${entity.available ? "" : "muted"}${trailing !== nothing ? " has-trailing" : ""}`}
+      class=${`${className} domain-${entity.domain} ${entity.state === "on" ? "active" : ""} ${entity.available ? "" : "muted"}${options.tone ? ` attention ${options.tone}` : ""}${trailing !== nothing ? " has-trailing" : ""}`}
       style=${lightColorStyle(entity) || nothing}
     >
       ${action

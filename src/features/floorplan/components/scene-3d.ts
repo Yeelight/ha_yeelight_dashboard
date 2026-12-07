@@ -53,8 +53,9 @@ import {
 export { Vector3 };
 // 自然光输入也从这里出去：宿主动态 import 的是本模块，不必再引 environment-light。
 export { readEnvironmentInput, type EnvironmentInput, type EnvironmentPreset } from "./environment-light";
-import type { EnvironmentBackdrop } from "../../../domain/floorplan/environment-config";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import type { EnvironmentBackdrop } from "../../../domain/floorplan/environment-config";
+import { createSceneEnvironment, type SceneEnvironment } from "./scene-3d-environment";
 
 import {
   environmentSignature,
@@ -64,11 +65,12 @@ import {
 } from "./environment-light";
 
 import {
-  WALL_THICKNESS_M,
   edgeInwardNormal,
   formatArea,
+  layerWallThickness,
   openRatioFromPosition,
   pointInPolygon,
+  polygonArea,
   r7,
   roomArea
 } from "../../../domain/floorplan/geometry";
@@ -158,12 +160,23 @@ const JAMB_PITCH_DEG = 55;
 const WINDOW_HEAD_BAND_M = 0.3;
 /** 名牌离地高度（米）：压在家具的视线高度以下，不再浮在墙顶上方。 */
 const LABEL_HEIGHT_M = 0.42;
-/** 房名在屏幕上的最小字号（像素）：低于它读不出来，名牌按比例放大到这个字号；再小就藏。 */
-const LABEL_TITLE_MIN_PX = 14;
+/** 房名在屏幕上的最小字号（像素）：低于它读不出来，名牌按比例放大到这个字号；放大到头仍不够的按差距淡出。 */
+const LABEL_TITLE_MIN_PX = 16;
+/** 窄视口（手机竖屏的卡片）的最小字号：画布只有三百多像素宽，硬撑 16px 名牌会互相挤掉。 */
+const LABEL_TITLE_MIN_PX_NARROW = 12;
+/** 视口宽度低于它按窄屏字号走。 */
+const LABEL_NARROW_VIEWPORT_PX = 480;
 /** 房名在屏幕上的最大字号（像素）：放大到单个房间时名牌不再跟着长成巨幅标语。 */
 const LABEL_TITLE_MAX_PX = 30;
-/** 名牌为了够到最小字号最多放大多少倍：再小的房间（远处的小卫生间）干脆不显示。 */
-const LABEL_MAX_GROW = 2.2;
+/**
+ * 名牌为了够到最小字号最多放大多少倍。
+ *
+ * 早先是 2.2：10m 宽的户型在手机竖屏里整层入画时房名原生只有 2~3px，放大 2.2 倍仍不到 9px，
+ * 整层名牌全被淡出藏掉；桌面端也有房间放大到极限仍够不到当时的 14px，只能半透明显示（房名"又小又淡"）。
+ * 名牌贴图按 64px 字号画，6 倍以内仍是在缩小贴图，不会糊；放大后的重叠交给逐块避让
+ * （近的留、被压住的藏），不再靠字号上限压密度。
+ */
+const LABEL_MAX_GROW = 6;
 /** 名牌淡出：放大到极限仍不到最小字号的名牌，从最小字号起越小事越淡，字号低于这个值就不再显示。 */
 const LABEL_FADE_HIDE_PX = 9;
 /** 墙脚环境光遮蔽条的宽度（米）。 */
@@ -210,6 +223,10 @@ const FIXTURE_EMISSIVE_GAIN = 1.3;
 const ROOM_LIGHT_SHADOW_COUNT = 1;
 /** 房灯投影贴图边长：只够看清家具落地的影子，不需要太阳阴影那么细。 */
 const ROOM_LIGHT_SHADOW_MAP = 512;
+/** 太阳阴影相机的半宽（米）：按户型尺寸给，太阳高时够用；低太阳时 applyEnvironmentLighting 按高度放宽。 */
+const SUN_SHADOW_SPAN_M = 12;
+/** 太阳阴影的 normalBias ≈ 4 个贴图 texel（跨度 24 m、贴图 2048）；阴影范围放宽时按比例放大。 */
+const SUN_SHADOW_NORMAL_BIAS = 0.05;
 
 /**
  * 家具高度（米）的兜底表。
@@ -813,7 +830,7 @@ export function layerExtent(layer: FloorplanGeometryLayer): { minX: number; minY
     maxY = Math.max(maxY, item.at[1] + r);
   }
   if (!Number.isFinite(minX)) return { minX: -0.5, minY: -0.5, maxX: 0.5, maxY: 0.5 };
-  const pad = WALL_THICKNESS_M / 2 + CAMERA_FIT_PADDING_M;
+  const pad = layerWallThickness(layer) / 2 + CAMERA_FIT_PADDING_M;
   return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
 }
 
@@ -878,7 +895,12 @@ export function buildFloorGroup(
    * 椅子变凳子、门变竖条。墙高必须参与建几何，不能事后缩放。
    * 门洞 2.05m / 窗台高这些绝对尺寸也跟着走：墙不低于洞口时洞口才成立。
    */
-  wallHeightM: number = CUT_WALL_HEIGHT_M
+  wallHeightM: number = CUT_WALL_HEIGHT_M,
+  /**
+   * 重建前那一组的 wallView（宿主换代时传旧组的）：把每面墙"上一帧是不是近墙"的迟滞状态搬过来。
+   * 不传的话新组按严格阈值重判，视角恰好落在迟滞带里时，一次设备状态更新就会让一面矮墙突然长回整墙。
+   */
+  previousRule?: WallViewRule
 ): Group {
   const group = new Group();
   // 全高模式下不能用"墙顶"当地板/贴图的参考平面，统一走这个局部量
@@ -959,7 +981,12 @@ export function buildFloorGroup(
     normalScale: new Vector2(0.35, 0.35),
     color: new Color(`#${floorTint.getHexString()}`).multiplyScalar(0.62),
     roughness: 0.96,
-    metalness: 0
+    metalness: 0,
+    // 楼板整块躺在房间地面正下方：深度上再往后推一点，远处 / 低俯仰角下不与地面抢同一个深度值
+    //（见下面楼板定位处的说明）
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1
   });
   // 户外栏杆：深色金属扶手与立柱 + 透明玻璃栏板
   const railingMaterial = new MeshStandardMaterial({
@@ -1145,7 +1172,29 @@ export function buildFloorGroup(
   };
   const wallHex = `#${wallColor.getHexString()}`;
   // 地面：没自定义时沿用主题派生的木地板；自定义了就按"材质 + 颜色"现画贴图
+  // 房间多边形会互相重叠：AI 识图常把客餐厅画成一整块、再把卧室落在里面。两块地面完全共面时
+  // 谁盖住谁只取决于深度值的浮点舍入——转视角时整片地面在两种地板之间翻来覆去，就是"闪烁的色块"。
+  // 按面积分层（最大的 0 层，依次往下），小房间永远压在大房间上。
+  const floorTier = new Map<string, number>();
+  layer.rooms
+    .map((room, index) => ({ roomId: room.roomId, area: Math.abs(polygonArea(room.polygon)), index }))
+    .sort((a, b) => b.area - a.area || a.index - b.index)
+    .forEach((entry, tier) => floorTier.set(entry.roomId, tier));
   const floorMaterialFor = (room: FloorplanRoomGeometry, lit: boolean): MeshStandardMaterial => {
+    const tier = floorTier.get(room.roomId) ?? 0;
+    if (tier === 0) return baseFloorMaterialFor(room, lit);
+    // polygonOffset 按深度缓冲的最小刻度把小房间往相机方向提，不挑 GPU 的深度精度：
+    // 每层 2 个刻度（24 位深度、15 米处一个刻度约 7 微米），十层也只相当于地面抬了零点一毫米，
+    // 碰不到 6 毫米高的墙脚暗带；层数进缓存键，同层的亮 / 不亮、各房间各一份材质。
+    return cachedStyle(`floor-tier|${tier}|${lit ? "lit" : "plain"}|${room.roomId}`, () => {
+      const material = baseFloorMaterialFor(room, lit).clone();
+      material.polygonOffset = true;
+      material.polygonOffsetFactor = 0;
+      material.polygonOffsetUnits = -tier * 2;
+      return material;
+    });
+  };
+  const baseFloorMaterialFor = (room: FloorplanRoomGeometry, lit: boolean): MeshStandardMaterial => {
     const style = room.floor;
     const kind = style?.material ?? "wood";
     // 选了木地板但没指定颜色 = 保持默认观感
@@ -1304,12 +1353,17 @@ export function buildFloorGroup(
   // 没有画成房间的连通段）此前是完全露底的——从斜上方看就是一块块黑窟窿。
   // 铺一张比外轮廓各大 2% 的薄板，压在房间地面之下 1cm，
   // 让"没画房间的地方"读作地板延伸，而不是缺了一块。
+  //
+  // 板顶真的要落到 −1cm：以前 position.y = −0.021、板厚 0.04，板顶只在地面的 −1mm，
+  // 相机退到十几米外时 1mm 已接近深度缓冲的分辨率，地面与楼板在同一片像素上轮流赢，
+  // 转动视角就是一块块闪烁的暗色斑（楼板色比地面深 38%），转远了又"恢复正常"。
+  // 配合材质上的 polygonOffset，近处低角度也不会再抢。
   {
     const site = new Mesh(
       new BoxGeometry(extent.width * 1.04, 0.04, extent.depth * 1.04),
       siteSlabMaterial
     );
-    site.position.set(0, -0.021, 0);
+    site.position.set(0, -0.03, 0);
     site.receiveShadow = true;
     group.add(site);
   }
@@ -1332,7 +1386,8 @@ export function buildFloorGroup(
   // ── 墙体 ──
   // 墙线的 left 侧是平面法向 (−uy, ux) 的一侧；盒子绕 y 轴转 −angle 之后，
   // 本地 +z 面正对着 left 侧，本地 −z 面正对着 right 侧——两面墙各用各的房间墙面样式。
-  const thickness = WALL_THICKNESS_M;
+  // 墙厚跟文档走（默认 0.12）：墙身、门窗套、转角短墙的判定都按这一个值
+  const thickness = layerWallThickness(layer);
   // 墙比矮墙高不出多少时（自定义的低墙）不做矮墙形态，只保留实墙
   const stubHeight = wallH > NEAR_WALL_HEIGHT_M + 0.15 ? NEAR_WALL_HEIGHT_M : 0;
   type WallPiece = { start: number; end: number; bottom: number; top: number };
@@ -1547,8 +1602,9 @@ export function buildFloorGroup(
       const mesh = new Mesh(geometry, floorMaterialFor(room, lit));
       mesh.position.y = lit ? 0.004 : 0;
       mesh.receiveShadow = true;
-      // 标记房间 id：仪表盘点地面要能打开这个房间的设备清单（pickRoomAt）
+      // 标记房间 id：仪表盘点地面要能打开这个房间的设备清单（pickRoomAt）；面积用来在重叠地面里挑最小的那间
       mesh.userData.roomId = room.roomId;
+      mesh.userData.roomArea = floorTier.has(room.roomId) ? Math.abs(polygonArea(room.polygon)) : 0;
       group.add(mesh);
 
       // 墙脚暗带：房间每条边内侧贴一条，深色那一边贴墙
@@ -1584,15 +1640,15 @@ export function buildFloorGroup(
     // 每块板落在哪、朝哪开，不在这里另算：opening-models 从 2D 符号推出板件
     // （类型 / 铰链端 / 内外开向 / 门高 / 窗台高全部跟随配置），
     // 这里只把平面线段立成有厚度的网格——2D 与 3D 于是不可能各画各的。
-    // 一樘门窗的全部模型装进一组：它所在的那节墙降成矮墙时整组收起（applyWallView）；
+    // 一樘门窗的全部模型装进一组：它所在的那节墙降成矮墙时，窗整组收起、门照旧立着（applyWallView）；
     // 立挺另成一组，只在低俯仰角显示。两件事都在运行期切显隐，不重建几何。
-    const mountOpening = (fixtureId: string): { node: Group; jambs: Group } => {
+    const mountOpening = (fixtureId: string, kind: "door" | "window"): { node: Group; jambs: Group } => {
       const node = new Group();
       const jambs = new Group();
       node.add(jambs);
       jambNodes.push(jambs);
       const sideIndex = wallOfFixture.get(fixtureId);
-      if (sideIndex !== undefined) wallOpenings.push({ node, side: sideIndex });
+      if (sideIndex !== undefined) wallOpenings.push({ node, side: sideIndex, kind });
       group.add(node);
       return { node, jambs };
     };
@@ -1636,7 +1692,7 @@ export function buildFloorGroup(
       if (!edge) continue;
       const top = Math.min(glassWall, sill + (win.height ?? 1.4));
       const glassHeight = Math.max(0.2, top - sill);
-      const { node, jambs } = mountOpening(win.id);
+      const { node, jambs } = mountOpening(win.id, "window");
       for (const panel of panels) {
         const glass = addPanel(node, panel, windowMaterial, win.id);
         glass.castShadow = false;
@@ -1652,7 +1708,7 @@ export function buildFloorGroup(
       // 12cm 厚的深色端面在斜视下就是两条竖带，看起来像渲染接缝。
       // 补上立挺把侧壁包进去之后，观感才从"墙上的洞"变成"一扇窗"。
       for (const frameY of [sill, top]) {
-        const rail = new Mesh(new BoxGeometry(win.width, 0.035, WALL_THICKNESS_M * 0.96), windowFrameMaterial(win));
+        const rail = new Mesh(new BoxGeometry(win.width, 0.035, thickness * 0.96), windowFrameMaterial(win));
         rail.position.set(edge.x, frameY, edge.z);
         rail.rotation.y = -edge.angle;
         node.add(rail);
@@ -1660,7 +1716,7 @@ export function buildFloorGroup(
       // 竖向立挺只在低角度画：俯视时它贴在浅色墙上就是一条条短竖线，
       // 会被当成渲染接缝；低角度看进洞里时，它把洞口侧壁包成"一扇窗"。
       for (const side of [-1, 1]) {
-        const jamb = new Mesh(new BoxGeometry(0.04, glassHeight, WALL_THICKNESS_M * 0.96), windowFrameMaterial(win));
+        const jamb = new Mesh(new BoxGeometry(0.04, glassHeight, thickness * 0.96), windowFrameMaterial(win));
         const offset = (win.width / 2 - 0.02) * side;
         jamb.position.set(edge.x + Math.cos(edge.angle) * offset, sill + glassHeight / 2, edge.z + Math.sin(edge.angle) * offset);
         jamb.rotation.y = -edge.angle;
@@ -1674,7 +1730,7 @@ export function buildFloorGroup(
       const edge = edgePlacement(poly, door.edgeIndex ?? 0, door.offsetRatio ?? 0.5, center);
       if (!edge) continue;
       const doorHeight = doorLeafHeight(door, wallH);
-      const { node, jambs } = mountOpening(door.id);
+      const { node, jambs } = mountOpening(door.id, "door");
       for (const panel of panels) {
         const leaf = addPanel(node, panel, doorPartMaterial(door, panel.role), door.id);
         leaf.castShadow = panel.role !== "track" && panel.role !== "glass" && panel.role !== "threshold";
@@ -1687,7 +1743,7 @@ export function buildFloorGroup(
       }
       // 门套立挺只在低角度画（理由同窗）
       for (const side of [-1, 1]) {
-        const jamb = new Mesh(new BoxGeometry(0.04, doorHeight, WALL_THICKNESS_M * 0.96), doorPartMaterial(door, "frame"));
+        const jamb = new Mesh(new BoxGeometry(0.04, doorHeight, thickness * 0.96), doorPartMaterial(door, "frame"));
         const offset = (door.width / 2 + 0.02) * side;
         jamb.position.set(edge.x + Math.cos(edge.angle) * offset, doorHeight / 2, edge.z + Math.sin(edge.angle) * offset);
         jamb.rotation.y = -edge.angle;
@@ -1697,7 +1753,7 @@ export function buildFloorGroup(
       // 再横一根梁就是悬在墙顶上的一截短杆
       if (doorHeight < wallH - 0.01) {
         const head = new Mesh(
-          new BoxGeometry(door.width + 0.04, 0.04, WALL_THICKNESS_M * 0.96),
+          new BoxGeometry(door.width + 0.04, 0.04, thickness * 0.96),
           doorPartMaterial(door, "frame")
         );
         head.position.set(edge.x, doorHeight, edge.z);
@@ -1925,8 +1981,15 @@ export function buildFloorGroup(
     }
   }
 
-  group.userData.wallView = { sides: wallSides, openings: wallOpenings, jambs: jambNodes, piers: wallPiers, wallHeight: wallH } satisfies WallViewRule;
-  applyWallView(group, yawDeg, pitchDeg);
+  group.userData.wallView = {
+    sides: wallSides,
+    openings: wallOpenings,
+    jambs: jambNodes,
+    piers: wallPiers,
+    wallHeight: wallH,
+    wallThickness: thickness
+  } satisfies WallViewRule;
+  applyWallView(group, yawDeg, pitchDeg, previousRule);
   return group;
 }
 
@@ -2196,13 +2259,22 @@ export type RoomLightInfo = {
   colorTempKelvin: number | null;
 };
 
-/** 色温 → 灯光颜色。2700K 偏橙、6500K 偏冷白。 */
-function kelvinToColor(kelvin: number | null): Color {
-  const k = kelvin ?? 3000;
-  if (k <= 3000) return new Color(0xffe2bd);
-  if (k >= 6000) return new Color(0xf4f8ff);
-  const t01 = (k - 3000) / 3000;
-  return new Color(0xffe2bd).lerp(new Color(0xf2f7ff), t01);
+/** 色温轨迹的三个锚点：2200K 偏橙（烛光 / 白炽灯的暖）、3000K 暖白、6000K 冷白。 */
+const KELVIN_WARM = 0xffc48c;
+const KELVIN_SOFT = 0xffe2bd;
+const KELVIN_COOL = 0xf2f7ff;
+
+/**
+ * 色温 → 灯光颜色。3000K 以下暖白、6000K 以上冷白，中间线性过渡。
+ * warmth（0–1，太阳越低越大）把色温往下探：3000K 的灯入夜后约 2500K，冷白灯只略暖，不低于 2200K；
+ * warmth 为 0 时与不带环境预设时完全一致（编辑器里的 3D 预览走的就是这条）。
+ */
+function kelvinToColor(kelvin: number | null, warmth = 0): Color {
+  const base = Math.max(kelvin ?? 3000, 3000);
+  const k = base - Math.min(1, Math.max(0, warmth)) * Math.min(base - 2200, 1400) * 0.6;
+  if (k >= 6000) return new Color(KELVIN_COOL);
+  if (k > 3000) return new Color(KELVIN_SOFT).lerp(new Color(KELVIN_COOL), (k - 3000) / 3000);
+  return new Color(KELVIN_SOFT).lerp(new Color(KELVIN_WARM), (3000 - k) / 800);
 }
 
 /**
@@ -2216,12 +2288,16 @@ function kelvinToColor(kelvin: number | null): Color {
  * 点光的阴影是立方体贴图，一盏灯要画 6 遍深度；聚光只要 1 遍。
  * 只给最大的几间开投影（ROOM_LIGHT_SHADOW_COUNT），贴图 512——
  * 家具脚下那圈落地的影子要看得出来，又不能把帧率拖垮。
+ *
+ * warmth（0–1）是自然光预设的 indoorWarmth：太阳越低房间灯越暖（见 kelvinToColor）。
  */
 export function buildRoomLights(
   layer: FloorplanGeometryLayer,
   roomLights: Map<string, RoomLightInfo>,
   /** 墙高（米）：光源要抬到这面墙的 72% 高处，全高模式不能还按剖切高度挂 */
-  wallHeightM: number = CUT_WALL_HEIGHT_M
+  wallHeightM: number = CUT_WALL_HEIGHT_M,
+  /** 室内灯光变暖的程度：自然光预设的 indoorWarmth，缺省不变暖 */
+  warmth: number = 0
 ): Group {
   const group = new Group();
   const center = layerCenter(layer);
@@ -2244,7 +2320,7 @@ export function buildRoomLights(
     // 编辑器预览（panel.roomLightsFor）给的是 0~255；≤1 当作已归一化，否则按 255 折算
     const level = info.brightness > 1 ? info.brightness / 255 : info.brightness;
     const light = new SpotLight(
-      kelvinToColor(info.colorTempKelvin),
+      kelvinToColor(info.colorTempKelvin, warmth),
       Math.max(0.02, level) * ROOM_LIGHT_INTENSITY,
       // 衰减半径按房间大小给，避免穿到隔壁
       Math.max(2.5, Math.min(9, halfDiag * 2 + 1.5)),
@@ -2313,26 +2389,32 @@ export type Scene3dContext = {
   setEnvironment?: (input?: EnvironmentInput | null) => EnvironmentPreset;
   /** 自然光灯具组（太阳、天光、环境光、补光）。宿主只该用 setEnvironment，不要自己拧灯 */
   lightRig?: { sun: DirectionalLight; hemi: HemisphereLight; ambient: AmbientLight; fill: DirectionalLight };
-  /** 主题舞台色（palette.background）：底图染色的基色，也是跟随 HA 时的场景背景 */
+  /** 主题舞台色（palette.background）：天空着色器画不出来时画布的 CSS 兜底色 */
   stageBackground?: Color;
+  /**
+   * 出一帧：先按相机更新天空 / 雾 / 云的朝向并推进天气动画（dt 秒，0 = 静止），再渲染。
+   * 带天气动画（云 / 雨 / 雪）时宿主必须走这里而不是 renderer.render，否则粒子不动。
+   * dynamicShadows：这一帧里有会投影的东西在动（扇叶），阴影贴图跟着重画；只有天气粒子在动时不必。
+   */
+  render?: (dt?: number, dynamicShadows?: boolean) => void;
+  /** 当前环境是否带动画（云 / 雨 / 雪）：宿主据此决定开不开 rAF 循环 */
+  readonly animated: boolean;
+  /** 带下落的雨 / 雪：比只有云飘动需要更密的帧 */
+  readonly precipitating?: boolean;
+  /** prefers-reduced-motion：关掉天气动画，粒子静止但仍然画 */
+  setMotionEnabled?: (enabled: boolean) => void;
+  /** 楼板尺寸（米）：户外的铺装围边、种植土、楼板阴影与地面平顶半径按它摆。建完楼层组后调用一次 */
+  setPlanSize?: (width: number, depth: number) => void;
+  /** 当前环境预设里"室内灯光该多暖"（0–1）：宿主把它并进房灯的重建键 */
+  readonly indoorWarmth?: number;
+  /** 户外环境（天空穹顶 / 地面 / 云 / 降水）；applyEnvironmentLighting 每次套预设时一并更新 */
+  outdoor?: SceneEnvironment;
   dispose: () => void;
 };
 
-/** 底图各档在舞台色上的染色：白天原样，黄昏染暖，夜里压成深蓝。 */
-const BACKDROP_TINT: Record<Exclude<EnvironmentBackdrop, "auto" | "day">, { color: string; amount: number }> = {
-  dusk: { color: "#E9A86B", amount: 0.6 },
-  night: { color: "#101623", amount: 0.9 }
-};
-
-/** 预设的底图 → 场景背景色。没有底图（跟随 HA）或「白天」就是舞台色本身。 */
-function backdropColor(stage: Color, backdrop?: EnvironmentBackdrop): Color {
-  if (!backdrop || backdrop === "auto" || backdrop === "day") return stage;
-  const tint = BACKDROP_TINT[backdrop];
-  return stage.clone().lerp(new Color(tint.color), tint.amount);
-}
-
 /**
- * 把自然光预设套到场景上：曝光、环境探针权重、太阳方位/色温/强度、天光、阴影软硬。
+ * 把自然光预设套到场景上：曝光、环境探针权重、太阳方位/色温/强度、天光、阴影软硬，
+ * 以及户外（天空穹顶 / 雾 / 地面 / 云 / 降水）的外观。
  *
  * 夜里不关 sun.castShadow（灯数变了 three 会重编译所有材质的着色器），只把强度归零、
  * 阴影贴图停更；回到白天再打开 autoUpdate。
@@ -2343,8 +2425,10 @@ export function applyEnvironmentLighting(context: Scene3dContext, input?: Enviro
   const { renderer, scene } = context;
   renderer.toneMappingExposure = preset.exposure;
   scene.environmentIntensity = preset.environmentIntensity;
-  // 舞台底图：跟随 HA 时保持主题舞台色；手动时按时段 / 配置染色
-  scene.background = backdropColor(context.stageBackground ?? new Color("#eceff3"), preset.backdrop);
+  // 舞台背景：有户外环境时天空穹顶铺满整幅画面，scene.background 置空（着色器失效时透出画布的 CSS 舞台色）；
+  // 没有户外环境（编辑器预览）沿用底图染色
+  scene.background = context.outdoor ? null : backdropColor(context.stageBackground ?? new Color("#eceff3"), preset.backdrop);
+  context.outdoor?.apply(preset);
   if (!rig) {
     context.environment = preset;
     return preset;
@@ -2364,8 +2448,48 @@ export function applyEnvironmentLighting(context: Scene3dContext, input?: Enviro
   rig.sun.shadow.radius = preset.shadowRadius;
   rig.sun.shadow.autoUpdate = !preset.night;
   if (!preset.night) rig.sun.shadow.needsUpdate = true;
+  // 低太阳时墙影拉得很长（1 m 墙在 8° 高度下影子 7 m）：阴影相机范围按太阳高度放宽，
+  // 免得影子在户外的地面上被裁成方块。范围变了才更新投影矩阵；normalBias 跟着 texel 尺寸放大，否则压不住条纹。
+  const span = sunShadowSpan(preset.sun.elevationDeg);
+  if (span !== rig.sun.shadow.camera.right) {
+    const shadowCamera = rig.sun.shadow.camera;
+    shadowCamera.left = -span;
+    shadowCamera.right = span;
+    shadowCamera.top = span;
+    shadowCamera.bottom = -span;
+    shadowCamera.updateProjectionMatrix();
+    rig.sun.shadow.normalBias = SUN_SHADOW_NORMAL_BIAS * (span / SUN_SHADOW_SPAN_M);
+  }
   context.environment = preset;
   return preset;
+}
+
+/** 底图各档在舞台色上的染色：白天原样，黄昏染暖，夜里压成深蓝。只在没有户外环境的场景（编辑器预览）里用。 */
+const BACKDROP_TINT: Record<Exclude<EnvironmentBackdrop, "auto" | "day">, { color: string; amount: number }> = {
+  dusk: { color: "#E9A86B", amount: 0.6 },
+  night: { color: "#101623", amount: 0.9 }
+};
+
+/** 预设的底图 → 场景背景色。没有底图（跟随 HA）或「白天」就是舞台色本身。 */
+function backdropColor(stage: Color, backdrop?: EnvironmentBackdrop): Color {
+  if (!backdrop || backdrop === "auto" || backdrop === "day") return stage;
+  const tint = BACKDROP_TINT[backdrop];
+  return stage.clone().lerp(new Color(tint.color), tint.amount);
+}
+
+/** 有户外地面时相机的最低高度（米）：俯角压得很低时取景会把相机送到草坪以下，地面是单面的，从下面看整块消失 */
+const MIN_CAMERA_Y_OVER_GROUND = 0.9;
+
+/** 相机不低于地面：抬到 MIN_CAMERA_Y_OVER_GROUND，之后仍看向注视点（等效俯角变大一点，户型仍然居中）。 */
+function liftAboveGround(camera: PerspectiveCamera): void {
+  const minY = camera.userData.minY;
+  if (typeof minY === "number" && camera.position.y < minY) camera.position.y = minY;
+}
+
+/** 太阳阴影相机的半宽（米）：太阳高时 12 m 够用，越低影子越长，最多放宽到 20 m */
+function sunShadowSpan(elevationDeg: number): number {
+  const low = Math.min(1, Math.max(0, (30 - elevationDeg) / 30));
+  return SUN_SHADOW_SPAN_M + low * 8;
 }
 
 /**
@@ -2373,8 +2497,16 @@ export function applyEnvironmentLighting(context: Scene3dContext, input?: Enviro
  *
  * environment 是 sun.sun / weather.* 的摘要（readEnvironmentInput 的产物），或用户手动设定时
  * environmentInputFor 合成的输入（带 manual），可缺省：缺省时按固定的晴天正午布光。
+ *
+ * options.outdoor：建户外环境（天空穹顶 / 地面 / 云 / 降水）。仪表盘卡片开；编辑器的 3D 预览不开，
+ * 保持原来「户型放在舞台色上」的样子。
  */
-export function createScene3d(canvas: HTMLCanvasElement, palette: ScenePalette, environment: EnvironmentInput | null = null): Scene3dContext {
+export function createScene3d(
+  canvas: HTMLCanvasElement,
+  palette: ScenePalette,
+  environment: EnvironmentInput | null = null,
+  options: { outdoor?: boolean } = {}
+): Scene3dContext {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
@@ -2390,7 +2522,12 @@ export function createScene3d(canvas: HTMLCanvasElement, palette: ScenePalette, 
 
   const stageBackground = new Color(palette.background);
   const scene = new Scene();
-  scene.background = stageBackground;
+  // 背景由天空穹顶着色器铺满；这里置空，着色器失效时透出画布的 CSS 舞台色
+  scene.background = null;
+  // 户外环境：天空穹顶、地面、云、雨雪。要在第一次渲染之前建好——scene.fog 一旦从无到有，
+  // three 会把所有材质重编译一遍
+  const outdoor = options.outdoor ? createSceneEnvironment(scene) : undefined;
+  if (!outdoor) scene.background = stageBackground;
 
   // 环境光探针（PMREM）。
   //
@@ -2442,8 +2579,8 @@ export function createScene3d(canvas: HTMLCanvasElement, palette: ScenePalette, 
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.near = 0.5;
   sun.shadow.camera.far = 40;
-  // 阴影相机范围按户型尺寸给；太小会有阴影被裁掉的方块
-  const shadowSpan = 12;
+  // 阴影相机范围按户型尺寸给；太小会有阴影被裁掉的方块（低太阳时 applyEnvironmentLighting 会按高度放宽）
+  const shadowSpan = SUN_SHADOW_SPAN_M;
   // shadow acne 修复。
   // 默认 bias 为 0 时，墙这种大平面对角照射会在表面打出一片网格状条纹
   // （典型的 self-shadowing），远看像砖墙、近看是锯齿。
@@ -2454,7 +2591,7 @@ export function createScene3d(canvas: HTMLCanvasElement, palette: ScenePalette, 
   // 0.05 ≈ 4 texel（与 1024 贴图时实测干净的 0.09 同比例）。
   // 贴图加倍是为了家具脚下那一圈贴地的暗影：1024 时桌椅腿的阴影只有一个 texel 宽，糊成一片灰。
   sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.05;
+  sun.shadow.normalBias = SUN_SHADOW_NORMAL_BIAS;
   sun.shadow.camera.left = -shadowSpan;
   sun.shadow.camera.right = shadowSpan;
   sun.shadow.camera.top = shadowSpan;
@@ -2469,10 +2606,22 @@ export function createScene3d(canvas: HTMLCanvasElement, palette: ScenePalette, 
   scene.add(fill);
 
   const camera = new PerspectiveCamera(38, 1, 0.1, 200);
+  if (outdoor) camera.userData.minY = MIN_CAMERA_Y_OVER_GROUND;
   const lights = new Group();
   scene.add(lights);
 
   const lightRig: NonNullable<Scene3dContext["lightRig"]> = { sun, hemi, ambient, fill };
+  /** 太阳 + 房间点光源的阴影贴图要不要重画（three 按每盏灯的 autoUpdate / needsUpdate 决定） */
+  const setShadowUpdates = (auto: boolean, once: boolean): void => {
+    sun.shadow.autoUpdate = auto;
+    if (once) sun.shadow.needsUpdate = true;
+    lights.traverse((node) => {
+      const light = node as SpotLight;
+      if (!light.isSpotLight || !light.castShadow) return;
+      light.shadow.autoUpdate = auto;
+      if (once) light.shadow.needsUpdate = true;
+    });
+  };
   const context: Scene3dContext = {
     renderer,
     scene,
@@ -2480,7 +2629,27 @@ export function createScene3d(canvas: HTMLCanvasElement, palette: ScenePalette, 
     lights,
     lightRig,
     stageBackground,
+    outdoor,
+    get animated() {
+      return outdoor?.animated ?? false;
+    },
+    get precipitating() {
+      return outdoor?.precipitating ?? false;
+    },
+    get indoorWarmth() {
+      return context.environment?.indoorWarmth ?? 0;
+    },
+    setMotionEnabled: (enabled) => outdoor?.setMotionEnabled(enabled),
+    setPlanSize: (width, depth) => outdoor?.setPlan(width, depth),
+    render: (dt = 0, dynamicShadows = false) => {
+      outdoor?.frame(camera, dt);
+      // 阴影贴图 = 把能投影的东西再画一遍（软件渲染下是几百个 draw call）。
+      // 只有天气粒子在动的帧里，能投影的东西都没变：阴影贴图不重画；静止帧（dt = 0）与扇叶在转的帧才重画。
+      setShadowUpdates(dynamicShadows, dt === 0);
+      renderer.render(scene, camera);
+    },
     dispose: () => {
+      outdoor?.dispose();
       environmentMap?.dispose();
       renderer.dispose();
     }
@@ -2496,7 +2665,7 @@ export function environmentKey(preset: EnvironmentPreset): string {
 }
 
 /** buildFloorGroup 登记在 group.userData.wallView 上的信息：applyWallView 据此在运行期切墙。 */
-type WallViewRule = {
+export type WallViewRule = {
   sides: Array<{
     solid: Group;
     stub: Group;
@@ -2508,25 +2677,60 @@ type WallViewRule = {
     /** 上一帧是不是近墙（迟滞用） */
     near?: boolean;
   }>;
-  openings: Array<{ node: Group; side: number }>;
+  openings: Array<{ node: Group; side: number; kind: "door" | "window" }>;
   jambs: Group[];
   /** 转角处那一小截墙：归一条墙线管、位置在另一条墙上，按位置判定是否降矮 */
   piers: Array<{ node: Group; x: number; y: number }>;
   wallHeight: number;
+  /** 墙厚（米）：转角短墙"落在哪条矮墙上"按它量 */
+  wallThickness: number;
 };
+
+/** 一面墙在平面上的身份：中点 + 方向 + 半长，重建前后同一面墙算出同一个键。 */
+function wallSideKey(line: WallViewRule["sides"][number]["line"]): string {
+  return [line.x, line.y, line.ux, line.uy, line.half].map((value) => value.toFixed(4)).join("|");
+}
 
 /**
  * 按当前视角切换墙体形态（宿主在每次摆放相机之后调用，不重建几何）：
  *
  * - 正对着相机、挡在相机与房间之间的墙，换成一面不透明的矮墙（NEAR_WALL_HEIGHT_M），
- *   墙上的门窗跟着收起，门洞在矮墙上照常留缺口；
+ *   门洞在矮墙上照常留缺口；
+ * - 矮墙上的窗整组收起：窗是墙上的洞，墙切掉了就没有窗可挂；矮墙上的门照旧立着——
+ *   门是立在墙洞里的物件，不是墙的一部分。以前门窗一起收起，而室内墙两面迎向相机都算近墙，
+ *   转一圈下来八成时间室内墙都是矮墙，门就跟着"转过去消失、转回来又出现"；
  * - 俯仰角低于 JAMB_PITCH_DEG 时显示门窗立挺，否则隐藏（俯视时立挺读作渲染接缝）。
  *
  * 早先的近墙是建组时按视角烘死的半透明剖切，所以转一下视角就得重建整个场景。
+ *
+ * `lowerNearWalls` 为 false 时整套降矮都不做：墙全是整高，门窗全在。这是默认——
+ * 矮墙上的窗要收起，用户就没法操作正对着自己的那面墙上的窗和门；想看房间内部再打开。
+ *
+ * `previous` 是重建前那一组的规则：按墙线把迟滞状态搬过来，重建不让矮墙长回整墙。
  */
-export function applyWallView(group: Group, yawDeg: number, pitchDeg: number): void {
+export function applyWallView(
+  group: Group,
+  yawDeg: number,
+  pitchDeg: number,
+  previous?: WallViewRule,
+  lowerNearWalls = true
+): void {
   const rule = group.userData.wallView as WallViewRule | undefined;
   if (!rule) return;
+  // 「面向我的墙变矮」默认关：整墙、门窗都在，墙上的东西随时能点。关着时清掉迟滞状态，
+  // 免得下次打开时沿着一串已经不成立的「上一帧是近墙」接着判。
+  if (!lowerNearWalls) {
+    for (const side of rule.sides) {
+      side.near = false;
+      side.stub.visible = false;
+      side.solid.visible = true;
+    }
+    for (const opening of rule.openings) opening.node.visible = true;
+    for (const pier of rule.piers) pier.node.scale.y = 1;
+    const showJambs = pitchDeg < JAMB_PITCH_DEG;
+    for (const node of rule.jambs) node.visible = showJambs;
+    return;
+  }
   const yaw = (yawDeg * Math.PI) / 180;
   const cameraX = Math.sin(yaw);
   const cameraZ = Math.cos(yaw);
@@ -2535,24 +2739,30 @@ export function applyWallView(group: Group, yawDeg: number, pitchDeg: number): v
   // 把高度压到"最多挡住 NEAR_WALL_HIDE_DEPTH_M"，各个角度下露出的房间面积才一致。
   const stubHeight = Math.min(NEAR_WALL_HEIGHT_M, NEAR_WALL_HIDE_DEPTH_M * Math.tan((pitchDeg * Math.PI) / 180));
   const stubScale = Math.max(0.3, stubHeight / NEAR_WALL_HEIGHT_M);
+  const previousNear = new Map<string, boolean>();
+  if (previous) {
+    for (const side of previous.sides) if (side.near !== undefined) previousNear.set(wallSideKey(side.line), side.near);
+  }
   const nearLines: typeof rule.sides[number]["line"][] = [];
   for (const side of rule.sides) {
     const facingLeft = -side.uy * cameraX + side.ux * cameraZ;
     const strength = side.both ? Math.abs(facingLeft) : side.leftOnly ? -facingLeft : facingLeft;
-    const isNear = side.near ? strength > NEAR_WALL_RELEASE : strength > NEAR_WALL_FACING;
+    const inherited = previousNear.get(wallSideKey(side.line));
+    const wasNear = side.near ?? inherited;
+    const isNear = wasNear === true ? strength > NEAR_WALL_RELEASE : strength > NEAR_WALL_FACING;
     side.near = isNear;
     side.stub.visible = isNear;
     side.stub.scale.y = stubScale;
     side.solid.visible = !isNear;
     if (isNear) nearLines.push(side.line);
   }
-  // 矮墙上的门窗（含门套立挺）收起：矮墙就是"这面墙切掉了"，门窗没有墙可挂
-  for (const opening of rule.openings) if (rule.sides[opening.side]?.stub.visible) opening.node.visible = false;
-  else opening.node.visible = true;
-  // 门套 / 窗套立挺：接近俯视时它们在屏幕上只是一些竖着的短线，反倒像脏点
+  // 矮墙上的窗收起，门留着（理由见函数头）。判定取切完之后的 stub.visible，同一帧内自洽
+  for (const opening of rule.openings) {
+    const near = rule.sides[opening.side]?.stub.visible === true;
+    opening.node.visible = opening.kind === "door" || !near;
+  }
   const showJambs = pitchDeg < JAMB_PITCH_DEG;
   for (const node of rule.jambs) node.visible = showJambs;
-  // 转角短墙：落在哪条矮墙的墙线上，就降到和那条矮墙一样高
   for (const pier of rule.piers) {
     let onNearWall = false;
     for (const line of nearLines) {
@@ -2560,7 +2770,7 @@ export function applyWallView(group: Group, yawDeg: number, pitchDeg: number): v
       const dy = pier.y - line.y;
       const along = dx * line.ux + dy * line.uy;
       const across = Math.abs(-dx * line.uy + dy * line.ux);
-      if (Math.abs(along) <= line.half + 0.3 && across <= WALL_THICKNESS_M * 0.9) {
+      if (Math.abs(along) <= line.half + 0.3 && across <= rule.wallThickness * 0.9) {
         onNearWall = true;
         break;
       }
@@ -2593,6 +2803,7 @@ function placeCameraAt(
     Math.cos(yaw) * horizontal
   );
   camera.aspect = aspect;
+  liftAboveGround(camera);
   camera.lookAt(target);
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
@@ -2758,6 +2969,7 @@ export function applyCameraView(
     .addScaledVector(up, panY * 2 * halfH);
   camera.position.add(shift);
   target.add(shift);
+  liftAboveGround(camera);
   camera.lookAt(target);
   camera.updateMatrixWorld();
 }
@@ -2793,6 +3005,8 @@ export function declutterLabels(camera: PerspectiveCamera, root: Object3D, viewp
     if (node.userData.label) labels.push(node as Sprite);
   });
   const focal = 1 / Math.tan(((camera.fov / 2) * Math.PI) / 180);
+  // 手机竖屏的卡片只有三百多像素宽：按 14px 要名牌全被挤掉，窄视口放低到 12px
+  const minTitlePx = viewport.width < LABEL_NARROW_VIEWPORT_PX ? LABEL_TITLE_MIN_PX_NARROW : LABEL_TITLE_MIN_PX;
   const point = new Vector3();
   type Slot = { sprite: Sprite; depth: number; left: number; top: number; right: number; bottom: number };
   const slots: Slot[] = [];
@@ -2805,20 +3019,22 @@ export function declutterLabels(camera: PerspectiveCamera, root: Object3D, viewp
     const depth = -point.z;
     if (depth <= 0.01) {
       sprite.visible = false;
+      sprite.userData.labelRect = undefined;
       continue;
     }
     // 名牌是面向相机的贴片：屏幕高度 = 焦距 × 世界高度 ÷ 视距，宽度按贴片宽高比推
     const heightPx = ((focal * baseScaleY) / depth) * viewport.height * 0.5;
     const titlePx = heightPx * titleRatio;
     // 字号区间：不够最小字号就放大（最多 LABEL_MAX_GROW 倍）；超过最大字号就缩小
-    const grow = Math.min(LABEL_MAX_GROW, LABEL_TITLE_MIN_PX / Math.max(1e-3, titlePx));
+    const grow = Math.min(LABEL_MAX_GROW, minTitlePx / Math.max(1e-3, titlePx));
     const scale = titlePx > LABEL_TITLE_MAX_PX ? LABEL_TITLE_MAX_PX / titlePx : Math.max(1, grow);
     const shownTitlePx = titlePx * scale;
     // 远处淡出：缩放到极限还是不够最小字号的，从最小字号起越小事越淡，淡到 LABEL_FADE_HIDE_PX 以下就不再显示。
     // 能放大到最小字号的名牌保持完全不透明——默认视角下每块名牌都是放大出来的，不能一上来就半透明。
-    const fade = (LABEL_TITLE_MIN_PX - shownTitlePx) / (LABEL_TITLE_MIN_PX - LABEL_FADE_HIDE_PX);
+    const fade = (minTitlePx - shownTitlePx) / (minTitlePx - LABEL_FADE_HIDE_PX);
     if (fade >= 1) {
       sprite.visible = false;
+      sprite.userData.labelRect = undefined;
       continue;
     }
     sprite.scale.set(baseScaleX * scale, baseScaleY * scale, 1);
@@ -2833,10 +3049,10 @@ export function declutterLabels(camera: PerspectiveCamera, root: Object3D, viewp
     sprite.visible = true;
     slots.push({ sprite, depth, left: cx - widthPx / 2, right: cx + widthPx / 2, top: cy - shownHeight / 2, bottom: cy + shownHeight / 2 });
   }
-  if (slots.length < 2) return slots.length;
+  // 近处的先占位，远处的让位：让不开的藏起来（名牌可以少，不能叠成一团）
   slots.sort((x, y) => x.depth - y.depth);
-  const pad = 4;
   const kept: Slot[] = [];
+  const pad = 4;
   for (const slot of slots) {
     const clash = kept.some(
       (other) => other.left - pad < slot.right && other.right + pad > slot.left && other.top - pad < slot.bottom && other.bottom + pad > slot.top
@@ -2844,7 +3060,31 @@ export function declutterLabels(camera: PerspectiveCamera, root: Object3D, viewp
     slot.sprite.visible = !clash;
     if (!clash) kept.push(slot);
   }
+  // 留在屏幕上的名牌把占位矩形记在自己身上：3D 徽标排版时绕开它们（见 labelRectsOf），不再盖住房名
+  for (const slot of slots) {
+    slot.sprite.userData.labelRect = slot.sprite.visible
+      ? { left: slot.left, top: slot.top, right: slot.right, bottom: slot.bottom }
+      : undefined;
+  }
   return kept.length;
+}
+
+/** 名牌在画布上的占位矩形（画布像素，原点左上）。 */
+export interface LabelRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** 这一帧留在屏幕上的房名牌占位矩形：徽标、浮层都按它避让。 */
+export function labelRectsOf(root: Object3D): LabelRect[] {
+  const rects: LabelRect[] = [];
+  root.traverse((node) => {
+    const rect = node.userData.labelRect as LabelRect | undefined;
+    if (node.userData.label && rect) rects.push(rect);
+  });
+  return rects;
 }
 
 /** 世界坐标 → NDC（x、y 均在 -1 ~ 1，y 向上）。 */
@@ -2860,6 +3100,24 @@ export function projectToNdc(context: Pick<Scene3dContext, "camera">, point: Vec
  * 用 HTML 徽标盖在模型正上方，和 2D 的状态徽标是同一套样子。
  */
 export function collectFixtureAnchors(group: Group): Map<string, Vector3> {
+  const boxes = fixtureBoundsOf(group);
+  const anchors = new Map<string, Vector3>();
+  for (const [id, box] of boxes) {
+    if (box.isEmpty()) continue;
+    const center = new Vector3();
+    box.getCenter(center);
+    anchors.set(id, new Vector3(center.x, box.max.y + 0.1, center.z));
+  }
+  return anchors;
+}
+
+/**
+ * 每件带 fixtureId 的对象的世界包围盒（按 id 合并），缓存在 group.userData 上：
+ * 悬停 / 选中高亮框（createFixtureHighlight）按它摆。建组后几何不再变，算一次就够。
+ */
+export function fixtureBoundsOf(group: Group): Map<string, Box3> {
+  const cached = group.userData.fixtureBounds as Map<string, Box3> | undefined;
+  if (cached) return cached;
   const boxes = new Map<string, Box3>();
   group.updateWorldMatrix(true, true);
   group.traverse((obj) => {
@@ -2872,14 +3130,59 @@ export function collectFixtureAnchors(group: Group): Map<string, Vector3> {
     }
     box.expandByObject(obj);
   });
-  const anchors = new Map<string, Vector3>();
-  for (const [id, box] of boxes) {
-    if (box.isEmpty()) continue;
-    const center = new Vector3();
-    box.getCenter(center);
-    anchors.set(id, new Vector3(center.x, box.max.y + 0.1, center.z));
+  group.userData.fixtureBounds = boxes;
+  return boxes;
+}
+
+/**
+ * 悬停 / 选中高亮框：一件设备的世界包围盒外罩一层半透明强调色加描边。
+ * 不去改设备自己的材质——材质按样式缓存、多件共用，改一盏灯的灯罩材质会让同款灯一起亮。
+ * 描边关掉深度测试，框被家具挡住的那几条边也看得见。
+ */
+export function createFixtureHighlight(color: number | string, strength: "hover" | "selected"): Group {
+  const fill = new Mesh(
+    new BoxGeometry(1, 1, 1),
+    new MeshBasicMaterial({ color, transparent: true, opacity: strength === "selected" ? 0.2 : 0.09, depthWrite: false })
+  );
+  const edges = new LineSegments(
+    new EdgesGeometry(fill.geometry),
+    new LineBasicMaterial({ color, transparent: true, opacity: strength === "selected" ? 0.95 : 0.6, depthTest: false })
+  );
+  fill.renderOrder = 8;
+  edges.renderOrder = 9;
+  fill.add(edges);
+  const group = new Group();
+  group.add(fill);
+  group.visible = false;
+  group.userData.highlightBox = fill;
+  return group;
+}
+
+/**
+ * 把高亮框套到一件设备上（box 为 null 或空盒 = 藏起来）。
+ * 包围盒各面向外放一点：框不贴着模型表面，不会和模型抢深度。
+ * 落地或矮脚的设备底边拉到地面（柜子、床的下沿被地板吃掉一截时不至于框悬空）；
+ * 吊灯、壁开关这类离地高的只框模型本身，不然吊灯下面会罩出一根顶天立地的柱子。
+ */
+export function fitFixtureHighlight(target: Group, box: Box3 | null): void {
+  const fill = target.userData.highlightBox as Mesh | undefined;
+  if (!fill || !box || box.isEmpty()) {
+    target.visible = false;
+    return;
   }
-  return anchors;
+  const pad = 0.03;
+  const min = box.min.clone();
+  const max = box.max.clone();
+  min.x -= pad;
+  min.z -= pad;
+  if (min.y < 0.6) min.y = Math.min(min.y, 0);
+  max.x += pad;
+  max.y += pad;
+  max.z += pad;
+  const size = max.clone().sub(min);
+  fill.position.set((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2);
+  fill.scale.set(size.x, size.y, size.z);
+  target.visible = true;
 }
 
 const GROUND_PLANE = new Plane(new Vector3(0, 1, 0), 0);
@@ -2941,12 +3244,19 @@ export function pickRoomAt(
   rect: { left: number; top: number; width: number; height: number }
 ): string | null {
   const hits = screenRay(context, clientX, clientY, rect).intersectObject(group, true);
+  // 地面重叠时（卧室落在客餐厅多边形里）几块地面被同一条射线先后打中、距离几乎相同：
+  // 与画面一致，取最小的那间——点到卧室里打开的是卧室，不是包着它的客餐厅
+  let best: { roomId: string; distance: number; area: number } | null = null;
   for (const hit of hits) {
     if (!shownIn(hit.object, group)) continue;
     const roomId = (hit.object.userData as { roomId?: string }).roomId;
-    if (roomId) return roomId;
+    if (!roomId) continue;
+    const area = (hit.object.userData as { roomArea?: number }).roomArea ?? 0;
+    if (best && hit.distance > best.distance + 0.05) break;
+    if (best && best.area <= area) continue;
+    best = { roomId, distance: best ? Math.min(best.distance, hit.distance) : hit.distance, area };
   }
-  return null;
+  return best?.roomId ?? null;
 }
 
 type Disposable = { dispose(): void };

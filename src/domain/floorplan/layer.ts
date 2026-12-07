@@ -10,6 +10,7 @@ import type {
   FloorplanWindowGeometry
 } from "./types";
 import { CEILING_HEIGHT_DEFAULT_M } from "./appearance";
+import { resolveWallThickness } from "./geometry";
 import { asFinite } from "./parse";
 import { furnitureCategory, isLightKey, lightCategory } from "./catalog";
 
@@ -211,6 +212,7 @@ export function buildFloorplanGeometry(
       haFloorId: ha.id,
       haFloorName: ha.name,
       ceilingHeight: floor.ceilingHeight ?? CEILING_HEIGHT_DEFAULT_M,
+      wallThickness: resolveWallThickness(doc?.wallThickness),
       rooms,
       doors,
       windows,

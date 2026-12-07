@@ -163,7 +163,6 @@ export const dashboardCardBaseStyles = css`
   /* 内层块：实色内层面、无边框、10px 圆角（胶囊类各自改成 999px）。 */
   .metric,
   .device-feature,
-  .device-lane,
   .environment-zones button,
   .environment-zone,
   .health-hero,
@@ -185,7 +184,8 @@ export const dashboardCardBaseStyles = css`
   .presence-row,
   .presence-person,
   .status-group,
-  .health-ok {
+  .health-ok,
+  .devices-clear {
     min-width: 0;
     border: 0;
     border-radius: 10px;
@@ -284,6 +284,37 @@ export const dashboardCardBaseStyles = css`
   .active.domain-climate,
   .active.domain-water_heater {
     --yd-state-color: var(--state-climate-active-color, var(--yd-accent));
+  }
+
+  /* 需要留意的行（未锁的门、触发的报警）：状态圆和状态文字直接走警示色，不用逐行读文字才发现。 */
+  .entity-tile.attention.warn,
+  .entity-row.attention.warn,
+  .device-row.attention.warn {
+    --yd-state-color: var(--yd-warn);
+    --yd-state-fill: color-mix(in srgb, var(--yd-warn) 20%, var(--yd-surface-muted));
+    --yd-state-ink: var(--yd-warn-text);
+  }
+
+  .entity-tile.attention.danger,
+  .entity-row.attention.danger,
+  .device-row.attention.danger {
+    --yd-state-color: var(--yd-danger);
+    --yd-state-fill: color-mix(in srgb, var(--yd-danger) 20%, var(--yd-surface-muted));
+    --yd-state-ink: var(--yd-danger-text);
+  }
+
+  .entity-tile.attention.warn .tile-state,
+  .entity-row.attention.warn .tile-state,
+  .device-row.attention.warn .tile-state {
+    color: var(--yd-warn-text);
+    font-weight: 600;
+  }
+
+  .entity-tile.attention.danger .tile-state,
+  .entity-row.attention.danger .tile-state,
+  .device-row.attention.danger .tile-state {
+    color: var(--yd-danger-text);
+    font-weight: 600;
   }
 
   .entity-tile.muted,

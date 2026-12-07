@@ -128,6 +128,18 @@ describe("balanced sections", () => {
     expect(balanced.slice(1).map((section) => section.title)).toEqual([undefined, undefined]);
   });
 
+  it("does not print a column title that is just the title of the column's first card", () => {
+    const sections: LovelaceSectionConfig[] = [
+      { title: "环境", cards: [{ ...custom("environment", "weather.home"), title: "环境" }, custom("environment", "sensor.0"), custom("environment", "sensor.1")] }
+    ];
+    const balanced = balanceSections(sections);
+    // 环境页：列标题「环境」压在「环境」卡上，同一句话就连着出现两遍。这个标题算用过，别的列也不会反过来拿它当标题。
+    expect(balanced.map((section) => section.title)).toEqual([undefined, undefined, undefined]);
+    // 列标题和第一张卡的标题不是同一句时照常保留。
+    const mixed: LovelaceSectionConfig[] = [{ title: "设备与房间", cards: [{ ...custom("devices", "light.a"), title: "设备" }] }];
+    expect(balanceSections(mixed)[0].title).toBe("设备与房间");
+  });
+
   it("shows an entity only once per view and keeps at most two of each native card type", () => {
     const cards = [
       custom("media", "media_player.tv"),

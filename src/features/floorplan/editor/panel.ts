@@ -37,6 +37,7 @@ import {
   DEFAULT_WINDOW_WIDTH_M,
   applyRoomStyleToAll,
   setFloorCeilingHeight,
+  setWallThickness,
   updateFurnitureStyle,
   updateFurnitureHeight,
   updateRoomStyle,
@@ -405,7 +406,7 @@ export class LucoreFloorplanEditor extends LitElement {
     this.haFloors = registry.floors;
     // 仪表盘上已经保存过户型：打开编辑器直接载入，而不是给用户一张白纸让他重画。
     // 载入不算"改动"：直接赋值，不进撤销栈、不置"未保存"。
-    // 竞态守卫：await 期间用户可能已经点了「自己画」，回来后再查一次，别把人家刚画的覆盖掉。
+    // 竞态守卫：await 期间用户可能已经点了「放一间 3×3 米房间」，回来后再查一次，别把人家刚画的覆盖掉。
     let saved: FloorplanDocument | null = null;
     try {
       saved = parseFloorplanDocument(await loadFloorplanDocument()).doc;
@@ -2360,7 +2361,7 @@ export class LucoreFloorplanEditor extends LitElement {
     return { minX, minY, maxX, maxY };
   }
 
-  /** 空画布三选一：识图 / 上传底图 / 自己画（自己画 = 直接给一间可拖角点的默认房间，比空白强）。 */
+  /** 空画布三选一：识图 / 上传底图 / 放一间 3×3 米房间（按钮名要说实话：点下去不是进入手绘，而是直接得到一间可拖角点的默认房间）。 */
   private onEmptyPick(choice: "analyze" | "upload" | "draw"): void {
     if (choice === "analyze" || choice === "upload") {
       this.openBaseImagePicker(choice);
@@ -3017,6 +3018,10 @@ export class LucoreFloorplanEditor extends LitElement {
         },
         onSetCeilingHeight: (height) => {
           const [next] = setFloorCeilingHeight(this.doc, floorId, height);
+          if (next !== this.doc) this.commit(next);
+        },
+        onSetWallThickness: (value) => {
+          const [next] = setWallThickness(this.doc, value);
           if (next !== this.doc) this.commit(next);
         }
       }

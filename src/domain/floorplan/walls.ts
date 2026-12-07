@@ -14,7 +14,7 @@
  *
  * 纯函数、不依赖 three.js，渲染层（scene-3d.ts）只负责把原子段立成盒子。
  */
-import { WALL_THICKNESS_M, edgeInwardNormal, edgeSegmentAt } from "./geometry";
+import { WALL_THICKNESS_M, edgeInwardNormal, edgeSegmentAt, layerWallThickness } from "./geometry";
 
 // 内法向属于几何层的通用能力，3D 门窗符号也在用；这里转出是为了让「墙网」的调用方只依赖一个模块。
 export { edgeInwardNormal };
@@ -159,7 +159,11 @@ function clampOpening(opening: WallOpeningCut, run: WallRun): WallOpeningCut {
 }
 
 /** 求一层的墙网。 */
-export function buildWallNetwork(layer: Pick<FloorplanGeometryLayer, "rooms" | "doors" | "windows">): WallNetwork {
+export function buildWallNetwork(
+  layer: Pick<FloorplanGeometryLayer, "rooms" | "doors" | "windows"> & Partial<Pick<FloorplanGeometryLayer, "wallThickness">>
+): WallNetwork {
+  // 并线容差跟着文档墙厚走：薄墙并得严、厚墙并得松（缺字段的手搓图层回默认墙厚）
+  const tolerance = layerWallThickness(layer);
   const rooms = layer.rooms.filter((room) => room.polygon.length >= 3);
   const indoor = rooms.filter((room) => !room.outdoor);
 
@@ -192,7 +196,7 @@ export function buildWallNetwork(layer: Pick<FloorplanGeometryLayer, "rooms" | "
       const offsetA = leftOffset(a[0], a[1], cluster);
       const offsetB = leftOffset(b[0], b[1], cluster);
       const distance = Math.max(Math.abs(offsetA), Math.abs(offsetB));
-      if (distance > WALL_JOIN_TOLERANCE_M) continue;
+      if (distance > tolerance) continue;
       if (distance < bestDistance) {
         best = cluster;
         bestDistance = distance;
@@ -260,9 +264,9 @@ export function buildWallNetwork(layer: Pick<FloorplanGeometryLayer, "rooms" | "
     for (const run of runs) {
       if (Math.abs(dx * run.ux + dy * run.uy) < COLLINEAR_COS) continue;
       const distance = pointLineDistance(cx, cy, run);
-      if (distance > WALL_JOIN_TOLERANCE_M) continue;
+      if (distance > tolerance) continue;
       const t = (cx - run.ox) * run.ux + (cy - run.oy) * run.uy;
-      if (t < run.start - WALL_JOIN_TOLERANCE_M || t > run.end + WALL_JOIN_TOLERANCE_M) continue;
+      if (t < run.start - tolerance || t > run.end + tolerance) continue;
       if (distance < bestDistance) {
         best = run;
         bestDistance = distance;
@@ -300,7 +304,7 @@ export function buildWallNetwork(layer: Pick<FloorplanGeometryLayer, "rooms" | "
       let pieces: Array<{ t0: number; t1: number }> = [{ t0: 0, t1: length }];
       for (const run of runs) {
         if (Math.abs(dx * run.ux + dy * run.uy) < COLLINEAR_COS) continue;
-        if (pointLineDistance(a[0], a[1], run) > WALL_JOIN_TOLERANCE_M) continue;
+        if (pointLineDistance(a[0], a[1], run) > tolerance) continue;
         // 把墙段换算到这条户外边的参数上
         const p0 = at(run, run.start);
         const p1 = at(run, run.end);

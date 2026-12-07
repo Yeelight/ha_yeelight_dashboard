@@ -9,11 +9,9 @@ import { css } from "lit";
  */
 export const dashboardCardAccentStyles = css`
   .device-feature ha-icon,
-  .device-lane ha-icon,
   .routine-type-chips ha-icon,
   .environment-zone ha-icon,
   .media-context ha-icon,
-  .security-groups ha-icon,
   .presence-summary ha-icon,
   .health-hero ha-icon,
   .health-group ha-icon {
@@ -81,7 +79,6 @@ export const dashboardCardAccentStyles = css`
     white-space: nowrap;
   }
 
-  .device-lanes,
   .environment-zones,
   .health-groups {
     display: grid;
@@ -124,7 +121,6 @@ export const dashboardCardAccentStyles = css`
     background: var(--yd-surface-hover);
   }
 
-  .device-lane,
   .environment-zones button,
   .environment-zone,
   .health-group {
@@ -137,7 +133,6 @@ export const dashboardCardAccentStyles = css`
   }
 
   .routine-type-chips strong,
-  .device-lane strong,
   .environment-zones button strong,
   .environment-zone strong,
   .health-group strong {
@@ -153,7 +148,6 @@ export const dashboardCardAccentStyles = css`
   }
 
   .routine-type-chips small,
-  .device-lane span,
   .environment-zones button span,
   .environment-zone span,
   .health-group small,
@@ -184,17 +178,11 @@ export const dashboardCardAccentStyles = css`
     white-space: nowrap;
   }
 
-  .device-lane.hot ha-icon {
-    color: var(--yd-accent-ink);
-  }
-
-  .device-lane.ok ha-icon,
   .health-hero.ok ha-icon,
   .health-group.ok ha-icon {
     color: var(--yd-ok);
   }
 
-  .device-lane.warn ha-icon,
   .health-hero.warn ha-icon,
   .health-group.warn ha-icon {
     color: var(--yd-warn);
@@ -281,7 +269,6 @@ export const dashboardCardAccentStyles = css`
   }
 
   .media-context,
-  .security-groups,
   .presence-summary {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -289,7 +276,6 @@ export const dashboardCardAccentStyles = css`
   }
 
   .media-context span,
-  .security-groups span,
   .presence-summary span {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -306,14 +292,12 @@ export const dashboardCardAccentStyles = css`
   }
 
   .media-context ha-icon,
-  .security-groups ha-icon,
   .presence-summary ha-icon {
     grid-area: icon;
     color: var(--yd-accent-ink);
   }
 
   .media-context strong,
-  .security-groups strong,
   .presence-summary strong {
     grid-area: value;
     color: var(--yd-text);
@@ -324,7 +308,6 @@ export const dashboardCardAccentStyles = css`
   }
 
   .media-context small,
-  .security-groups small,
   .presence-summary small {
     grid-area: label;
     min-width: 0;
@@ -335,12 +318,10 @@ export const dashboardCardAccentStyles = css`
     white-space: nowrap;
   }
 
-  .security-groups .warn ha-icon,
   .presence-summary .warn ha-icon {
     color: var(--yd-warn);
   }
 
-  .security-groups .ok ha-icon,
   .presence-summary .ok ha-icon {
     color: var(--yd-ok);
   }
@@ -424,10 +405,8 @@ export const dashboardCardAccentStyles = css`
   }
 
   @container (max-width: 420px) {
-    .device-lanes,
     .environment-zones,
     .media-context,
-    .security-groups,
     .presence-summary,
     .health-groups {
       grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -17,9 +17,25 @@ import {
 
 const ACTIONABLE_DEVICE_DOMAINS = new Set(["light", "switch", "cover", "vacuum", "climate", "fan", "humidifier", "media_player", "remote", "lock"]);
 
+const IN_USE_STATES = new Set(["on", "open", "playing", "home", "cool", "heat", "heating"]);
+
+/**
+ * 「重点设备」只带一台：先挑需要留意的（不可用 / 未知），再挑正在使用的，都没有才是第一台。
+ * 原来固定取第一台，卡上写着「最值得关注的设备」，给的却是一盏关着的灯。
+ */
+function focusDevice(context: DashboardContext, entities: string[]): string[] {
+  if (!entities.length) return [];
+  const rank = (entityId: string): number => {
+    const state = context.hass?.states[entityId]?.state;
+    if (!state || state === "unavailable" || state === "unknown") return 0;
+    return IN_USE_STATES.has(state) ? 1 : 2;
+  };
+  return [entities.reduce((best, entityId) => (rank(entityId) < rank(best) ? entityId : best), entities[0])];
+}
+
 export function deviceSubtypeEntities(context: DashboardContext, subtype: "list" | "single" | "universal"): string[] {
   const entities = deviceEntities(context);
-  if (subtype === "single") return entities.slice(0, 1);
+  if (subtype === "single") return focusDevice(context, entities);
   if (subtype === "universal") return entities.filter((entity) => ACTIONABLE_DEVICE_DOMAINS.has(domainOf(entity)));
   return entities;
 }

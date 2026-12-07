@@ -10,10 +10,12 @@ import {
   VIEW_OPTIONS,
   normalizeConfig
 } from "../config";
-import type { DashboardLayoutOverride, DashboardLayoutOverrides, DashboardViewKey, HomeAssistant, YeelightDashboardConfig } from "../../../types";
+import type { DashboardLayoutOverride, DashboardLayoutOverrides, DashboardViewKey, HomeAssistant, LovelaceCardConfig, YeelightDashboardConfig } from "../../../types";
 import { localize, type TranslationKey } from "../../../shared/i18n/index";
 import { areaEntries } from "../../../domain/home/registry";
 import { strategyEditorStyles } from "./editor.styles";
+import { withPresetOverrides, type CanvasPresetKey } from "../../../shared/layout/canvas-presets";
+import { YeelightDashboardStrategy } from "../strategy";
 import {
   buildLayoutOverrides,
   defaultKeyForView,
@@ -22,7 +24,9 @@ import {
   parseLayoutOverrides,
   removeLayoutOverride,
   renderLayoutOverridesEditor,
-  type LayoutOverrideDraft
+  resetViewLayoutOverrides,
+  type LayoutOverrideDraft,
+  type LayoutPreviewCards
 } from "./layout-overrides";
 import { renderProfilePresetsEditor, themeLabel } from "./profile-presets";
 
@@ -34,15 +38,22 @@ export class YeelightDashboardStrategyEditor extends LitElement {
   private layoutError = "";
   private layoutMessage = "";
   private layoutDraft: LayoutOverrideDraft = defaultLayoutDraft();
+  /** 当前草稿视图在画布上的真实卡（异步取自策略），预设围绕它们排骨架。 */
+  private layoutPreview?: LayoutPreviewCards;
+  private layoutPreviewToken = 0;
+  /** 表单里有没有用户正在输入、还没应用的数字（有则不让预览重算覆盖它）。 */
+  private layoutDirty = false;
 
   setConfig(config: Partial<YeelightDashboardConfig>): void {
     this.config = normalizeConfig(config);
-    this.layoutDraft = draftFromOverrides(this.config.layout_overrides, this.layoutDraft);
+    this.layoutDraft = draftFromOverrides(this.config.layout_overrides, this.layoutDraft, this.layoutPreview);
+    void this.refreshLayoutPreview();
     this.requestUpdate();
   }
 
   set hass(value: HomeAssistant | undefined) {
     this._hass = value;
+    void this.refreshLayoutPreview();
     this.requestUpdate();
   }
 
@@ -157,7 +168,6 @@ export class YeelightDashboardStrategyEditor extends LitElement {
         ${this.renderPreferenceSelect("editor.density", "density", ["comfortable", "compact"])}
         ${this.renderPreferenceNumber("editor.strategy.scene_limit", "scene_limit", 1, 24)}
         ${this.renderPreferenceCheckbox("editor.strategy.show_offline", "show_offline")}
-        ${this.renderPreferenceCheckbox("editor.strategy.show_non_yeelight", "show_non_yeelight_entities")}
       </fieldset>
     `;
   }
@@ -178,9 +188,47 @@ export class YeelightDashboardStrategyEditor extends LitElement {
         onApply: this.applyLayoutDraft,
         onRemove: this.removeLayoutDraft,
         onJsonChange: this.updateLayoutOverrides,
-        onClear: this.clearLayoutOverrides
-      }
+        onClear: this.clearLayoutOverrides,
+        onResetView: this.resetViewLayout
+      },
+      this.layoutPreview
     );
+  }
+
+  /**
+   * 取草稿视图在画布上的真实卡。画布模式只在 panel 档 / 手动切 canvas 时出现，
+   * 策略生成是异步的：用自增 token 丢弃过期结果（用户已经切到别的视图 / 配置又变了）。
+   */
+  private async refreshLayoutPreview(): Promise<void> {
+    const token = ++this.layoutPreviewToken;
+    const view = this.layoutDraft.view;
+    if (this.config.layout_mode !== "canvas" || !this._hass) {
+      this.layoutPreview = undefined;
+      return;
+    }
+    const config = this.config;
+    try {
+      const dashboard = await YeelightDashboardStrategy.generate(config, this._hass);
+      if (token !== this.layoutPreviewToken) return;
+      const target = dashboard.views.find((item) => item.path === view);
+      const cards = target?.cards || [];
+      this.layoutPreview = {
+        view,
+        cards,
+        columns: canvasColumnsFromStyle(target?.style),
+        labels: Object.fromEntries(
+          cards.map((card, index) => [canvasCardKey(card, index), cardTitle(this._hass, card, index)] as const)
+        )
+      };
+    } catch {
+      if (token !== this.layoutPreviewToken) return;
+      this.layoutPreview = undefined;
+    }
+    // 卡的默认摆位到手后，表单里还没应用过的草稿要按真实默认值重算（用户正在输入、或这张卡已有覆盖时不动）。
+    if (this.layoutPreview && !this.config.layout_overrides?.[this.layoutDraft.view]?.[this.layoutDraft.key] && !this.layoutDirty) {
+      this.layoutDraft = draftFromOverrides(this.config.layout_overrides, this.layoutDraft, this.layoutPreview);
+    }
+    this.requestUpdate();
   }
 
   private renderPreferenceSelect(labelKey: TranslationKey, key: keyof YeelightDashboardConfig["preferences"], options: string[]): TemplateResult {
@@ -204,10 +252,22 @@ export class YeelightDashboardStrategyEditor extends LitElement {
           min=${min}
           max=${max}
           .value=${String(this.config.preferences[key])}
-          @change=${(event: Event) => this.updatePreference(key, Number((event.target as HTMLInputElement).value))}
+          @change=${(event: Event) => this.updatePreferenceNumber(event.target as HTMLInputElement, key, min, max)}
         />
       </label>
     `;
+  }
+
+  /**
+   * 数字项改完按范围收回来并写回输入框。原来直接提交 Number(输入值)：清空输入框会被当成 0，
+   * 存成下限 1；输入 99 保存的是 24，输入框里却还显示 99——看得见的数字和存下的配置对不上。
+   */
+  private updatePreferenceNumber(input: HTMLInputElement, key: keyof YeelightDashboardConfig["preferences"], min: number, max: number): void {
+    const current = this.config.preferences[key];
+    const parsed = Number(input.value);
+    const next = input.value.trim() && Number.isFinite(parsed) ? Math.min(max, Math.max(min, Math.round(parsed))) : current;
+    this.commit({ ...this.config, preferences: { ...this.config.preferences, [key]: next } });
+    input.value = String(next);
   }
 
   private renderPreferenceCheckbox(labelKey: TranslationKey, key: keyof YeelightDashboardConfig["preferences"]): TemplateResult {
@@ -253,16 +313,21 @@ export class YeelightDashboardStrategyEditor extends LitElement {
 
   private updateLayoutDraftView = (view: DashboardViewKey): void => {
     const key = this.config.layout_overrides?.[view]?.[this.layoutDraft.key] ? this.layoutDraft.key : defaultKeyForView(view);
-    this.layoutDraft = draftFromOverrides(this.config.layout_overrides, { ...defaultLayoutDraft(view), key });
+    this.layoutDraft = draftFromOverrides(this.config.layout_overrides, { ...defaultLayoutDraft(view), key }, this.layoutPreview);
     this.layoutMessage = "";
     this.layoutError = "";
+    this.layoutDirty = false;
+    // 换了页面：先把预览收掉，等新页面的卡取回来再画，免得拿上一页的卡冒充。
+    if (this.layoutPreview && this.layoutPreview.view !== view) this.layoutPreview = undefined;
+    void this.refreshLayoutPreview();
     this.requestUpdate();
   };
 
   private updateLayoutDraftKey = (key: string): void => {
-    this.layoutDraft = draftFromOverrides(this.config.layout_overrides, { ...this.layoutDraft, key });
+    this.layoutDraft = draftFromOverrides(this.config.layout_overrides, { ...this.layoutDraft, key }, this.layoutPreview);
     this.layoutMessage = "";
     this.layoutError = "";
+    this.layoutDirty = false;
     this.requestUpdate();
   };
 
@@ -272,20 +337,45 @@ export class YeelightDashboardStrategyEditor extends LitElement {
     this.layoutDraft = { ...this.layoutDraft, [field]: Number.isFinite(number) ? Math.round(number) : undefined };
     this.layoutMessage = "";
     this.layoutError = "";
+    this.layoutDirty = true;
     this.requestUpdate();
   };
 
-  private applyLayoutPreset = (preset: DashboardLayoutOverride): void => {
-    this.layoutDraft = { ...this.layoutDraft, ...preset };
-    this.layoutMessage = "";
+  /**
+   * 骨架预设直接落盘：它改的是整页，不像单卡微调那样还需要「应用」这一步。
+   * 点完之后草稿切到这一页的主视觉，单卡表单里显示它在这个骨架里的位置，可以接着微调。
+   */
+  private applyLayoutPreset = (preset: CanvasPresetKey): void => {
+    const preview = this.layoutPreview;
+    if (!preview || preview.view !== this.layoutDraft.view) {
+      this.layoutError = localize(this.hass, "editor.strategy.layout_preview_unavailable");
+      this.layoutMessage = "";
+      this.requestUpdate();
+      return;
+    }
+    const next = withPresetOverrides(this.config.layout_overrides, preview.view, preset, preview.cards, { columns: preview.columns });
+    const lead = this.layoutDraft.key.trim() || defaultKeyForView(preview.view);
+    this.layoutDraft = draftFromOverrides(next, { ...defaultLayoutDraft(preview.view), key: lead }, preview);
+    this.layoutDirty = false;
     this.layoutError = "";
-    this.requestUpdate();
+    this.layoutMessage = localize(this.hass, "editor.strategy.layout_preset_applied");
+    this.commit({ ...this.config, layout_overrides: next });
+  };
+
+  /** 与画布视图里的「恢复默认布局」同一语义：清掉这一页的覆盖，卡回到默认摆位。 */
+  private resetViewLayout = (): void => {
+    this.layoutError = "";
+    this.layoutMessage = localize(this.hass, "editor.strategy.layout_reset");
+    this.layoutDraft = draftFromOverrides(undefined, defaultLayoutDraft(this.layoutDraft.view), this.layoutPreview);
+    this.layoutDirty = false;
+    this.commit({ ...this.config, layout_overrides: resetViewLayoutOverrides(this.config.layout_overrides, this.layoutDraft.view) });
   };
 
   private useExistingLayoutOverride = (view: DashboardViewKey, key: string): void => {
-    this.layoutDraft = draftFromOverrides(this.config.layout_overrides, { ...defaultLayoutDraft(view), key });
+    this.layoutDraft = draftFromOverrides(this.config.layout_overrides, { ...defaultLayoutDraft(view), key }, this.layoutPreview);
     this.layoutMessage = "";
     this.layoutError = "";
+    this.layoutDirty = false;
     this.requestUpdate();
   };
 
@@ -297,9 +387,10 @@ export class YeelightDashboardStrategyEditor extends LitElement {
       this.requestUpdate();
       return;
     }
-    const next = buildLayoutOverrides(this.config.layout_overrides, this.layoutDraft);
+    const next = buildLayoutOverrides(this.config.layout_overrides, this.layoutDraft, this.layoutPreview);
     this.layoutDraft = { ...this.layoutDraft, key };
     this.layoutError = "";
+    this.layoutDirty = false;
     this.layoutMessage = localize(this.hass, "editor.strategy.layout_applied");
     this.commit({ ...this.config, layout_overrides: next });
   };
@@ -322,7 +413,8 @@ export class YeelightDashboardStrategyEditor extends LitElement {
       const parsed = parseLayoutOverrides(trimmed);
       this.layoutError = "";
       this.layoutMessage = "";
-      this.layoutDraft = draftFromOverrides(parsed, this.layoutDraft);
+      this.layoutDraft = draftFromOverrides(parsed, this.layoutDraft, this.layoutPreview);
+      this.layoutDirty = false;
       this.commit({ ...this.config, layout_overrides: parsed });
     } catch {
       this.layoutError = localize(this.hass, "editor.strategy.invalid_json");
@@ -346,6 +438,8 @@ export class YeelightDashboardStrategyEditor extends LitElement {
         detail: { config: this.config }
       })
     );
+    // 范围 / 视图开关 / 档位都会改这一页有哪些卡，预览要跟着重取。
+    void this.refreshLayoutPreview();
     this.requestUpdate();
   }
 }
@@ -354,6 +448,33 @@ function registryAreas(hass: HomeAssistant | undefined): Array<{ area_id: string
   return areaEntries(hass).filter(
     (area): area is { area_id: string; name: string } => typeof area.area_id === "string" && typeof area.name === "string"
   );
+}
+
+/** 与画布视图 canvasColumns() 同源：列数写在视图 style 的自定义属性里。 */
+function canvasColumnsFromStyle(style: Record<string, string> | undefined): number {
+  const columns = Math.floor(Number(style?.["--yeelight-canvas-columns"]));
+  return Number.isFinite(columns) && columns > 0 ? Math.max(1, Math.min(24, columns)) : 12;
+}
+
+/** 与 canvas-layout semanticKey() 同一规则：view_layout.key 优先，否则 type:title。 */
+function canvasCardKey(card: LovelaceCardConfig, index: number): string {
+  const layout = card.view_layout as { key?: unknown } | undefined;
+  if (layout && typeof layout.key === "string" && layout.key.trim()) return layout.key.trim();
+  const title = typeof card.title === "string" ? card.title : "";
+  const entity = typeof card.entity === "string" ? card.entity : "";
+  const type = card.type.replace(/^custom:/, "");
+  return [type, title || entity || index].join(":").toLowerCase().replace(/[^a-z0-9_.:-]+/g, "-");
+}
+
+function cardTitle(hass: HomeAssistant | undefined, card: LovelaceCardConfig, index: number): string {
+  if (typeof card.title === "string" && card.title.trim()) return card.title;
+  if (typeof card.entity === "string" && hass?.states?.[card.entity]) {
+    const name = hass.states[card.entity]?.attributes.friendly_name;
+    if (typeof name === "string" && name.trim()) return name;
+  }
+  const kind = card.type.replace(/^custom:yeelight-dashboard-/, "").replace(/-card$/, "");
+  const typeLabel = localize(hass, `editor.card_type.${kind}` as TranslationKey);
+  return typeLabel !== `editor.card_type.${kind}` ? typeLabel : card.type || `#${index + 1}`;
 }
 
 function themeAvailable(hass: HomeAssistant | undefined, theme: string): boolean | undefined {

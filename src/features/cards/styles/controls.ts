@@ -171,6 +171,43 @@ export const dashboardCardControlStyles = css`
     margin-right: 6px;
   }
 
+  /* 快捷场景格：图标在上、名字在下（最多两行）。和状态圆、箭头挤在一行时，一格只剩几十像素给名字，全被截成「易来示…」。 */
+  .routine-grid .entity-tile {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 8px;
+    min-height: 0;
+    padding: 10px 8px;
+    text-align: center;
+  }
+
+  .routine-grid .entity-main {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 0;
+    min-height: 0;
+  }
+
+  .routine-grid .entity-main strong,
+  .routine-grid .entity-main small {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 13px;
+    line-height: 17px;
+    text-align: center;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .routine-grid .entity-main small {
+    -webkit-line-clamp: 1;
+  }
+
+  .routine-grid .tile-chevron {
+    display: none;
+  }
+
   .tile-chevron {
     width: 20px;
     height: 20px;

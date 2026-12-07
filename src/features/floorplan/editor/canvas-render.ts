@@ -16,6 +16,7 @@ import {
   gridLines,
   gridStep,
   layerExtent,
+  layerWallThickness,
   r7,
   roomArea,
   windowSymbol
@@ -353,7 +354,7 @@ function renderGrid(state: CanvasState, onFloor = false): Renderable {
 }
 
 /**
- * 墙体：按 12cm 真实墙厚画成矩形带。
+ * 墙体：按文档的墙厚（默认 12cm）画成矩形带。
  *
  * 原来房间只有一圈 1.5px 描边，放大后是一条线而不是一堵墙——
  * 门窗从墙上"长出来"就显得没有依托。填色矩形在转角处是实心的，
@@ -392,7 +393,7 @@ function renderWalls(state: CanvasState): Renderable {
         );
         return;
       }
-      const band = wallBand(room, point, next, split.has(key));
+      const band = wallBand(room, point, next, split.has(key), layerWallThickness(layer));
       if (!band) return;
       rects.push(
         svg`<rect class="wall-band" x=${band.x} y=${band.y} width=${band.width} height=${band.height} transform=${`rotate(${band.rotation} ${band.cx} ${band.cy})`} style=${wall ?? nothing}></rect>`
@@ -523,7 +524,7 @@ function renderWindow(
   if (!room || win.edgeIndex === null || win.offsetRatio === null) {
     return renderOrphan(win.at, "window", win.id, handlers);
   }
-  const symbol = windowSymbol(room, win);
+  const symbol = windowSymbol(room, win, null, layerWallThickness(layer));
   if (!symbol) return renderOrphan(win.at, "window", win.id, handlers);
   const center: FloorplanPoint = [(symbol.cut.x1 + symbol.cut.x2) / 2, (symbol.cut.y1 + symbol.cut.y2) / 2];
   const part = partVars("window", win.material, win.color) ?? nothing;
@@ -756,7 +757,9 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
   const multiKeys = new Set(state.multiSelection.map((item) => `${item.kind}:${item.id}`));
   // 线宽按「屏幕像素标称」换算成米制后下发到 svg 根，样式表只引用变量。
   // 与仪表盘 plan-2d 共用同一套换算与变量名，两处观感才可能一致。
-  const strokeVars = planStrokeVarsCss(planStrokeVars((px) => screenUnits(px, state.pxPerMeter)));
+  const strokeVars = planStrokeVarsCss(
+    planStrokeVars((px) => screenUnits(px, state.pxPerMeter), layerWallThickness(state.layer))
+  );
   return html`
     <div
       class="canvas-wrap${state.panning ? " is-panning" : ""}${state.spaceHeld ? " is-space" : ""}${state.tool === "room" ? " is-drawing" : ""}"
@@ -814,13 +817,15 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
       ${state.empty
         ? html`<div class="canvas-empty">
             <h2>从一张户型图开始</h2>
-            <p>上传图片让 AI 认出房间，或直接用鼠标画</p>
+            <p>上传图片让 AI 认出房间，或先放一间默认房间再改</p>
             <div class="actions">
               ${state.analyzeReady
                 ? html`<button class="primary" @click=${() => handlers.onEmptyPick("analyze")}>AI 识别户型图</button>`
                 : nothing}
               <button @click=${() => handlers.onEmptyPick("upload")}>上传底图</button>
-              <button @click=${() => handlers.onEmptyPick("draw")}>自己画</button>
+              <button title="先放一间 3×3 米的房间，再拖角点改大小；更多房间按 R 画" @click=${() => handlers.onEmptyPick("draw")}>
+                放一间 3×3 米房间
+              </button>
             </div>
             <span class="foot">随时 Ctrl+Z 撤销，画坏了不怕</span>
           </div>`

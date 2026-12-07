@@ -249,16 +249,20 @@ export function consolidateCards(cards: LovelaceCardConfig[]): LovelaceCardConfi
  * 列标题优先用该列第一张卡原属 section 的标题；这个标题已经被前面的列用了，
  * 就退而取这一列里其它出现过的标题（出现得多的优先），都没有就不给标题——
  * 整页的卡都来自同一个 section 时（环境页），只有第一列带标题，免得三列都写着「环境」。
+ * 标题正好就是这一列第一张卡自己的标题时（section「环境」压在「环境」卡上面）也不再重复一遍：
+ * 这个标题算用过，后面的列不会反过来拿它当标题，这一列也不改借别的 section 标题。
  */
 function columnTitle(bucket: Placed[], seenTitles: Set<string>): string {
   const counts = new Map<string, number>();
   for (const entry of bucket) if (entry.sectionTitle) counts.set(entry.sectionTitle, (counts.get(entry.sectionTitle) ?? 0) + 1);
+  const leadTitle = typeof bucket[0].card.title === "string" ? bucket[0].card.title.trim() : "";
   const candidates = [bucket[0].sectionTitle, ...[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([title]) => title)];
   for (const title of candidates) {
-    if (title && !seenTitles.has(title)) {
-      seenTitles.add(title);
-      return title;
-    }
+    if (!title || seenTitles.has(title)) continue;
+    seenTitles.add(title);
+    if (title.trim() !== leadTitle) return title;
+    // 第一张卡自己的标题就是这个：不借本列其它 section 的标题（「更多」）压到环境卡上面，这一列干脆不给标题。
+    return "";
   }
   return "";
 }

@@ -12,7 +12,9 @@ import {
   applyViewPreset,
   matchedViewPreset,
   loadIsoViewConfig,
+  loadNearWallsPref,
   saveIsoViewConfig,
+  saveNearWallsPref,
   type IsoViewPreset
 } from "../../../domain/floorplan/projection";
 import {
@@ -96,16 +98,21 @@ import { FloorplanWidgetLayer } from "./placed-widget-layer";
 import {
   ENVIRONMENT_BACKDROPS,
   ENVIRONMENT_LIMITS,
+  ENVIRONMENT_TIME_PRESETS,
   environmentInputFor,
   formatEnvironmentClock,
   manualEnvironmentAtTime,
   manualEnvironmentConfig,
   normalizeEnvironmentConfig,
+  OUTDOOR_DEFAULT,
+  OUTDOOR_SETTINGS,
   readEnvironmentInput,
   type EnvironmentBackdrop,
   type EnvironmentInput,
   type EnvironmentMode,
   type EnvironmentWeather,
+  type EnvironmentTimePreset,
+  type OutdoorSetting,
   type FloorplanEnvironmentConfig,
   type ManualEnvironmentValues
 } from "../../../domain/floorplan/environment-config";
@@ -300,8 +307,8 @@ export function buildFloorplanGeometryCard(
     type: `custom:${FLOORPLAN_GEOMETRY_TAG}`,
     view_layout: { key: "floorplan.core" },
     ...(widgets ? { widgets } : {}),
-    // 跟随 HA 时不带 environment：卡配置里没有这一项就等于跟随 HA
-    ...(environmentConfig.mode === "manual" ? { environment: environmentConfig } : {}),
+    // 跟随 HA 且户外环境是默认值时不带 environment：卡配置里没有这一项就等于跟随 HA + 草坪庭院
+    ...(environmentConfig.mode === "manual" || environmentConfig.outdoor ? { environment: environmentConfig } : {}),
     // 平面图需要横向空间：canvas 模式下按 HA 的 grid_options 约定占满整行。
     grid_options: { columns: "full", rows: 5 }
   };
@@ -365,6 +372,8 @@ export class FloorplanGeometryCard extends LitElement {
   private pitchDeg = loadIsoViewConfig()?.pitch ?? DEFAULT_PITCH_DEG;
   /** 3D 视角控件默认收起：户型图本身要占满画布，控件按需展开 */
   private showControls = false;
+  /** 「面向我的墙变矮」：默认关；开着时正对相机的墙降成矮墙（见 applyWallView） */
+  private lowerNearWalls = loadNearWallsPref();
   /** 本实例唯一后缀（渐变 id 用） */
   private readonly uid = `${(glowSeq += 1)}`;
   /** 3D 模式当前楼层索引 */
@@ -424,6 +433,13 @@ export class FloorplanGeometryCard extends LitElement {
   private markHits: Array<{ fixtureId: string; x: number; y: number; w: number; h: number }> = [];
   /** 滚轮缩放按帧合并：触控板一秒能来上百个事件，逐个重画 WebGL 会卡 */
   private wheel3d = { factor: 1, x: 0, y: 0, frame: 0 };
+  /** 悬停 / 选中高亮框（scene-3d 的 createFixtureHighlight）：场景级的两个对象，不随楼层组重建，销毁场景时释放 */
+  private highlightHover: import("three").Group | null = null;
+  private highlightSelected: import("three").Group | null = null;
+  /** 鼠标正悬着的设备 id；null = 没悬在设备上。不走响应式：徽标的 is-hover 由 setHover3d 直接切 class */
+  private hoverFixtureId: string | null = null;
+  /** 悬停拾取按帧合并：pointermove 一秒上百个事件，射线求交每帧只做一次 */
+  private hoverPick: { x: number; y: number; frame: number } | null = null;
 
   // ---------------- 选中浮层 ----------------
   private selection: Selection | null = null;
@@ -458,8 +474,16 @@ export class FloorplanGeometryCard extends LitElement {
    * 渲染时不另起分支——并进 furnitureStates / boundStates 那张表，2D / 3D 照常读。
    */
   private localFixtureStates: Record<string, LocalFixtureState> = {};
-  /** 风扇扇叶的动画帧句柄；null = 没有在转的扇叶 */
+  /** 场景连续动画（扇叶 / 天气）的 rAF 句柄与限帧定时器；null / 0 = 没在跑 */
   private spinFrame: number | null = null;
+  private spinTimer = 0;
+  /** 3D 画布在不在视口里：滚出去就停掉天气动画 */
+  private sceneOnscreen = true;
+  private sceneObserver: IntersectionObserver | null = null;
+  /** 系统要求减少动效（prefers-reduced-motion）：天气粒子静止但仍然画 */
+  private reduceMotion = false;
+  private motionQuery: MediaQueryList | null = null;
+  private onMotionChange: (() => void) | null = null;
   // ---------------- 家庭看板（挂件抽屉） ----------------
   /** 抽屉是否打开；打开时默认停在天气页 */
   private widgetOpen = false;
@@ -499,6 +523,16 @@ export class FloorplanGeometryCard extends LitElement {
     window.addEventListener("keydown", this.onSpaceDown);
     window.addEventListener("keyup", this.onSpaceUp);
     window.addEventListener("blur", this.onSpaceRelease);
+    if (typeof window.matchMedia === "function") {
+      this.motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+      this.reduceMotion = this.motionQuery.matches;
+      this.onMotionChange = () => {
+        this.reduceMotion = this.motionQuery?.matches ?? false;
+        this.scene3d?.setMotionEnabled?.(!this.reduceMotion);
+        this.syncSceneAnimation();
+      };
+      this.motionQuery.addEventListener("change", this.onMotionChange);
+    }
     if (typeof ResizeObserver === "undefined") return;
     this.resizeObserver = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect;
@@ -522,6 +556,9 @@ export class FloorplanGeometryCard extends LitElement {
       document.removeEventListener("visibilitychange", this.onVisible);
       this.onVisible = null;
     }
+    if (this.motionQuery && this.onMotionChange) this.motionQuery.removeEventListener("change", this.onMotionChange);
+    this.motionQuery = null;
+    this.onMotionChange = null;
     if (this.staleTimer) {
       window.clearInterval(this.staleTimer);
       this.staleTimer = null;
@@ -1785,7 +1822,7 @@ export class FloorplanGeometryCard extends LitElement {
     if (mode === this.draftEnvironment.mode) return;
     // 切到手动：拿当前看到的这组光当起点，切换瞬间画面不变
     this.draftEnvironment =
-      mode === "manual" ? environmentDraftFromPreset(this.scene3d?.environment, readEnvironmentInput(this.hass)) : { mode: "ha" };
+      mode === "manual" ? environmentDraftFromPreset(this.scene3d?.environment, readEnvironmentInput(this.hass)) : followHaEnvironment(this.draftEnvironment.outdoor);
     this.redrawEnvironment();
   }
 
@@ -1800,16 +1837,33 @@ export class FloorplanGeometryCard extends LitElement {
     this.redrawEnvironment();
   }
 
+  /** 时段快捷键：等同把时间滑杆拨到那一档，太阳高度 / 方位跟着回到该时刻的轨迹。 */
+  private setEnvironmentTimePreset(preset: EnvironmentTimePreset): void {
+    this.draftEnvironment = manualEnvironmentAtTime(this.draftEnvironment, preset.localHour);
+    this.redrawEnvironment();
+  }
+
   private setEnvironmentChoice(key: "weather" | "backdrop", value: EnvironmentWeather | EnvironmentBackdrop): void {
     this.draftEnvironment = manualEnvironmentConfig({ ...this.draftEnvironment, [key]: value });
     this.redrawEnvironment();
   }
 
+  /** 户外环境与来源无关：跟随 HA 时也能换，换过的值照常随环境设置一起保存。 */
+  private setOutdoor(value: OutdoorSetting): void {
+    if ((this.draftEnvironment.outdoor ?? OUTDOOR_DEFAULT) === value) return;
+    this.draftEnvironment =
+      this.draftEnvironment.mode === "manual"
+        ? manualEnvironmentConfig({ ...this.draftEnvironment, outdoor: value })
+        : followHaEnvironment(value);
+    this.redrawEnvironment();
+  }
+
   /** 「恢复跟随 HA」：预览立刻回到 HA 推导的光；原来存的是手动就顺手落盘。 */
   private resetEnvironment(): void {
-    this.draftEnvironment = { mode: "ha" };
+    // 户外环境不属于「光从哪来」，恢复之后保持不变
+    this.draftEnvironment = followHaEnvironment(this.draftEnvironment.outdoor);
     this.redrawEnvironment();
-    if (this.configEnvironment.mode !== "ha") void this.saveEnvironment();
+    if (this.environmentDirty()) void this.saveEnvironment();
   }
 
   private async saveEnvironment(): Promise<void> {
@@ -2371,6 +2425,7 @@ export class FloorplanGeometryCard extends LitElement {
       @pointerup=${(event: PointerEvent) => this.canvasPointerUp(event)}
       @pointercancel=${(event: PointerEvent) => this.canvasPointerUp(event)}
       @lostpointercapture=${(event: PointerEvent) => this.pointers3d.delete(event.pointerId)}
+      @pointerleave=${() => this.clearHover3d()}
       @wheel=${(event: WheelEvent) => this.canvasWheel(event)}
       @dblclick=${() => this.resetView()}
       @contextmenu=${(event: MouseEvent) => this.openContextMenu(event)}
@@ -2382,7 +2437,8 @@ export class FloorplanGeometryCard extends LitElement {
    * 3D 状态徽标层：已绑定的设备、门窗各一枚，贴在模型正上方。
    *
    * 纯展示、不接指针事件（手势都留给画布），点击由 pickIn3d 按命中框代为转发。
-   * 灯具不挂徽标：灯罩本身亮不亮就是状态，再点一个点反而重复。
+   * 开着的灯不挂徽标：灯罩亮着就是状态。关着的灯罩和没绑灯的陈设长得一模一样，
+   * 挂一枚空心点——"这里有盏灯、它是关的"，点一下就能开。
    */
   private render3dMarks(layer: FloorplanGeometryLayer): Renderable {
     const marks: Array<{ fixtureId: string; cls: string; text: string }> = [];
@@ -2390,18 +2446,23 @@ export class FloorplanGeometryCard extends LitElement {
     const selected = this.selectedFixtureId();
     // 绑定实体与未绑定物件的本地状态在同一张表里：本地的灯亮了、门开了，徽标口径一致
     for (const [fixtureId, state] of this.furnitureStates(layer, false)) {
+      const tail = `${fixtureId === selected ? " is-selected" : ""}${fixtureId === this.hoverFixtureId ? " is-hover" : ""}`;
       // 灯具失联（实体已被删）仍要亮出红「!」，所以只跳过正常在用的灯
       if (state.domain === "light" && state.available) {
-        // 正常在用的灯不挂徽标（灯罩亮不亮就是状态），但被选中的那盏要有一圈选中环
-        if (fixtureId === selected) marks.push({ fixtureId, cls: "is-selected", text: "" });
+        // 开着的灯不挂徽标（灯罩亮着就是状态），但被选中的那盏要有一圈选中环
+        if (state.on) {
+          if (fixtureId === selected) marks.push({ fixtureId, cls: `is-selected${fixtureId === this.hoverFixtureId ? " is-hover" : ""}`, text: "" });
+          continue;
+        }
+        marks.push({ fixtureId, cls: `is-off${tail}`, text: "" });
         continue;
       }
-      marks.push({ fixtureId, cls: `${markClassOf(state)}${fixtureId === selected ? " is-selected" : ""}`, text: markTextOf(state) });
+      marks.push({ fixtureId, cls: `${markClassOf(state)}${tail}`, text: markTextOf(state) });
     }
     for (const [fixtureId, state] of this.openingStates([...layer.doors, ...layer.windows], false)) {
       marks.push({
         fixtureId,
-        cls: `${markClassOf(state)}${fixtureId === selected ? " is-selected" : ""}`,
+        cls: `${markClassOf(state)}${fixtureId === selected ? " is-selected" : ""}${fixtureId === this.hoverFixtureId ? " is-hover" : ""}`,
         text: markTextOf(state)
       });
     }
@@ -2425,6 +2486,22 @@ export class FloorplanGeometryCard extends LitElement {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     this.markHits = [];
+    // 房名牌先到先得（declutterLabels 已排好谁留谁让）：徽标绕开留在屏幕上的名牌，不再盖住房名
+    const group = this.sceneGroup?.group;
+    const obstacles: Array<{ fixtureId: string; x: number; y: number; w: number; h: number }> = group
+      ? mod
+          .labelRectsOf(group)
+          .map((rect) => ({ fixtureId: "", x: rect.left, y: rect.top, w: rect.right - rect.left, h: rect.bottom - rect.top }))
+      : [];
+    // 徽标的占位矩形：锚点在上边中点（translate(-50%, -100%)），所以顶 = y − 高、左 = x − 半宽
+    const clashAt = (x: number, y: number, w: number, h: number): boolean =>
+      obstacles.some(
+        (hit) =>
+          x - w / 2 < hit.x + hit.w + MARK_GAP &&
+          x + w / 2 > hit.x - MARK_GAP &&
+          y - h < hit.y + hit.h + MARK_GAP &&
+          y > hit.y - MARK_GAP
+      );
     for (const el of this.renderRoot.querySelectorAll<HTMLElement>(".fp-mark3d")) {
       const anchor = anchors.get(el.dataset.fixtureId ?? "");
       // 场景还没建好、或锚点在相机背后：先藏起来，别留在上一帧的位置上
@@ -2440,16 +2517,24 @@ export class FloorplanGeometryCard extends LitElement {
       let y = (1 - ndc.y) / 2 * height;
       const w = el.offsetWidth;
       const h = el.offsetHeight;
-      // 两台设备挨得近时徽标会叠成一团：往上让到不叠为止（最多六步），让不开就随它叠着
-      for (let tries = 0; tries < 6; tries += 1) {
-        const clash = this.markHits.find(
-          (hit) => x < hit.x + hit.w + MARK_GAP && x + w > hit.x - MARK_GAP && y < hit.y + hit.h + MARK_GAP && y - h > hit.y - h - MARK_GAP
-        );
-        if (!clash) break;
-        y = clash.y - MARK_GAP;
+      // 挨得近的设备徽标会叠成一团、还会压住房名：先贴锚点，不行就一格一格往上让（最多六格），
+      // 上面让不开再往下让；都让不开就随它叠着——徽标宁可挤也不能不见了
+      const stride = h + MARK_GAP;
+      if (clashAt(x, y, w, h)) {
+        let placed = false;
+        for (let step = 1; step <= 6 && !placed; step += 1) {
+          for (const offset of [-step * stride, step * stride]) {
+            if (clashAt(x, y + offset, w, h)) continue;
+            y += offset;
+            placed = true;
+            break;
+          }
+        }
       }
       el.style.transform = `translate(-50%, -100%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-      this.markHits.push({ fixtureId: el.dataset.fixtureId ?? "", x: x - w / 2, y: y - h, w, h });
+      const hit = { fixtureId: el.dataset.fixtureId ?? "", x: x - w / 2, y: y - h, w, h };
+      this.markHits.push(hit);
+      obstacles.push(hit);
     }
     // 选中浮层跟着物件走：相机一变就按新的投影重摆（立体视图的浮层每帧都在这里归位）
     if (this.selection) this.placePopoverNow();
@@ -2477,6 +2562,8 @@ export class FloorplanGeometryCard extends LitElement {
       this.pointers3d.clear();
     }
     this.closeMenu(false);
+    // 按下就是在做手势：悬停框和手形光标让位，松手后下一次移动再重新拾取
+    this.clearHover3d();
     this.pointers3d.set(event.pointerId, { x: event.clientX, y: event.clientY });
     (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
     this.orbitMoved = 0;
@@ -2499,7 +2586,11 @@ export class FloorplanGeometryCard extends LitElement {
 
   private canvasPointerMove(event: PointerEvent): void {
     const previous = this.pointers3d.get(event.pointerId);
-    if (!previous) return;
+    if (!previous) {
+      // 没按下的鼠标移动 = 悬停：按帧合并做一次拾取（触控没有"悬停"，不做）
+      if (event.pointerType === "mouse") this.scheduleHover3d(event);
+      return;
+    }
 
     if (this.pinch3d && this.pointers3d.size >= 2) {
       this.pointers3d.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -2692,6 +2783,79 @@ export class FloorplanGeometryCard extends LitElement {
     this.closeWidgets();
   }
 
+  /**
+   * 悬停拾取按帧合并：一帧之内只取最后一次 pointermove 的位置。
+   * 每个事件都做射线求交会拖慢鼠标移动，而人眼只关心这一帧结束时指针下面是什么。
+   */
+  private scheduleHover3d(event: PointerEvent): void {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    this.hoverPick = { x: event.clientX - rect.left, y: event.clientY - rect.top, frame: 0 };
+    if (this.viewMode !== "3d") return;
+    this.hoverPick.frame = requestAnimationFrame(() => this.hover3d());
+  }
+
+  /** 悬停的那一件：徽标命中框优先，再对场景做射线求交；能不能点与点击同一条规则（不可点的不算悬停）。 */
+  private hover3d(): void {
+    const pick = this.hoverPick;
+    this.hoverPick = null;
+    const mod = this.sceneModule;
+    const scene = this.scene3d;
+    const group = this.sceneGroup?.group;
+    const canvas = this.renderRoot.querySelector<HTMLCanvasElement>(".fp-canvas3d");
+    const layer = this.activeLayer();
+    if (!pick || !mod || !scene || !group || !canvas || !layer) return;
+    const rect = canvas.getBoundingClientRect();
+    const clientX = rect.left + pick.x;
+    const clientY = rect.top + pick.y;
+    let hovered: string | null = this.hitMark3d(clientX, clientY, rect);
+    if (!hovered) {
+      const hit = mod.pickFixtureAt(scene, group, clientX, clientY, rect);
+      if (hit) {
+        const found = this.findFixture(layer, hit);
+        if (found && this.isPickableFixture(found)) hovered = hit;
+      }
+    }
+    if (this.setHover3d(hovered)) this.placeCamera3d();
+  }
+
+  /** 清掉悬停（指针离开画布 / 按下做手势 / 场景销毁）：还没来得及做的这一帧拾取一并作废，不然离开后高亮框又会套回来。 */
+  private clearHover3d(): void {
+    if (this.hoverPick?.frame) cancelAnimationFrame(this.hoverPick.frame);
+    this.hoverPick = null;
+    if (this.hoverFixtureId !== null && this.scene3d) this.draw3d();
+    this.setHover3d(null);
+  }
+
+  /**
+   * 切换悬停对象：光标变手型、徽标亮起、高亮框套上去。
+   * 直接改 DOM class 而不走 Lit 重渲染——悬停一秒能变几十次，整卡重绘会卡。
+   * 返回有没有变化，变了才需要重画一帧 WebGL。
+   */
+  private setHover3d(fixtureId: string | null): boolean {
+    if (this.viewMode !== "3d") fixtureId = null;
+    if (fixtureId === this.hoverFixtureId) return false;
+    this.hoverFixtureId = fixtureId;
+    this.renderRoot
+      .querySelector<HTMLCanvasElement>(".fp-canvas3d")
+      ?.classList.toggle("is-hovering", fixtureId !== null);
+    for (const el of this.renderRoot.querySelectorAll<HTMLElement>(".fp-mark3d")) {
+      el.classList.toggle("is-hover", el.dataset.fixtureId === fixtureId);
+    }
+    return true;
+  }
+
+  /** 高亮框跟着悬停 / 选中走：选中框实、悬停框淡；同一件既悬停又选中时只留选中框。在 render 之前调。 */
+  private syncHighlight3d(): void {
+    const mod = this.sceneModule;
+    const group = this.sceneGroup?.group;
+    if (!mod || !group || !this.highlightHover || !this.highlightSelected) return;
+    const boxes = mod.fixtureBoundsOf(group);
+    const selected = this.selectedFixtureId();
+    mod.fitFixtureHighlight(this.highlightSelected, selected ? (boxes.get(selected) ?? null) : null);
+    const hover = this.hoverFixtureId !== null && this.hoverFixtureId !== selected ? this.hoverFixtureId : null;
+    mod.fitFixtureHighlight(this.highlightHover, hover ? (boxes.get(hover) ?? null) : null);
+  }
+
   // ---------------- 3D 场景 ----------------
 
   /**
@@ -2733,7 +2897,14 @@ export class FloorplanGeometryCard extends LitElement {
       try {
         // 自然光：按 sun.sun 与天气实体布光；两者都没有时场景层自己退回「晴天正午」；
         // 「环境」面板切到手动时换成配置合成的输入
-        this.scene3d = mod.createScene3d(canvas, palette, environmentInputFor(this.draftEnvironment, this.hass));
+        this.scene3d = mod.createScene3d(canvas, palette, environmentInputFor(this.draftEnvironment, this.hass), { outdoor: true });
+        // 天气动画只在画布位于视口内、系统没要求减少动效时跑
+        this.watchSceneVisibility(canvas);
+        this.scene3d.setMotionEnabled?.(!this.reduceMotion);
+        // 悬停 / 选中高亮框：强调色取亮灯色，与 2D 选中环同一个色
+        this.highlightHover = mod.createFixtureHighlight(palette.floorLit, "hover");
+        this.highlightSelected = mod.createFixtureHighlight(palette.floorLit, "selected");
+        this.scene3d.scene.add(this.highlightHover, this.highlightSelected);
       } catch (error) {
         // WebGL 不可用（老设备/禁用了硬件加速）：不要整卡崩掉，退回提示
         console.warn("[floorplan] WebGL 初始化失败，3D 视图不可用", error);
@@ -2762,6 +2933,8 @@ export class FloorplanGeometryCard extends LitElement {
     const layerKey = `${layer.docFloorId}|${[...litRoomIds].sort().join(",")}|${entitySig}|${appearanceSignature(layer)}`;
     if (!this.sceneGroup || this.sceneGroup.layerKey !== layerKey) {
       // 只移除上一层的 group 并释放它的几何/材质，灯光与相机保持不动
+      // 旧组的近墙状态交给新组继承：灯亮了、门开了都会重建几何，不继承的话每重建一次墙面就跳一下
+      const previousWallView = this.sceneGroup?.group.userData.wallView;
       if (this.sceneGroup) {
         this.scene3d.scene.remove(this.sceneGroup.group);
         this.sceneGroup.dispose();
@@ -2770,7 +2943,17 @@ export class FloorplanGeometryCard extends LitElement {
       const labels = new Map(
         layer.rooms.map((room) => [room.roomId, room.name || localize(this.hass, "floorplan.unassigned_room" as TranslationKey)])
       );
-      const group = mod.buildFloorGroup(layer, palette, litRoomIds, labels, this.yawDeg, states, this.pitchDeg);
+      const group = mod.buildFloorGroup(
+        layer,
+        palette,
+        litRoomIds,
+        labels,
+        this.yawDeg,
+        states,
+        this.pitchDeg,
+        undefined,
+        previousWallView
+      );
       // 建组时按当前是白天还是夜里定房名字色（之后由 setEnvironment 那一段跟着切）
       mod.applyLabelNight(group, this.scene3d.environment?.night === true);
       this.scene3d.scene.add(group);
@@ -2780,27 +2963,9 @@ export class FloorplanGeometryCard extends LitElement {
         group,
         dispose: () => mod.disposeObject3D(group)
       };
-      // 有开着的风扇才有扇叶在转：按新组的状态起 / 停动画帧
-      this.syncSpinAnimation();
-    }
-
-    // 灯具点光源：按房间亮灯状态重建，切楼层/开关灯都要跟着变
-    const lightKey = `${layerKey}|${layer.rooms
-      .map((room) => {
-        const stats = this.roomStats(room.areaId);
-        return `${room.roomId}:${stats.on}:${Math.round(stats.brightness)}:${stats.colorTempKelvin ?? 0}`;
-      })
-      .join(",")}`;
-    if (this.sceneLightsKey !== lightKey) {
-      this.scene3d.lights.clear();
-      const info = new Map(
-        layer.rooms.map((room) => {
-          const stats = this.roomStats(room.areaId);
-          return [room.roomId, { on: stats.on, brightness: stats.brightness, colorTempKelvin: stats.colorTempKelvin }];
-        })
-      );
-      this.scene3d.lights.add(mod.buildRoomLights(layer, info));
-      this.sceneLightsKey = lightKey;
+      // 户外（铺装围边、种植土、楼板阴影、地面平顶）按楼板尺寸摆（与楼板同一份包围盒）
+      const extent = mod.layerExtent(layer);
+      this.scene3d.setPlanSize?.(extent.maxX - extent.minX, extent.maxY - extent.minY);
     }
 
     // 自然光跟着 sun.sun / 天气 / 时段走（手动时跟着面板草稿走）。太阳高度取整到度、时间取整到小时：
@@ -2814,7 +2979,29 @@ export class FloorplanGeometryCard extends LitElement {
       if (this.sceneGroup && preset) mod.applyLabelNight(this.sceneGroup.group, preset.night);
     }
 
+    // 灯具点光源：按房间亮灯状态重建，切楼层/开关灯都要跟着变。
+    // 自然光预设里"室内灯该多暖"也进 key：太阳落山后重建一遍，灯色跟着变暖
+    const warmth = Math.round((this.scene3d.indoorWarmth ?? 0) * 20);
+    const lightKey = `${layerKey}|w${warmth}|${layer.rooms
+      .map((room) => {
+        const stats = this.roomStats(room.areaId);
+        return `${room.roomId}:${stats.on}:${Math.round(stats.brightness)}:${stats.colorTempKelvin ?? 0}`;
+      })
+      .join(",")}`;
+    if (this.sceneLightsKey !== lightKey) {
+      this.scene3d.lights.clear();
+      const info = new Map(
+        layer.rooms.map((room) => {
+          const stats = this.roomStats(room.areaId);
+          return [room.roomId, { on: stats.on, brightness: stats.brightness, colorTempKelvin: stats.colorTempKelvin }];
+        })
+      );
+      this.scene3d.lights.add(mod.buildRoomLights(layer, info, undefined, warmth / 20));
+      this.sceneLightsKey = lightKey;
+    }
+
     this.placeCamera3d();
+    this.syncSceneAnimation();
   }
 
   /**
@@ -2833,53 +3020,113 @@ export class FloorplanGeometryCard extends LitElement {
     scene.renderer.setSize(width, height, false);
     const fit = mod.positionCamera(scene.camera, layer, this.yawDeg, this.pitchDeg, width / height);
     mod.applyCameraView(scene.camera, fit, this.yawDeg, this.pitchDeg, this.zoom3d, this.pan3d.x, this.pan3d.y);
-    // 近墙降矮、立挺显隐跟着当前视角走（只切显隐，见 applyWallView）
-    if (this.sceneGroup) mod.applyWallView(this.sceneGroup.group, this.yawDeg, this.pitchDeg);
+    // 近墙降矮（可在视角控制条关掉）、立挺显隐跟着当前视角走（只切显隐，见 applyWallView）
+    if (this.sceneGroup) mod.applyWallView(this.sceneGroup.group, this.yawDeg, this.pitchDeg, undefined, this.lowerNearWalls);
     // 房名名牌按屏幕位置让位：低角度时后排名牌不再压到前排上
     if (this.sceneGroup) mod.declutterLabels(scene.camera, this.sceneGroup.group, { width, height });
-    if (render) scene.renderer.render(scene.scene, scene.camera);
+    this.syncHighlight3d();
+    if (render) this.renderScene3d();
     this.layout3dMarks();
   }
 
+  /** 出一帧静止画面（交互 / 重建之后）。场景带户外环境时顺带按相机更新天空、雾与云的朝向。 */
+  private renderScene3d(): void {
+    const scene = this.scene3d;
+    if (!scene) return;
+    if (scene.render) scene.render(0);
+    else scene.renderer.render(scene.scene, scene.camera);
+  }
+
+  /** 观测 3D 画布在不在视口里：滚出去就停掉天气动画，滚回来接着画。 */
+  private watchSceneVisibility(canvas: HTMLCanvasElement): void {
+    if (this.sceneObserver || typeof IntersectionObserver === "undefined") return;
+    this.sceneObserver = new IntersectionObserver((entries) => {
+      const onscreen = entries.some((entry) => entry.isIntersecting);
+      if (onscreen === this.sceneOnscreen) return;
+      this.sceneOnscreen = onscreen;
+      if (onscreen) this.syncSceneAnimation();
+      else this.stopSceneAnimation();
+    });
+    this.sceneObserver.observe(canvas);
+  }
+
+  /** 当前环境要不要连续动画：天气带云 / 雨 / 雪，且系统没有要求减少动效。 */
+  private weatherAnimating(): boolean {
+    return this.scene3d?.animated === true && !this.reduceMotion;
+  }
+
   /**
-   * 风扇扇叶的动画帧：组里有在转的扇叶才跑 rAF，没有就停——
-   * 平时 3D 是静止的（只在交互时重画），不该为一件关着的风扇常驻渲染。
+   * 场景需要连续动画时才跑帧：扇叶在转，或天气带云 / 雨 / 雪——
+   * 平时 3D 是静止的（只在交互时重画），不该为一件关着的风扇或晴天常驻渲染。
+   * 卡片滚出视口时停帧。天气动画按内容限帧（雨雪约 30fps、只有云约 12fps）且不重画阴影贴图，
+   * 软件渲染下也跟得上；扇叶照旧每帧。
    */
-  private syncSpinAnimation(): void {
-    const group = this.sceneGroup?.group;
-    if (!this.scene3d || !this.sceneModule || !group || this.viewMode !== "3d" || !this.sceneModule.hasSpinning(group)) {
-      this.stopSpinAnimation();
-      return;
-    }
-    if (this.spinFrame !== null) return;
+  private syncSceneAnimation(): void {
     const scene = this.scene3d;
     const mod = this.sceneModule;
+    const group = this.sceneGroup?.group;
+    const active = !!scene && !!mod && !!group && this.viewMode === "3d" && this.sceneOnscreen;
+    if (!active || !(mod.hasSpinning(group) || this.weatherAnimating())) {
+      this.stopSceneAnimation();
+      return;
+    }
+    if (this.spinFrame !== null || this.spinTimer !== 0) return;
+    let spinning = mod.hasSpinning(group);
     let last = performance.now();
     const tick = (now: number): void => {
       this.spinFrame = null;
-      // 期间切回 2D / 销毁了场景：这一帧不再画
+      // 期间切回 2D / 销毁了场景 / 滚出视口：这一帧不再画
       const current = this.sceneGroup?.group;
-      if (!current || this.scene3d !== scene || this.viewMode !== "3d") return;
-      const running = mod.advanceSpinners(current, (now - last) / 1000);
+      if (!current || this.scene3d !== scene || this.viewMode !== "3d" || !this.sceneOnscreen) return;
+      const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      scene.renderer.render(scene.scene, scene.camera);
-      if (running) this.spinFrame = requestAnimationFrame(tick);
+      // 风扇可能在天气动画跑着的时候才开：每帧都看一眼当前组里有没有在转的扇叶
+      spinning = spinning ? mod.advanceSpinners(current, dt) : mod.hasSpinning(current);
+      const weather = this.weatherAnimating();
+      if (!(spinning || weather)) return;
+      if (scene.render) scene.render(dt, spinning);
+      else scene.renderer.render(scene.scene, scene.camera);
+      // 帧间隔 = 目标间隔 − 这一帧已经花掉的时间（提交耗时）；扇叶每帧，不等
+      const target = spinning ? 0 : scene.precipitating ? 33 : 80;
+      const wait = target - (performance.now() - now);
+      if (wait <= 4) {
+        this.spinFrame = requestAnimationFrame(tick);
+        return;
+      }
+      this.spinTimer = window.setTimeout(() => {
+        this.spinTimer = 0;
+        this.spinFrame = requestAnimationFrame(tick);
+      }, wait);
     };
     this.spinFrame = requestAnimationFrame(tick);
   }
 
-  private stopSpinAnimation(): void {
-    if (this.spinFrame === null) return;
-    cancelAnimationFrame(this.spinFrame);
+  private stopSceneAnimation(): void {
+    if (this.spinFrame !== null) cancelAnimationFrame(this.spinFrame);
+    if (this.spinTimer !== 0) clearTimeout(this.spinTimer);
     this.spinFrame = null;
+    this.spinTimer = 0;
   }
 
   private disposeScene(): void {
-    this.stopSpinAnimation();
+    this.stopSceneAnimation();
+    this.sceneObserver?.disconnect();
+    this.sceneObserver = null;
+    this.sceneOnscreen = true;
     this.sceneGroup?.dispose();
     this.sceneGroup = null;
     this.sceneAnchors = null;
     this.markHits = [];
+    for (const highlight of [this.highlightHover, this.highlightSelected]) {
+      if (!highlight) continue;
+      this.scene3d?.scene.remove(highlight);
+      this.sceneModule?.disposeObject3D(highlight);
+    }
+    this.highlightHover = null;
+    this.highlightSelected = null;
+    if (this.hoverPick?.frame) cancelAnimationFrame(this.hoverPick.frame);
+    this.hoverPick = null;
+    this.setHover3d(null);
     this.scene3d?.lights.clear();
     this.sceneLightsKey = "";
     this.sceneEnvKey = "";
@@ -2914,6 +3161,18 @@ export class FloorplanGeometryCard extends LitElement {
     this.pitchDeg = Number((event.target as HTMLInputElement).value);
     saveIsoViewConfig({ yaw: this.yawDeg, pitch: this.pitchDeg });
     if (this.viewMode === "3d") this.draw3d();
+    this.requestUpdate();
+  }
+
+  /** 「面向我的墙变矮」开关：偏好存浏览器本地（同一台设备上的习惯，不写仪表盘配置），开着时面向相机的墙降成矮墙。 */
+  private toggleNearWalls(): void {
+    this.lowerNearWalls = !this.lowerNearWalls;
+    saveNearWallsPref(this.lowerNearWalls);
+    const mod = this.sceneModule;
+    if (this.viewMode === "3d" && mod && this.sceneGroup) {
+      mod.applyWallView(this.sceneGroup.group, this.yawDeg, this.pitchDeg, undefined, this.lowerNearWalls);
+      this.draw3d();
+    }
     this.requestUpdate();
   }
 
@@ -3134,6 +3393,15 @@ export class FloorplanGeometryCard extends LitElement {
         ${chip("top", "floorplan.preset_top")}
         ${chip("elevation", "floorplan.preset_elevation")}
       </div>
+      <button
+        class=${"fp-chip fp-near-walls" + (this.lowerNearWalls ? " on" : "")}
+        data-near-walls
+        aria-pressed=${this.lowerNearWalls ? "true" : "false"}
+        title=${localize(this.hass, "floorplan.near_walls_hint")}
+        @click=${() => this.toggleNearWalls()}
+      >
+        ${localize(this.hass, "floorplan.near_walls_toggle")}
+      </button>
     </div>`;
   }
 
@@ -3158,6 +3426,7 @@ export class FloorplanGeometryCard extends LitElement {
           </button>
         </div>
       </div>
+      ${this.renderOutdoorRow()}
       ${manual ? this.renderManualEnvironment(this.draftEnvironment) : nothing}
       <div class="fp-envbar-actions">
         ${manual
@@ -3170,6 +3439,28 @@ export class FloorplanGeometryCard extends LitElement {
                 ${t("floorplan.environment_save")}
               </button>`
             : nothing}
+      </div>
+    </div>`;
+  }
+
+  /** 户外环境一行：与来源无关，两种模式都显示。 */
+  private renderOutdoorRow(): TemplateResult {
+    const t = (key: TranslationKey) => localize(this.hass, key);
+    const current = this.draftEnvironment.outdoor ?? OUTDOOR_DEFAULT;
+    return html`<div class="fp-envbar-row">
+      <span class="fp-envbar-label">${t("floorplan.environment_outdoor")}</span>
+      <div class="fp-presets" role="group" aria-label=${t("floorplan.environment_outdoor")}>
+        ${OUTDOOR_SETTINGS.map((value) => {
+          const on = value === current;
+          return html`<button
+            class="fp-chip${on ? " on" : ""}"
+            aria-pressed=${on ? "true" : "false"}
+            data-outdoor=${value}
+            @click=${() => this.setOutdoor(value)}
+          >
+            ${t(ENVIRONMENT_OUTDOOR_LABELS[value])}
+          </button>`;
+        })}
       </div>
     </div>`;
   }
@@ -3223,8 +3514,26 @@ export class FloorplanGeometryCard extends LitElement {
         </div>
       </div>
     `;
+    // 时段高亮按半点对齐（滑杆步进 0.5h），用户再微调过时间就不高亮任何一档
+    const presetHour = Math.round((draft.localHour ?? 0) * 2) / 2;
     return html`
       ${slider("localHour", "floorplan.environment_time", formatEnvironmentClock(draft.localHour ?? 0))}
+      <div class="fp-envbar-row">
+        <span class="fp-envbar-label">${t("floorplan.environment_time_presets")}</span>
+        <div class="fp-presets" role="group" aria-label=${t("floorplan.environment_time_presets")}>
+          ${ENVIRONMENT_TIME_PRESETS.map((preset) => {
+            const current = preset.localHour === presetHour;
+            return html`<button
+              class="fp-chip${current ? " on" : ""}"
+              aria-pressed=${current ? "true" : "false"}
+              title=${formatEnvironmentClock(preset.localHour)}
+              @click=${() => this.setEnvironmentTimePreset(preset)}
+            >
+              ${t(ENVIRONMENT_TIME_LABELS[preset.id])}
+            </button>`;
+          })}
+        </div>
+      </div>
       ${slider("sunElevationDeg", "floorplan.environment_sun_elevation", `${Math.round(draft.sunElevationDeg ?? 0)}°`, night)}
       ${slider("sunAzimuthDeg", "floorplan.environment_sun_azimuth", `${Math.round(draft.sunAzimuthDeg ?? 0)}°`, night)}
       ${slider("intensityScale", "floorplan.environment_intensity", `${Math.round((draft.intensityScale ?? 1) * 100)}%`)}
@@ -3415,15 +3724,32 @@ export class FloorplanGeometryCard extends LitElement {
   }
 }
 
-/** 面板上的四档天气（clear-night 只在历史配置里出现，按晴处理，不单列） */
-const ENVIRONMENT_WEATHER_CHIPS = ["sunny", "cloudy", "rainy", "snowy"] as const;
+/**
+ * 面板上的天气档：与 HA 天气实体状态一一对应（clear-night 只在历史配置里出现，按晴处理，不单列）。
+ * 旧的 rainy 继续可用，对应「雨」这一档。
+ */
+const ENVIRONMENT_WEATHER_CHIPS = ["sunny", "cloudy", "overcast", "drizzle", "rainy", "heavy-rain", "snowy", "fog"] as const;
 
 const ENVIRONMENT_WEATHER_LABELS: Record<EnvironmentWeather, TranslationKey> = {
   sunny: "floorplan.weather_sunny",
   cloudy: "floorplan.weather_cloudy",
+  overcast: "floorplan.weather_overcast",
+  drizzle: "floorplan.weather_drizzle",
   rainy: "floorplan.weather_rainy",
+  "heavy-rain": "floorplan.weather_heavy_rain",
   snowy: "floorplan.weather_snowy",
+  fog: "floorplan.weather_fog",
   "clear-night": "floorplan.weather_sunny"
+};
+
+const ENVIRONMENT_TIME_LABELS: Record<EnvironmentTimePreset["id"], TranslationKey> = {
+  dawn: "floorplan.time_dawn",
+  morning: "floorplan.time_morning",
+  noon: "floorplan.time_noon",
+  afternoon: "floorplan.time_afternoon",
+  dusk: "floorplan.time_dusk",
+  evening: "floorplan.time_evening",
+  late_night: "floorplan.time_late_night"
 };
 
 const ENVIRONMENT_BACKDROP_LABELS: Record<EnvironmentBackdrop, TranslationKey> = {
@@ -3433,6 +3759,20 @@ const ENVIRONMENT_BACKDROP_LABELS: Record<EnvironmentBackdrop, TranslationKey> =
   night: "floorplan.backdrop_night"
 };
 
+const ENVIRONMENT_OUTDOOR_LABELS: Record<OutdoorSetting, TranslationKey> = {
+  garden: "floorplan.outdoor_garden",
+  residential: "floorplan.outdoor_residential",
+  city: "floorplan.outdoor_city",
+  village: "floorplan.outdoor_village",
+  forest: "floorplan.outdoor_forest",
+  waterside: "floorplan.outdoor_waterside"
+};
+
+/** 「跟随 HA」的配置：只带户外环境（默认值不带）。切回跟随、恢复跟随时户外环境保持不变。 */
+function followHaEnvironment(outdoor?: OutdoorSetting): FloorplanEnvironmentConfig {
+  return outdoor && outdoor !== OUTDOOR_DEFAULT ? { mode: "ha", outdoor } : { mode: "ha" };
+}
+
 /**
  * 自然光输入的指纹：太阳高度取整到度、跟随 HA 时时间取整到浏览器小时；手动时改用草稿里的时刻，
  * 再带上强度倍率与底图（拖滑杆要立刻看到变化）。
@@ -3441,7 +3781,7 @@ function environmentInputKey(env: EnvironmentInput | null): string {
   if (!env) return "";
   const hour = env.manual ? env.localHour ?? "" : new Date().getHours();
   const manual = env.manual ? `|${env.manual.backdrop}|${Math.round(env.manual.intensityScale * 100)}` : "";
-  return `${env.sunState ?? ""}|${Math.round(env.sunElevationDeg ?? NaN)}|${Math.round(env.sunAzimuthDeg ?? NaN)}|${env.weatherState ?? ""}|${hour}${manual}`;
+  return `${env.sunState ?? ""}|${Math.round(env.sunElevationDeg ?? NaN)}|${Math.round(env.sunAzimuthDeg ?? NaN)}|${env.weatherState ?? ""}|${hour}${manual}|${env.outdoor ?? ""}`;
 }
 
 /** data-fixture-id 进选择器前的转义（id 来自文档，别让引号把选择器弄坏）。 */

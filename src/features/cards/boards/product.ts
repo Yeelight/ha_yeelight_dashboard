@@ -11,6 +11,9 @@ export type ProductRenderHost = HTMLElement & {
   runEntityAction(entity: NormalizedEntity, action: EntityAction): Promise<void>;
 };
 
+/** 「设备列表」卡「查看其余 N 条」每点一次多显示的行数：一次把上百台设备全铺开会把这一列拉得很长。 */
+export const DEVICE_LIST_PAGE = 20;
+
 export function renderDevicesBoard(
   host: ProductRenderHost,
   summary: DashboardCardSummary,
@@ -18,23 +21,56 @@ export function renderDevicesBoard(
   limit: number,
   showActions: boolean,
   renderAreaPill: (area: DashboardAreaSummary) => TemplateResult,
-  subtype?: string
+  subtype?: string,
+  revealMore?: () => void
 ): TemplateResult {
   const source = [
     ...summary.controllable,
     ...summary.entities.filter((entity) => !summary.controllable.includes(entity) && !summary.routines.includes(entity))
   ];
-  const devices = focusDevices(source, subtype).slice(0, subtype === "single" ? 1 : limit);
-  if (!devices.length && !areas.length) return html`<div class="empty">${localize(host.hass, "empty.no_entities")}</div>`;
-  const primary = primaryDevice(devices);
-  // 总览 / 列表档：头部指标已经交代了在线、问题和可控数量，正文只留区域与设备本身，避免同一组数字出现两遍。
-  const lean = !subtype || subtype === "activity" || subtype === "list";
+  const pool = focusDevices(source, subtype);
+  if (!pool.length && !areas.length) return html`<div class="empty">${localize(host.hass, "empty.no_entities")}</div>`;
+  const areaStrip = areas.length ? html`<div class="area-strip compact-strip">${areas.slice(0, 3).map(renderAreaPill)}</div>` : nothing;
+  const rows = (entities: NormalizedEntity[], className: string): TemplateResult => html`<div class=${className}>${entities.map((entity) => renderDeviceRow(host, entity, showActions))}</div>`;
+  // 列不全时的「查看其余 N 条」：点一次多显示一页，不会把整列一次拉得很长。
+  const expand = (rest: number): TemplateResult | typeof nothing =>
+    rest > 0 && revealMore
+      ? html`<div class="list-more">
+          <button class="secondary-action" @click=${revealMore}>${localize(host.hass, "label.show_more", { count: rest })}</button>
+        </div>`
+      : nothing;
+  // 总览档（默认子类型）只回答「现在什么在用」：正在使用的设备加一行总数。整份清单归「设备列表」卡，两张卡不再上下相邻地铺同一批设备。
+  if (!subtype || subtype === "activity") {
+    const inUse = pool.filter(isActiveDevice);
+    const shown = inUse.slice(0, limit);
+    return html`
+      <div class="devices-board">
+        ${areaStrip}
+        ${inUse.length
+          ? html`<div class="section-label">${localize(host.hass, "label.devices_in_use", { count: inUse.length })}</div>${rows(shown, "device-grid")}${expand(inUse.length - shown.length)}`
+          : html`<div class="devices-clear"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>${localize(host.hass, "empty.no_active_devices")}</span></div>`}
+      </div>
+    `;
+  }
+  if (subtype === "list") {
+    // 副标题写的是「全部设备逐条列出」：先给前几行，其余收进「查看其余 N 条」，点一次多显示一页。
+    // 房间条和上一张「设备」卡一模一样，这里不再重复一遍。
+    const shown = pool.slice(0, limit);
+    return html`
+      <div class="devices-board">
+        ${rows(shown, "entity-list compact")}
+        ${expand(pool.length - shown.length)}
+      </div>
+    `;
+  }
+  // 可控 / 重点档：重点块里的那台不再在下面的行里重复一遍；「活跃 / 关注 / 可控」三条泳道和头部指标是同一组数字，不再报第二遍。
+  const primary = primaryDevice(pool);
+  const rest = primary ? pool.filter((entity) => entity !== primary).slice(0, subtype === "single" ? 0 : Math.max(0, limit - 1)) : pool.slice(0, limit);
   return html`
     <div class="devices-board">
-      ${areas.length ? html`<div class="area-strip compact-strip">${areas.slice(0, 3).map(renderAreaPill)}</div>` : nothing}
-      ${!lean && primary ? renderDeviceFeature(host, primary, showActions) : nothing}
-      ${!lean && devices.length ? renderDeviceLanes(host, devices) : nothing}
-      ${devices.length ? html`<div class=${subtype === "list" ? "entity-list compact" : "device-grid"}>${devices.map((entity) => renderDeviceRow(host, entity, showActions))}</div>` : nothing}
+      ${areaStrip}
+      ${primary ? renderDeviceFeature(host, primary, showActions) : nothing}
+      ${rest.length ? rows(rest, "device-grid") : nothing}
     </div>
   `;
 }
@@ -137,7 +173,6 @@ function primaryDevice(devices: NormalizedEntity[]): NormalizedEntity | undefine
 function focusDevices(devices: NormalizedEntity[], subtype: string | undefined): NormalizedEntity[] {
   if (subtype === "single") return devices;
   if (subtype === "universal") return devices.filter((entity) => entity.available);
-  if (subtype === "activity") return [...devices.filter((entity) => entity.state === "on"), ...devices.filter((entity) => entity.state !== "on")];
   return devices;
 }
 
@@ -180,27 +215,6 @@ function renderDeviceFeature(host: ProductRenderHost, entity: NormalizedEntity, 
       ${action
         ? html`<button class="device-feature-action" ?disabled=${!entity.available || entity.readOnly} @click=${() => host.runEntityAction(entity, action)}>${actionLabel(host.hass, entity, action)}</button>`
         : nothing}
-    </div>
-  `;
-}
-
-function renderDeviceLanes(host: ProductRenderHost, devices: NormalizedEntity[]): TemplateResult {
-  const lanes = [
-    { icon: "mdi:flash-outline", labelKey: "label.active_devices" as TranslationKey, entities: devices.filter(isActiveDevice), tone: "hot" },
-    { icon: "mdi:alert-circle-outline", labelKey: "label.attention_devices" as TranslationKey, entities: devices.filter((entity) => !entity.available || entity.state === "unknown"), tone: "warn" },
-    { icon: "mdi:tune-variant", labelKey: "label.controllable_devices" as TranslationKey, entities: devices.filter((entity) => !!actionFor(entity)), tone: "ok" }
-  ];
-  return html`
-    <div class="device-lanes">
-      ${lanes.map(
-        (lane) => html`
-          <div class=${`device-lane ${lane.tone}`}>
-            <ha-icon .icon=${lane.icon}></ha-icon>
-            <strong>${lane.entities.length}</strong>
-            <span>${localize(host.hass, lane.labelKey)}</span>
-          </div>
-        `
-      )}
     </div>
   `;
 }

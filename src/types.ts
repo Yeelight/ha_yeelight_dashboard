@@ -38,6 +38,7 @@ export type YeelightDashboardConfig = {
   preferences: {
     density: "comfortable" | "compact";
     show_offline: boolean;
+    /** @deprecated 从首个提交起就没有任何地方消费，范围（scope）已覆盖同一需求；只为旧配置兼容保留，不再出现在编辑器里。 */
     show_non_yeelight_entities: boolean;
     scene_limit: number;
   };
@@ -62,6 +63,8 @@ export type HassEntity = {
 
 export type HomeAssistant = {
   states: Record<string, HassEntity>;
+  /** 实例配置：目前只用 unit_system.temperature 给不带单位属性的温控 / 温度读数补单位。 */
+  config?: { unit_system?: { temperature?: string } };
   areas?: AreaRegistryEntry[];
   /** HA 前端自带的设备 / 实体注册表快照（2024.3+ 的 hass 对象上直接挂着），卡片里读厂商 / 型号、entity_category。 */
   devices?: Record<string, DeviceRegistryEntry>;

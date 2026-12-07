@@ -25,10 +25,13 @@ describe("strategy config", () => {
       views: { health: false }
     });
     expect(normalizeConfig({ profile: "lighting" })).toMatchObject({
-      scope: "yeelight_only",
+      // 灯景档与 standard 同一范围规则：易来实体 + 已分配区域的实体，不再钉死「仅易来」把灯全过滤掉。
+      scope: "yeelight_and_area",
       preferences: { show_non_yeelight_entities: false, scene_limit: 6 },
       views: { media: false }
     });
+    // 已经存过的显式范围照存不误：换档位的默认值不能把用户手选的范围改掉。
+    expect(normalizeConfig({ profile: "lighting", scope: "yeelight_only" }).scope).toBe("yeelight_only");
     expect(normalizeConfig({ profile: "panel", layout_mode: "sections", views: { health: true } } as Parameters<typeof normalizeConfig>[0])).toMatchObject({
       layout_mode: "sections",
       views: { health: true }

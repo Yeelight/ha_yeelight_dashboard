@@ -14,15 +14,36 @@
 export type EnvironmentMode = "ha" | "manual";
 
 /**
- * 手动模式的天气：直接用 HA weather.* 的状态词，resolveEnvironment 的 classifyWeather 认得。
- * 面板上只有晴 / 多云 / 雨 / 雪四档，clear-night 是历史配置里可能出现的值（按晴处理）。
+ * 手动模式的天气：晴 / 多云 / 阴 / 小雨 / 雨 / 大雨 / 雪 / 雾。
+ * sunny / cloudy / rainy / snowy / clear-night 是老配置里的值，继续可用（cloudy 仍是「多云」，clear-night 按晴处理）。
  */
-export const ENVIRONMENT_WEATHERS = ["sunny", "cloudy", "rainy", "snowy", "clear-night"] as const;
+export const ENVIRONMENT_WEATHERS = [
+  "sunny",
+  "cloudy",
+  "overcast",
+  "drizzle",
+  "rainy",
+  "heavy-rain",
+  "snowy",
+  "fog",
+  "clear-night"
+] as const;
 export type EnvironmentWeather = (typeof ENVIRONMENT_WEATHERS)[number];
 
-/** 舞台底图：自动跟随时段（白天 / 黄昏 / 夜晚），或钉死一档。只在手动模式下生效。 */
+/**
+ * 舞台底图：自动跟随时段（白天 / 黄昏 / 夜晚），或钉死一档。只在手动模式下生效。
+ * 钉死时天空、雾、地面的外观按那一档画，灯光仍按时间走（底图只管外观）。
+ */
 export const ENVIRONMENT_BACKDROPS = ["auto", "day", "dusk", "night"] as const;
 export type EnvironmentBackdrop = (typeof ENVIRONMENT_BACKDROPS)[number];
+
+/**
+ * 户外环境：楼板外面是草坪庭院、小区、城市、乡村、山林还是水边。
+ * 与时间 / 天气无关，跟随 HA 与手动两种模式都生效；garden（草坪庭院）是默认值，配置里不写它。
+ */
+export const OUTDOOR_SETTINGS = ["garden", "residential", "city", "village", "forest", "waterside"] as const;
+export type OutdoorSetting = (typeof OUTDOOR_SETTINGS)[number];
+export const OUTDOOR_DEFAULT: OutdoorSetting = "garden";
 
 export type FloorplanEnvironmentConfig = {
   mode: EnvironmentMode;
@@ -36,6 +57,8 @@ export type FloorplanEnvironmentConfig = {
   intensityScale?: number;
   weather?: EnvironmentWeather;
   backdrop?: EnvironmentBackdrop;
+  /** 户外环境（楼板外面是什么样子）；不写 = 草坪庭院 */
+  outdoor?: OutdoorSetting;
 };
 
 /** 各滑杆的取值范围与步进；清洗时的夹紧也用同一组数。 */
@@ -46,7 +69,7 @@ export const ENVIRONMENT_LIMITS = {
   intensityScale: { min: 0.5, max: 2, step: 0.05 }
 } as const;
 
-const MANUAL_DEFAULTS: Required<Omit<FloorplanEnvironmentConfig, "mode">> = {
+const MANUAL_DEFAULTS: Required<Omit<FloorplanEnvironmentConfig, "mode" | "outdoor">> = {
   localHour: 14,
   sunElevationDeg: 45,
   sunAzimuthDeg: 200,
@@ -58,6 +81,7 @@ const MANUAL_DEFAULTS: Required<Omit<FloorplanEnvironmentConfig, "mode">> = {
 /** 日出 / 日落 / 正午的太阳高度：手动模式里"某个时刻太阳在哪"按这三个数算。 */
 const SUNRISE_HOUR = 6;
 const SUNSET_HOUR = 18;
+const NOON_HOUR = 12;
 const NOON_SUN_ELEVATION_DEG = 65;
 
 /**
@@ -76,6 +100,31 @@ export function sunPositionAt(localHour: number): { elevationDeg: number; azimut
     azimuthDeg: Math.round(90 + 180 * day)
   };
 }
+
+/**
+ * 同一条太阳轨迹上不做夹紧、不取整的连续高度角（度，可为负）：18 点以后按对称的正弦落到 −65°，
+ * 6 点以前同理。天空穹顶、雾色、地面色温都跟着它连续变化——sunPositionAt 是给滑杆用的离散值，
+ * 夜里被压到滑杆下限 −10°，看不出"刚入夜"和"深夜"的区别。
+ */
+export function sunArcAt(localHour: number): number {
+  const hour = Number.isFinite(localHour) ? localHour : NOON_HOUR;
+  if (hour < SUNRISE_HOUR) return -NOON_SUN_ELEVATION_DEG * Math.sin((Math.PI * (SUNRISE_HOUR - hour)) / 12);
+  if (hour > SUNSET_HOUR) return -NOON_SUN_ELEVATION_DEG * Math.sin((Math.PI * (hour - SUNSET_HOUR)) / 12);
+  return NOON_SUN_ELEVATION_DEG * Math.sin((Math.PI * (hour - SUNRISE_HOUR)) / (SUNSET_HOUR - SUNRISE_HOUR));
+}
+
+/** 环境面板的时段快捷键：点一下把时间滑杆设到那个时刻，太阳、天空、色温随之连续变化。 */
+export type EnvironmentTimePreset = { id: string; localHour: number };
+
+export const ENVIRONMENT_TIME_PRESETS: readonly EnvironmentTimePreset[] = [
+  { id: "dawn", localHour: 6.5 },
+  { id: "morning", localHour: 9 },
+  { id: "noon", localHour: NOON_HOUR },
+  { id: "afternoon", localHour: 15 },
+  { id: "dusk", localHour: 17.5 },
+  { id: "evening", localHour: 19 },
+  { id: "late_night", localHour: 23 }
+];
 
 /** 改手动配置里的时间：太阳高度与方位跟着时间走，其余（强度 / 天气 / 底图）不动。 */
 export function manualEnvironmentAtTime(config: FloorplanEnvironmentConfig, localHour: number): FloorplanEnvironmentConfig {
@@ -106,6 +155,8 @@ export type EnvironmentInput = {
    * （观测值只在早晚用来判夜），天光夜里也按天气调，并带底图。
    */
   manual?: ManualEnvironment;
+  /** 户外环境（庭院 / 小区 / 城市……）；没有 = 默认的草坪庭院 */
+  outdoor?: OutdoorSetting;
 };
 
 const finite = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
@@ -116,6 +167,12 @@ function clamp(value: number | null, min: number, max: number, fallback: number)
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
+}
+
+/** 户外环境只认表里的值；不是默认值才写进配置（配置里没有这一项就等于草坪庭院）。 */
+function outdoorField(value: unknown): { outdoor?: OutdoorSetting } {
+  const outdoor = oneOf<OutdoorSetting>(value, OUTDOOR_SETTINGS, OUTDOOR_DEFAULT);
+  return outdoor === OUTDOOR_DEFAULT ? {} : { outdoor };
 }
 
 /** 地平线以下才算太阳落山；「刚升过地平线（< 2°）按夜里」这一条由 resolveEnvironment 自己判。 */
@@ -151,7 +208,8 @@ export function manualEnvironmentConfig(overrides: Partial<ManualEnvironmentValu
       MANUAL_DEFAULTS.intensityScale
     ),
     weather: oneOf(overrides.weather, ENVIRONMENT_WEATHERS, MANUAL_DEFAULTS.weather),
-    backdrop: oneOf(overrides.backdrop, ENVIRONMENT_BACKDROPS, MANUAL_DEFAULTS.backdrop)
+    backdrop: oneOf(overrides.backdrop, ENVIRONMENT_BACKDROPS, MANUAL_DEFAULTS.backdrop),
+    ...outdoorField(overrides.outdoor)
   };
 }
 
@@ -159,14 +217,16 @@ export function manualEnvironmentConfig(overrides: Partial<ManualEnvironmentValu
 export function normalizeEnvironmentConfig(raw: unknown): FloorplanEnvironmentConfig {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { mode: "ha" };
   const source = raw as Record<string, unknown>;
-  if (source.mode !== "manual") return { mode: "ha" };
+  // 户外环境与时间 / 天气无关：跟随 HA 的配置也带着它
+  if (source.mode !== "manual") return { mode: "ha", ...outdoorField(source.outdoor) };
   return manualEnvironmentConfig({
     localHour: finite(source.localHour) ?? undefined,
     sunElevationDeg: finite(source.sunElevationDeg) ?? undefined,
     sunAzimuthDeg: finite(source.sunAzimuthDeg) ?? undefined,
     intensityScale: finite(source.intensityScale) ?? undefined,
     weather: oneOf<EnvironmentWeather>(source.weather, ENVIRONMENT_WEATHERS, MANUAL_DEFAULTS.weather),
-    backdrop: oneOf<EnvironmentBackdrop>(source.backdrop, ENVIRONMENT_BACKDROPS, MANUAL_DEFAULTS.backdrop)
+    backdrop: oneOf<EnvironmentBackdrop>(source.backdrop, ENVIRONMENT_BACKDROPS, MANUAL_DEFAULTS.backdrop),
+    outdoor: typeof source.outdoor === "string" ? (source.outdoor as OutdoorSetting) : undefined
   });
 }
 
@@ -177,17 +237,37 @@ export function normalizeEnvironmentConfig(raw: unknown): FloorplanEnvironmentCo
  * 手动：不再看 hass，把时间 / 太阳高度与方位 / 天气合成为一份输入——高度角低于地平线报
  * below_horizon，其余交给 resolveEnvironment 按时段分桶（时间不在 5–20 点、高度不足 2° 都是夜里）。
  */
+/** 手动天气值 → 归到同一档的 HA 天气状态。 */
+const MANUAL_WEATHER_STATES: Record<EnvironmentWeather, string> = {
+  sunny: "sunny",
+  cloudy: "partlycloudy",
+  overcast: "cloudy",
+  drizzle: "drizzle",
+  rainy: "rainy",
+  "heavy-rain": "pouring",
+  snowy: "snowy",
+  fog: "fog",
+  "clear-night": "clear-night"
+};
+
 export function environmentInputFor(config: FloorplanEnvironmentConfig | null | undefined, hass: unknown): EnvironmentInput | null {
   const normalized = normalizeEnvironmentConfig(config);
-  if (normalized.mode !== "manual") return readEnvironmentInput(hass);
+  // 户外环境与来源无关：两种模式都带给场景，默认值不带
+  const outdoor = outdoorField(normalized.outdoor);
+  if (normalized.mode !== "manual") {
+    const observed = readEnvironmentInput(hass);
+    return outdoor.outdoor ? { ...(observed ?? {}), ...outdoor } : observed;
+  }
   const sunElevationDeg = normalized.sunElevationDeg ?? MANUAL_DEFAULTS.sunElevationDeg;
   return {
     sunState: sunStateFor(sunElevationDeg),
     sunElevationDeg,
     sunAzimuthDeg: normalized.sunAzimuthDeg,
-    weatherState: normalized.weather,
+    // 合成一个能被 classifyWeather 归回同一档的 HA 状态（HA 的 cloudy 是「阴」，手动配置里的 cloudy 是「多云」）
+    weatherState: MANUAL_WEATHER_STATES[normalized.weather ?? MANUAL_DEFAULTS.weather],
     localHour: normalized.localHour,
-    manual: { intensityScale: normalized.intensityScale ?? 1, backdrop: normalized.backdrop ?? "auto" }
+    manual: { intensityScale: normalized.intensityScale ?? 1, backdrop: normalized.backdrop ?? "auto" },
+    ...outdoor
   };
 }
 

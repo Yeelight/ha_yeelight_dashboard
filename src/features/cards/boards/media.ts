@@ -62,13 +62,16 @@ export function renderCameraWallBoard(host: PhaseARenderHost, summary: Dashboard
 }
 
 export function renderSecurityBoard(host: PhaseARenderHost, summary: DashboardCardSummary, subtype: string | undefined, limit: number): TemplateResult {
-  const security = securityEntities(summary.entities, subtype).slice(0, limit);
+  const security = securityEntities(summary.entities, subtype);
   if (!security.length) return empty(host, "empty.no_security");
-  const primary = security[0];
-  const groups = securityGroups(host, security);
+  // 重点块给最需要留意的那台（已触发的报警 > 未锁的门 / 开着的窗），其余行同样把需要留意的排在前面、带上警示色。
+  const ranked = security.map((entity, index) => ({ entity, index, rank: attentionRank(entity) }));
+  ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  const primary = ranked[0].entity;
+  // 报警 / 门锁 / 传感器的小计已经在头部指标里，正文不再铺一排同样的数字（而且原来按截断后的列表数数）。
   return html`
     <div class=${`security-board subtype-${subtype || "overview"}`}>
-      <button class=${`security-feature ${securityTone(primary)}`} type="button" @click=${() => fireMoreInfo(host, primary.entityId)}>
+      <button class=${`security-feature ${attentionTone(primary) || "ok"}`} type="button" @click=${() => fireMoreInfo(host, primary.entityId)}>
         <ha-icon .icon=${primary.icon}></ha-icon>
         <span>
           <small>${localize(host.hass, "label.security_focus")}</small>
@@ -76,10 +79,9 @@ export function renderSecurityBoard(host: PhaseARenderHost, summary: DashboardCa
           <em>${stateText(host.hass, primary.state)}</em>
         </span>
       </button>
-      <div class="security-groups">
-        ${groups.map((group) => html`<span class=${group.tone}><ha-icon .icon=${group.icon}></ha-icon><strong>${group.value}</strong><small>${group.label}</small></span>`)}
+      <div class="status-list">
+        ${ranked.slice(1, limit).map(({ entity }) => renderEntityTile(host, host.hass, entity, "", "entity-row", { tone: attentionTone(entity) }))}
       </div>
-      <div class="status-list">${security.slice(1, limit).map((entity) => renderEntityTile(host, host.hass, entity, "", "entity-row"))}</div>
     </div>
   `;
 }
@@ -169,10 +171,6 @@ function mediaDetail(host: PhaseARenderHost, entity: NormalizedEntity): string {
   return [stateText(host.hass, entity.state), source, volume].filter(Boolean).join(" · ");
 }
 
-function securityTone(entity: NormalizedEntity): string {
-  return attentionState(entity) ? "warn" : "ok";
-}
-
 function firstString(...values: unknown[]): string {
   return values.find((value): value is string => typeof value === "string" && !!value.trim()) || "";
 }
@@ -211,15 +209,27 @@ function cameraDetail(host: PhaseARenderHost, entity: NormalizedEntity): string 
   return brand && brand !== entity.name ? `${stateText(host.hass, entity.state)} · ${brand}` : stateText(host.hass, entity.state);
 }
 
-function securityGroups(host: PhaseARenderHost, entities: NormalizedEntity[]): Array<{ icon: string; label: string; value: number; tone: string }> {
-  const alarms = entities.filter((entity) => entity.domain === "alarm_control_panel");
-  const locks = entities.filter((entity) => entity.domain === "lock");
-  const sensors = entities.filter((entity) => entity.domain === "binary_sensor" || entity.domain === "sensor");
-  return [
-    { icon: "mdi:shield-home", label: localize(host.hass, "metric.alarms"), value: alarms.length, tone: alarms.some(attentionState) ? "warn" : "ok" },
-    { icon: "mdi:lock", label: localize(host.hass, "metric.locks"), value: locks.length, tone: locks.some(attentionState) ? "warn" : "ok" },
-    { icon: "mdi:shield-alert-outline", label: localize(host.hass, "metric.sensors"), value: sensors.length, tone: sensors.some(attentionState) ? "warn" : "ok" }
-  ];
+const DANGER_SENSOR_CLASSES = new Set(["smoke", "gas", "carbon_monoxide", "co", "moisture", "water", "safety", "safety_problem"]);
+
+/**
+ * 需要留意的安防状态：未锁 / 被撬的门锁、布防中 / 待触发的报警、开着的门窗、报警类传感器（烟感、燃气、水浸走 danger）。
+ * 返回值直接当行的语气类名；空串表示正常，不可用的实体交给 muted。
+ */
+export function attentionTone(entity: NormalizedEntity): "warn" | "danger" | "" {
+  if (!entity.available || entity.state === "unavailable" || entity.state === "unknown") return "";
+  if (entity.domain === "lock") return ["unlocked", "unlocking", "jammed", "open"].includes(entity.state) ? "warn" : "";
+  if (entity.domain === "alarm_control_panel") {
+    return entity.state === "triggered" ? "danger" : ["pending", "arming"].includes(entity.state) ? "warn" : "";
+  }
+  if (entity.domain === "cover") return ["open", "opening"].includes(entity.state) ? "warn" : "";
+  if (entity.domain !== "binary_sensor" && entity.domain !== "sensor") return "";
+  if (!["on", "open", "detected", "problem", "triggered"].includes(entity.state)) return "";
+  return DANGER_SENSOR_CLASSES.has(String(entity.attributes.device_class || "")) ? "danger" : "warn";
+}
+
+function attentionRank(entity: NormalizedEntity): number {
+  const tone = attentionTone(entity);
+  return tone === "danger" ? 0 : tone === "warn" ? 1 : 2;
 }
 
 function presenceGroups(host: PhaseARenderHost, entities: NormalizedEntity[]): Array<{ icon: string; label: string; value: number; tone: string }> {
@@ -229,11 +239,12 @@ function presenceGroups(host: PhaseARenderHost, entities: NormalizedEntity[]): A
   return [
     { icon: "mdi:home-account", label: localize(host.hass, "metric.home"), value: home.length, tone: home.length ? "ok" : "" },
     { icon: "mdi:account-arrow-right", label: localize(host.hass, "metric.away"), value: Math.max(0, people.length - home.length), tone: "" },
-    { icon: "mdi:motion-sensor", label: localize(host.hass, "metric.motion"), value: motion.filter(attentionState).length, tone: motion.some(attentionState) ? "warn" : "ok" }
+    { icon: "mdi:motion-sensor", label: localize(host.hass, "metric.motion"), value: motion.filter(isTriggeredSensor).length, tone: motion.some(isTriggeredSensor) ? "warn" : "ok" }
   ];
 }
 
-function attentionState(entity: NormalizedEntity): boolean {
+/** 人员卡的活动读数：存在 / 人感传感器处于开启或触发状态。 */
+function isTriggeredSensor(entity: NormalizedEntity): boolean {
   return ["unlocked", "open", "triggered", "on", "detected", "problem"].includes(entity.state);
 }
 

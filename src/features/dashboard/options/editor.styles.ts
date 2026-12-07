@@ -215,29 +215,129 @@ export const strategyEditorStyles = css`
 
   .layout-grid label {
     gap: 4px;
+    min-width: 0;
+  }
+
+  .layout-grid select,
+  .layout-grid input {
+    min-width: 0;
   }
 
   .layout-grid .wide {
     grid-column: span 3;
   }
 
-  .layout-presets,
-  .layout-footprint {
+  .layout-presets {
     display: grid;
-    gap: 8px;
+    gap: 10px;
     border: 1px solid color-mix(in srgb, var(--divider-color, rgba(0, 0, 0, 0.12)) 72%, transparent);
     border-radius: 8px;
     padding: 10px;
     background: color-mix(in srgb, var(--secondary-background-color, #f5f5f5) 58%, transparent);
   }
 
-  .layout-presets div {
-    display: flex;
-    flex-wrap: wrap;
+  .layout-presets-head {
+    display: grid;
+    gap: 2px;
+  }
+
+  .layout-presets-head strong {
+    color: var(--primary-text-color, #212121);
+    font-size: 13px;
+  }
+
+  .layout-presets-head em,
+  .layout-inline-note em {
+    color: var(--secondary-text-color, rgba(0, 0, 0, 0.54));
+    font-size: 12px;
+    font-style: normal;
+  }
+
+  .layout-preset-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 8px;
   }
 
-  .layout-footprint-head {
+  .layout-preset {
+    display: grid;
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid color-mix(in srgb, var(--divider-color, rgba(0, 0, 0, 0.12)) 82%, transparent);
+    border-radius: 8px;
+    background: var(--card-background-color, #fff);
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .layout-preset:hover:not(:disabled),
+  .layout-preset:focus-visible {
+    border-color: var(--primary-color, #03a9f4);
+  }
+
+  .layout-preset:focus-visible {
+    outline: 2px solid var(--primary-color, #03a9f4);
+    outline-offset: 2px;
+  }
+
+  .layout-preset[aria-pressed="true"] {
+    border-color: var(--primary-color, #03a9f4);
+    box-shadow: inset 0 0 0 1px var(--primary-color, #03a9f4);
+  }
+
+  .layout-preset:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  .layout-skeleton {
+    display: grid;
+    grid-template-columns: repeat(var(--skeleton-columns, 12), minmax(0, 1fr));
+    grid-auto-rows: var(--skeleton-row-size, 7px);
+    gap: 2px;
+    block-size: calc(var(--skeleton-rows, 4) * (var(--skeleton-row-size, 7px) + 2px) - 2px);
+    overflow: hidden;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--secondary-background-color, #f5f5f5) 80%, transparent);
+    pointer-events: none;
+  }
+
+  .layout-skeleton > span {
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--primary-text-color, #212121) 22%, transparent);
+  }
+
+  .layout-skeleton > span.lead {
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 62%, var(--card-background-color, #fff));
+  }
+
+  .layout-preset-label {
+    color: var(--primary-text-color, #212121);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .layout-preset-hint {
+    color: var(--secondary-text-color, rgba(0, 0, 0, 0.54));
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .layout-inline-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+
+  .layout-page-preview {
+    display: grid;
+    gap: 6px;
+  }
+
+  .layout-page-preview-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -245,7 +345,7 @@ export const strategyEditorStyles = css`
     min-width: 0;
   }
 
-  .layout-footprint-head strong {
+  .layout-page-preview-head strong {
     overflow: hidden;
     color: var(--primary-text-color, #212121);
     font-size: 13px;
@@ -253,27 +353,45 @@ export const strategyEditorStyles = css`
     white-space: nowrap;
   }
 
-  .layout-footprint-track {
-    min-height: 44px;
+  .layout-page-track {
+    display: grid;
+    grid-template-columns: repeat(var(--preview-columns, 12), minmax(0, 1fr));
+    grid-auto-rows: minmax(0, 1fr);
+    grid-template-rows: repeat(var(--preview-rows, 4), minmax(0, 1fr));
+    gap: 3px;
     border-radius: 8px;
     padding: 4px;
     background-color: var(--card-background-color, #fff);
     background-image: repeating-linear-gradient(
       to right,
-      color-mix(in srgb, var(--divider-color, rgba(0, 0, 0, 0.12)) 62%, transparent) 0 1px,
-      transparent 1px calc(100% / 12)
+      color-mix(in srgb, var(--divider-color, rgba(0, 0, 0, 0.12)) 55%, transparent) 0 1px,
+      transparent 1px calc(100% / var(--preview-columns, 12))
     );
     overflow: hidden;
   }
 
-  .layout-footprint-track span {
+  .layout-page-track > span {
     display: block;
-    margin-inline-start: calc((100% / 12) * var(--layout-x));
-    inline-size: calc((100% / 12) * var(--layout-w));
-    block-size: clamp(18px, calc(var(--layout-h) * 7px), 92px);
-    border-radius: 7px;
-    background: linear-gradient(135deg, var(--primary-color, #03a9f4), color-mix(in srgb, var(--primary-color, #03a9f4) 42%, #fff));
-    box-shadow: 0 6px 16px color-mix(in srgb, var(--primary-color, #03a9f4) 20%, transparent);
+    overflow: hidden;
+    padding: 2px 4px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--primary-text-color, #212121) 10%, transparent);
+    color: var(--secondary-text-color, rgba(0, 0, 0, 0.54));
+    font-size: 10px;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .layout-page-track > span.editing {
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 26%, var(--card-background-color, #fff));
+    color: var(--primary-text-color, #212121);
+  }
+
+  .layout-preview-missing {
+    margin: 0;
+    color: var(--secondary-text-color, rgba(0, 0, 0, 0.54));
+    font-size: 12px;
   }
 
   .layout-existing {

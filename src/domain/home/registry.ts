@@ -122,8 +122,14 @@ export function isAvailable(entity?: HassEntity): boolean {
   return !!entity && entity.state !== "unavailable" && entity.state !== "unknown";
 }
 
-function isYeelightEntity(entity: EntityRegistryEntry | undefined, device: DeviceRegistryEntry | undefined): boolean {
-  if (entity?.platform === "yeelight_pro") return true;
+/**
+ * 自家集成在实体注册表里的 platform（域名）。lucore_gateway 是 Lucore Gateway 集成的域名，
+ * 设备是网关代管的第三方子设备时 manufacturer / model 都不是 Yeelight，只能靠平台认。
+ */
+const YEELIGHT_PLATFORMS = new Set(["yeelight_pro", "lucore_gateway"]);
+
+export function isYeelightEntity(entity: EntityRegistryEntry | undefined, device: DeviceRegistryEntry | undefined): boolean {
+  if (entity?.platform && YEELIGHT_PLATFORMS.has(entity.platform)) return true;
   const text = [device?.manufacturer, device?.model, device?.name, device?.name_by_user].filter(Boolean).join(" ");
   return /\b(yeelight|lucore)\b/i.test(text);
 }

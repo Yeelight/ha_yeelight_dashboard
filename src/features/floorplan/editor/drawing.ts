@@ -11,6 +11,7 @@ import { FloorplanDocDoor, FloorplanDocFloor, FloorplanDocFurniture, FloorplanDo
 import { FURNITURE_CATALOG, fixtureFootprint, isLightKey } from "../../../domain/floorplan/catalog";
 import { SNAP_TOLERANCE_M } from "../../../domain/floorplan/layer";
 import { clampFurnitureBaseHeight, clampFurnitureHeight } from "../../../domain/floorplan/parse";
+import { resolveWallThickness, WALL_THICKNESS_M } from "../../../domain/floorplan/geometry";
 import {
   CEILING_HEIGHT_DEFAULT_M,
   CEILING_HEIGHT_MAX_M,
@@ -848,6 +849,23 @@ export function setFloorCeilingHeight(doc: FloorplanDocument, floorId: string, h
       })
     }
   ];
+}
+
+/**
+ * 设置整份文档的墙厚（米）：平面图的墙带 / 洞口、立体图的墙体 / 门窗套、并线容差都跟着走。
+ * 超出合理区间的输入由 resolveWallThickness 夹回去；等于默认值时删键，文档里只留改过的。
+ */
+export function setWallThickness(doc: FloorplanDocument, value: number): [FloorplanDocument] {
+  const next = resolveWallThickness(value);
+  // 值没变就返回原文档：调用方按引用比较决定要不要提交
+  if (doc.wallThickness === next) return [doc];
+  if (next === WALL_THICKNESS_M) {
+    if (doc.wallThickness === undefined) return [doc];
+    const rest = { ...doc };
+    delete rest.wallThickness;
+    return [rest];
+  }
+  return [{ ...doc, wallThickness: next }];
 }
 
 /** 家具最小外形（米）：比这小就只剩一个抓不住的点。 */

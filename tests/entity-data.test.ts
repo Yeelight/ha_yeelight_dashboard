@@ -181,6 +181,10 @@ describe("entity data integration", () => {
     document.body.append(card);
     await card.updateComplete;
     expect(card.shadowRoot.textContent).toContain("上次触发 5分钟前");
+    // 场景行第二行已经是「上次激活 …」，不再拿动作文案充当状态叠成「激活 · 上次激活 …」。
+    const sceneRow = card.shadowRoot.querySelector(".entity-row.domain-scene")!;
+    expect(sceneRow.querySelector(".tile-state")).toBeNull();
+    expect(sceneRow.querySelector(".tile-reading")?.textContent).toMatch(/^\d+ 个设备 · 上次激活 /);
     // 分区顺序是 场景 → 脚本 → 自动化，所以行尾按钮先出现「停止」再出现「停用」。
     const buttons = Array.from(card.shadowRoot.querySelectorAll<HTMLButtonElement>(".tile-action"));
     expect(buttons.map((button) => button.textContent?.trim())).toEqual(["停止", "停用"]);

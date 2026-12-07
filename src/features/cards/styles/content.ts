@@ -39,11 +39,13 @@ export const dashboardCardContentStyles = css`
   .card-body > .ops-board,
   .card-body > .utility-board,
   .card-body > .health-ok,
+  .card-body > .devices-clear,
   .card-body > .empty {
     min-height: 0;
   }
 
   .card-body > .health-ok,
+  .card-body > .devices-clear,
   .card-body > .empty {
     align-self: stretch;
   }
@@ -136,7 +138,6 @@ export const dashboardCardContentStyles = css`
   /* 内层块统一 12px 内边距；实体行（56px 高、带状态圆）固定 8px，不随密度变。 */
   .area-card,
   .device-feature,
-  .device-lane,
   .environment-zone,
   .health-hero,
   .health-group,
@@ -147,7 +148,8 @@ export const dashboardCardContentStyles = css`
   .presence-row,
   .presence-person,
   .status-group,
-  .health-ok {
+  .health-ok,
+  .devices-clear {
     padding: 12px;
   }
 
@@ -162,7 +164,6 @@ export const dashboardCardContentStyles = css`
 
   .density-compact .area-card,
   .density-compact .device-feature,
-  .density-compact .device-lane,
   .density-compact .environment-zone,
   .density-compact .health-hero,
   .density-compact .health-group,
@@ -176,6 +177,7 @@ export const dashboardCardContentStyles = css`
   .density-compact .presence-person,
   .density-compact .status-group,
   .density-compact .health-ok,
+  .density-compact .devices-clear,
   .density-compact .area-pill {
     padding: 8px;
   }
@@ -189,7 +191,8 @@ export const dashboardCardContentStyles = css`
   .variant-panel .camera-thumb,
   .variant-panel .presence-person,
   .variant-panel .status-group,
-  .variant-panel .health-ok {
+  .variant-panel .health-ok,
+  .variant-panel .devices-clear {
     min-height: 84px;
     padding: 16px;
   }
@@ -318,7 +321,8 @@ export const dashboardCardContentStyles = css`
     white-space: nowrap;
   }
 
-  .health-ok {
+  .health-ok,
+  .devices-clear {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
@@ -328,7 +332,8 @@ export const dashboardCardContentStyles = css`
     background: color-mix(in srgb, var(--yd-ok) 12%, var(--yd-surface-muted));
   }
 
-  .health-ok ha-icon {
+  .health-ok ha-icon,
+  .devices-clear ha-icon {
     color: var(--yd-ok);
   }
 

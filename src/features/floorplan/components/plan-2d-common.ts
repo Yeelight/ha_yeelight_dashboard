@@ -10,6 +10,7 @@ import { nothing, svg, type TemplateResult } from "lit";
 import {
   WALL_THICKNESS_M,
   edgeInwardNormal,
+  layerWallThickness,
   pointInPolygon,
   r7,
   wallRect
@@ -92,14 +93,14 @@ export function roomGlowCoverRadiusM(room: FloorplanRoomGeometry): number {
 }
 
 /**
- * 门窗洞口抹墙线的宽度（米）：正好等于墙厚。
+ * 门窗洞口抹墙线的宽度（米）：正好等于墙厚（跟文档的 wallThickness 走，缺省 = 默认墙厚）。
  *
  * 早先按固定 5 屏幕像素给，墙有 16px 厚时缺口根本穿不过去，观感是「墙上贴了一张白纸」。
  * 但也不能比墙厚：墙骑在房间边线（中线）上，缺口每宽出 1cm，就有 0.5cm 抹进隔壁房间的地面。
  * 墙矩形自带的截面细描边由 planStrokeVars 另加（只多盖住描边本身），见那里的 gap。
  */
-export function wallGapWidthM(): number {
-  return r7(WALL_THICKNESS_M);
+export function wallGapWidthM(wallThickness: number = WALL_THICKNESS_M): number {
+  return r7(wallThickness);
 }
 
 /** 一张平面图的线宽表（米制用户单位）；由渲染根下发成 CSS 变量，样式表只引用变量。 */
@@ -129,7 +130,7 @@ export type PlanStrokeVars = {
  * 在本项目的 SVG 里实测不生效（计算样式恒为 none），所以线宽只能换算回米制；
  * 而换算需要知道「当前 1 像素等于多少米」，只有渲染根知道这件事。
  */
-export function planStrokeVars(unit: (px: number) => number): PlanStrokeVars {
+export function planStrokeVars(unit: (px: number) => number, wallThickness: number = WALL_THICKNESS_M): PlanStrokeVars {
   const edge = unit(0.8);
   return {
     thin: unit(1.2),
@@ -137,9 +138,9 @@ export function planStrokeVars(unit: (px: number) => number): PlanStrokeVars {
     hair: unit(1),
     edge,
     // 墙厚 + 墙矩形的截面描边：描边骑在墙面上，不多盖这一条，洞口两脸上会各留半根墙色细线
-    gap: r7(wallGapWidthM() + edge),
+    gap: r7(wallGapWidthM(wallThickness) + edge),
     // 半幅比「一半墙厚」多出一整条描边：两条半幅在中线上互相压住描边那么宽，接缝处不漏墙色
-    gapHalf: r7(wallGapWidthM() / 2 + edge),
+    gapHalf: r7(wallGapWidthM(wallThickness) / 2 + edge),
     labelHalo: unit(3.2),
     dash: `${unit(4)} ${unit(3)}`
   };
@@ -268,9 +269,10 @@ export function renderOpeningGap(
     ></line>`;
   const inward = edgeIndex === null ? null : edgeInwardNormal(room, edgeIndex);
   if (!inward) return line(null, stroke.floor(room), 0, 0);
-  const quarter = WALL_THICKNESS_M / 4;
+  const thickness = layerWallThickness(layer);
+  const quarter = thickness / 4;
   // 从洞口中点往墙外走半个墙厚，落在哪间房里哪间就是隔壁
-  const probe = WALL_THICKNESS_M / 2 + 0.01;
+  const probe = thickness / 2 + 0.01;
   const mx = (cut.x1 + cut.x2) / 2;
   const my = (cut.y1 + cut.y2) / 2;
   const neighbor = layer.rooms.find(
@@ -303,9 +305,10 @@ export function wallBand(
   room: FloorplanRoomGeometry,
   a: FloorplanPoint,
   b: FloorplanPoint,
-  split: boolean
+  split: boolean,
+  wallThickness: number = WALL_THICKNESS_M
 ): WallBand | null {
-  const full = wallRect(a, b, WALL_THICKNESS_M);
+  const full = wallRect(a, b, wallThickness);
   if (!full) return null;
   const cx = r7((a[0] + b[0]) / 2);
   const cy = r7((a[1] + b[1]) / 2);
@@ -316,17 +319,17 @@ export function wallBand(
   // 法向试探：从边中点沿法向往里走半个墙厚，落在这间房里就是这一侧
   let nx = -dy / len;
   let ny = dx / len;
-  const probe = WALL_THICKNESS_M / 2 + 0.01;
+  const probe = wallThickness / 2 + 0.01;
   if (!pointInPolygon([cx + nx * probe, cy + ny * probe], room.polygon)) {
     nx = -nx;
     ny = -ny;
   }
-  const quarter = WALL_THICKNESS_M / 4;
+  const quarter = wallThickness / 4;
   return {
     x: r7(full.x + nx * quarter),
     y: r7(full.y + quarter + ny * quarter),
     width: full.width,
-    height: r7(WALL_THICKNESS_M / 2),
+    height: r7(wallThickness / 2),
     rotation: full.rotation,
     cx: r7(cx + nx * quarter),
     cy: r7(cy + ny * quarter)
