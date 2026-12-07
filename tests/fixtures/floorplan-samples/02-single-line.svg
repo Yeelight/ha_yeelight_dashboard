@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760" width="1000" height="760">
+  <!-- 样例 02：单线墙两室一厅（1m ≈ 60px）。墙线 2px 单线、门洞 52px 带门弧、窗 = 墙线断开 + 一根细线、细线家具、中文房名 -->
+  <rect width="1000" height="760" fill="#fff"/>
+  <g id="walls" fill="none" stroke="#000" stroke-width="2" stroke-linecap="square">
+    <!-- 外墙（入户门 600..652；窗：主卧顶墙 200..360、次卧左墙 400..560、客厅右墙 350..510） -->
+    <path d="M100 80H200 M360 80H900 M100 620H600 M652 620H900 M100 80V400 M100 560V620 M900 80V350 M900 510V620"/>
+    <!-- 竖隔墙（门：主卧 150..202、次卧 420..472） -->
+    <path d="M500 80V150 M500 202V420 M500 472V620"/>
+    <!-- 横隔墙（书房门 560..612） -->
+    <path d="M100 340H500 M500 250H560 M612 250H900"/>
+  </g>
+  <!-- 窗：断开处一根细线 -->
+  <g fill="none" stroke="#000" stroke-width="1">
+    <path d="M200 80H360 M100 400V560 M900 350V510"/>
+  </g>
+  <!-- 门扇与门弧 -->
+  <g fill="none" stroke="#000" stroke-width="1">
+    <path d="M600 620V568 M652 620A52 52 0 0 0 600 568"/>
+    <path d="M500 150H448 M448 150A52 52 0 0 0 500 202"/>
+    <path d="M500 472H448 M448 472A52 52 0 0 1 500 420"/>
+    <path d="M560 250V198 M560 198A52 52 0 0 1 612 250"/>
+  </g>
+  <!-- 家具（细线） -->
+  <g fill="none" stroke="#444" stroke-width="1">
+    <rect x="130" y="110" width="180" height="150"/>
+    <rect x="140" y="120" width="75" height="24"/>
+    <rect x="225" y="120" width="75" height="24"/>
+    <path d="M130 170H310 M330 110H470 V170 H330 Z"/>
+    <rect x="130" y="380" width="150" height="180"/>
+    <rect x="140" y="390" width="130" height="26"/>
+    <path d="M130 430H280 M330 380H460 V430 H330 Z M380 440H420 V470 H380 Z"/>
+    <rect x="560" y="110" width="220" height="60"/>
+    <rect x="640" y="180" width="40" height="30"/>
+    <rect x="830" y="100" width="50" height="130"/>
+    <path d="M830 135H880 M830 165H880 M830 195H880"/>
+    <rect x="560" y="380" width="220" height="60"/>
+    <path d="M615 380V440 M670 380V440 M725 380V440"/>
+    <rect x="610" y="480" width="100" height="50"/>
+    <rect x="840" y="330" width="40" height="200"/>
+  </g>
+  <!-- 尺寸标注 -->
+  <g fill="none" stroke="#666" stroke-width="1">
+    <path d="M100 670H900 M100 665L110 675 M900 665L890 675 M100 655V685 M900 655V685"/>
+    <path d="M60 80V620 M55 80L65 90 M55 610L65 620 M50 80H70 M50 620H70"/>
+  </g>
+  <g fill="#444" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" text-anchor="middle">
+    <text x="500" y="665" font-size="12">13300</text>
+    <text x="52" y="350" font-size="12" transform="rotate(-90 52 350)">9000</text>
+    <text x="300" y="300" font-size="16">主卧</text>
+    <text x="300" y="318" font-size="11">12.5㎡</text>
+    <text x="300" y="540" font-size="16">次卧</text>
+    <text x="300" y="558" font-size="11">11.2㎡</text>
+    <text x="720" y="225" font-size="16">书房</text>
+    <text x="720" y="160" font-size="11">10.8㎡</text>
+    <text x="720" y="320" font-size="16">客厅</text>
+    <text x="720" y="560" font-size="11">24.9㎡</text>
+    <text x="500" y="735" font-size="18">单线墙两室一厅 · 72.4㎡</text>
+  </g>
+</svg>

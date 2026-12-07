@@ -46,7 +46,13 @@ import {
 } from "../../../domain/floorplan/types";
 import { findRoomsWithoutArea, hasAnyAreaAssignment } from "../../../domain/floorplan/validate";
 
-import type { AnalyzeConfig } from "./analyze";
+import {
+  AI_PROVIDER_PRESETS,
+  DEFAULT_QUERY_IMAGE_MODEL,
+  type AnalyzeConfig,
+  type HaAiSetupInput,
+  type HaAiStatus
+} from "./analyze";
 import type { EntityFilter, EntityOption } from "./fixture-group";
 import type { EditorImage, Selection } from "./types";
 import { DEFAULT_WINDOW_HEIGHT_M, DEFAULT_WINDOW_SILL_M, type FurnitureHeightPatch } from "./drawing";
@@ -83,7 +89,16 @@ export type SideState = {
   /** HA 是否装了 Extended OpenAI Conversation（提供 query_image 识图服务） */
   hasQueryImageService: boolean;
   /** Extended OpenAI Conversation 的配置条目（ha_query_image 通道的下拉候选） */
-  haAiEntries: Array<{ entry_id: string; title: string }>;
+  haAiEntries: Array<{ entry_id: string; title: string; loaded?: boolean }>;
+  /** 识图通道在 HA 侧的现状；null = 读不到（老后端或非管理员） */
+  aiStatus: HaAiStatus | null;
+  aiSetupBusy: boolean;
+  aiSetupError: string;
+  /** 程序识别：有底图才能识别；busy = 正在算；count > 0 = 画布上叠着候选等确认 */
+  traceAvailable: boolean;
+  traceBusy: boolean;
+  traceNotice: string;
+  traceCount: number;
   /** 识别配置是否完整，决定「AI 识别」按钮是否半透明 */
   analyzeReady: boolean;
   /** 可绑定实体候选（带区域/归属/占用信息，由 fixture-group 分层推荐） */
@@ -135,6 +150,11 @@ export type SideHandlers = {
   onAnalyzeChosen: (event: Event) => void;
   onAnalyzeMode: (mode: string) => void;
   onAnalyzeField: (patch: Record<string, string>) => void;
+  /** 在面板里直接配置识图服务：Key 只发给 HA */
+  onAiSetup: (input: HaAiSetupInput) => void;
+  onAutotrace: () => void;
+  onTraceAccept: () => void;
+  onTraceDiscard: () => void;
   onImageOpacity: (value: number) => void;
   onStartCalibration: () => void;
   onConfirmCalibration: () => void;
@@ -215,6 +235,66 @@ const WALL_MATERIAL_OPTIONS: ReadonlyArray<ChoiceOption> = WALL_MATERIALS.map(
   (material) => [material, WALL_MATERIAL_LABEL[material]] as const
 );
 
+/** 在面板里配置识图服务：选服务商 → 填 Key → 保存到 HA。Key 只发给 HA 的配置条目，浏览器不保存。 */
+function renderAiSetupForm(state: SideState, handlers: SideHandlers): TemplateResult {
+  const first = AI_PROVIDER_PRESETS[0];
+  return html`
+    <div class="ai-setup">
+      <p class="hint">还没有配置识图服务。选一家服务商、填上它的 API Key，点「保存到 Home Assistant」即可；Key 只保存在这台 Home Assistant 里，浏览器不保存。</p>
+      <label>服务商
+        <select data-ai-provider @change=${onAiProviderChange}>
+          ${AI_PROVIDER_PRESETS.map(
+            (preset) => html`<option value=${preset.id} ?selected=${preset.id === first.id}>${preset.label}</option>`
+          )}
+        </select>
+      </label>
+      <label>接口地址
+        <input type="url" data-ai-base-url .value=${first.baseUrl} placeholder="https://…" spellcheck="false" />
+      </label>
+      <label>API Key
+        <input type="password" data-ai-api-key autocomplete="off" spellcheck="false" />
+      </label>
+      <label>识图模型
+        <input type="text" data-ai-model .value=${first.models[0]} spellcheck="false" />
+      </label>
+      <!-- 说明文字用属性绑定而不是子节点：换服务商时这里会被直接改写，子节点会落在 Lit 的管辖里 -->
+      <p class="hint" data-ai-provider-hint .textContent=${first.hint}></p>
+      <button type="button" ?disabled=${state.aiSetupBusy} @click=${(event: Event) => submitAiSetup(event.currentTarget as HTMLElement, handlers)}>
+        保存到 Home Assistant
+      </button>
+      ${state.aiSetupBusy ? html`<p class="hint">正在连接接口并保存…</p>` : nothing}
+      ${state.aiSetupError ? html`<p class="hint error" role="alert">${state.aiSetupError}</p>` : nothing}
+    </div>
+  `;
+}
+
+/** 换服务商时把接口地址、示例模型和说明一起换掉（直接改输入框，不触发整块重渲染）。 */
+function onAiProviderChange(event: Event): void {
+  const select = event.target as HTMLSelectElement;
+  const preset = AI_PROVIDER_PRESETS.find((item) => item.id === select.value);
+  const root = select.closest(".ai-setup");
+  if (!preset || !root) return;
+  const baseUrl = root.querySelector("[data-ai-base-url]") as HTMLInputElement | null;
+  const model = root.querySelector("[data-ai-model]") as HTMLInputElement | null;
+  const hint = root.querySelector("[data-ai-provider-hint]");
+  if (baseUrl) baseUrl.value = preset.baseUrl;
+  if (model) model.value = preset.models[0] ?? "";
+  if (hint) hint.textContent = preset.hint;
+}
+
+/** 读取表单交给宿主；缺字段的提示由 HA 那边返回（接口地址、模型名的校验在后端）。 */
+function submitAiSetup(button: HTMLElement, handlers: SideHandlers): void {
+  const root = button.closest(".ai-setup");
+  if (!root) return;
+  const read = (selector: string): string =>
+    (root.querySelector(selector) as HTMLInputElement | null)?.value.trim() ?? "";
+  handlers.onAiSetup({
+    baseUrl: read("[data-ai-base-url]"),
+    apiKey: read("[data-ai-api-key]"),
+    model: read("[data-ai-model]")
+  });
+}
+
 /** 底图 / 校准 / AI 识别通道：建图时用一次，之后长期不动，收进「底图」弹层。 */
 function renderBaseSheet(state: SideState, handlers: SideHandlers): TemplateResult {
   return html`
@@ -227,7 +307,24 @@ function renderBaseSheet(state: SideState, handlers: SideHandlers): TemplateResu
           <input type="file" accept="image/*" @change=${(event: Event) => handlers.onAnalyzeChosen(event)} />
         </label>
       </div>
-      <p class="sheet-note">上传一张户型图作底图，或让 AI 直接识别出房间与门窗。识别质量取决于图像清晰度。</p>
+      <p class="sheet-note">上传一张户型图作底图，让程序或 AI 自动识别出房间与门窗。识别质量取决于图像清晰度。</p>
+      <div class="field-row">
+        <button class="trace-btn grow" data-autotrace ?disabled=${!state.traceAvailable || state.traceBusy}
+          title=${state.traceAvailable ? "" : "先上传一张户型图作底图"} @click=${handlers.onAutotrace}>
+          ${state.traceBusy ? "正在识别…" : "自动识别房间（不用 AI）"}
+        </button>
+      </div>
+      ${state.traceCount > 0
+        ? html`<div class="trace-result" role="status">
+            <p class="hint">${state.traceNotice}</p>
+            <div class="field-row">
+              <button class="trace-btn grow" data-trace-accept @click=${handlers.onTraceAccept}>采用这 ${state.traceCount} 个房间</button>
+              <button class="trace-btn ghost grow" data-trace-discard @click=${handlers.onTraceDiscard}>放弃</button>
+            </div>
+          </div>`
+        : state.traceNotice
+          ? html`<p class="hint warn" role="status" data-trace-notice>${state.traceNotice}</p>`
+          : nothing}
       <details class="ai-settings">
         <summary>AI 识别通道设置</summary>
         <label>通道
@@ -242,23 +339,27 @@ function renderBaseSheet(state: SideState, handlers: SideHandlers): TemplateResu
         </label>
         ${state.analyzeCfg.mode === "ha_query_image"
           ? html`
-              <label>集成条目
-                <select @change=${(event: Event) => handlers.onAnalyzeField({ entryId: (event.target as HTMLSelectElement).value })}>
-                  ${state.haAiEntries.length === 0
-                    ? html`<option value="">未安装 Extended OpenAI Conversation</option>`
-                    : state.haAiEntries.map(
-                        (entry) => html`<option value=${entry.entry_id} ?selected=${state.analyzeCfg.mode === "ha_query_image" && state.analyzeCfg.entryId === entry.entry_id}>${entry.title || entry.entry_id}</option>`
-                      )}
-                </select>
-              </label>
-              <label>模型
-                <input type="text" .value=${state.analyzeCfg.mode === "ha_query_image" ? state.analyzeCfg.model : ""} placeholder="gpt-5.6-luna"
-                  @input=${(event: Event) => handlers.onAnalyzeField({ model: (event.target as HTMLInputElement).value })} />
-              </label>
-              <p class="hint">识别走你在 HA 里配置的模型与 Key（Extended OpenAI Conversation 集成）。图片先自动上传到 HA 本地媒体（/media）再调服务，本页不保存任何 Key。</p>
-              ${state.hasQueryImageService
-                ? nothing
-                : html`<p class="hint warn">当前 HA 没有可用的识图服务：请先安装并配置 Extended OpenAI Conversation 集成（HACS）。</p>`}
+              ${state.haAiEntries.length > 0
+                ? html`
+                    <label>识图条目
+                      <select @change=${(event: Event) => handlers.onAnalyzeField({ entryId: (event.target as HTMLSelectElement).value })}>
+                        ${state.haAiEntries.map(
+                          (entry) => html`<option value=${entry.entry_id} ?selected=${state.analyzeCfg.mode === "ha_query_image" && state.analyzeCfg.entryId === entry.entry_id}>${entry.title || entry.entry_id}${entry.loaded === false ? "（未加载）" : ""}</option>`
+                        )}
+                      </select>
+                    </label>
+                    <label>模型
+                      <input type="text" .value=${state.analyzeCfg.mode === "ha_query_image" ? state.analyzeCfg.model : ""} placeholder=${DEFAULT_QUERY_IMAGE_MODEL}
+                        @input=${(event: Event) => handlers.onAnalyzeField({ model: (event.target as HTMLInputElement).value })} />
+                    </label>
+                    <p class="hint">识别走你在 HA 里配置的模型与 Key（Extended OpenAI Conversation 集成）。图片先自动上传到 HA 本地媒体（/media）再调服务，本页不保存任何 Key。</p>
+                    ${state.hasQueryImageService
+                      ? nothing
+                      : html`<p class="hint warn">识图条目还没加载成功：多半是接口地址或 API Key 不对，可在 HA 的「设置 → 设备与服务」里检查这个条目。</p>`}
+                  `
+                : state.aiStatus?.available
+                  ? html`${renderAiSetupForm(state, handlers)}`
+                  : html`<p class="hint warn">当前 HA 没有可用的识图服务：请先安装并配置 Extended OpenAI Conversation 集成（HACS）。</p>`}
             `
           : state.analyzeCfg.mode === "ai_task"
           ? html`

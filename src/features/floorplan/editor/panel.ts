@@ -47,11 +47,18 @@ import type { DoorState } from "../../../domain/floorplan/appearance";
 import {
   type AnalyzeConfig,
   analyzeFloorplanImage,
+  configureHaAi,
+  defaultHaQueryImageConfig,
+  fetchHaAiStatus,
   loadAnalyzeConfig,
   migrateLegacyAnalyze,
   missingAnalyzeFields,
-  saveAnalyzeConfig
+  saveAnalyzeConfig,
+  type HaAiSetupInput,
+  DEFAULT_QUERY_IMAGE_MODEL,
+  type HaAiStatus
 } from "./analyze";
+import { autotraceFloorplan, type TracedRegion } from "../../../domain/floorplan/autotrace";
 import {
   type FloorplanDocDoor,
   type FloorplanDocWindow,
@@ -67,7 +74,7 @@ import { nameSimilarity, suggestBindings } from "../../../domain/floorplan/match
 import { buildRegistryIndex, loadRegistry } from "../../../domain/home/registry";
 import { resolveBoundEntity, type BoundEntityState, type HassLike } from "../../../domain/floorplan/entities";
 import { floorplanEditorStyles } from "./panel.styles";
-import { fileToDataUrl, imageNaturalSize, needsResize, shrinkDataUrl } from "./image-import";
+import { fileToDataUrl, imageNaturalSize, needsResize, rgbaImageFromDataUrl, shrinkDataUrl } from "./image-import";
 import { renderEditorCanvas, type FixtureHandle, type LabelScales, type PlacePreview } from "./canvas-render";
 import {
   canvasMenu,
@@ -227,12 +234,7 @@ export class LucoreFloorplanEditor extends LitElement {
   static styles = floorplanEditorStyles;
 
   hass?: HomeAssistant;
-  analyzeCfg: AnalyzeConfig = loadAnalyzeConfig() ?? {
-    mode: "openai",
-    baseUrl: "",
-    model: "",
-    apiKey: ""
-  };
+  analyzeCfg: AnalyzeConfig = loadAnalyzeConfig() ?? defaultHaQueryImageConfig(null);
   /** 边画边看：3D 预览开关与观察角（视角持久化与渲染卡同 key 共享） */
   preview3d = false;
   sideOpen = false;
@@ -270,7 +272,15 @@ export class LucoreFloorplanEditor extends LitElement {
   message = "";
   busy = "";
   /** Extended OpenAI Conversation 配置条目（HA 集成识图通道的候选） */
-  haAiEntries: Array<{ entry_id: string; title: string }> = [];
+  haAiEntries: Array<{ entry_id: string; title: string; loaded?: boolean }> = [];
+  /** 识图通道在 HA 侧的现状；null = 读不到（老后端或非管理员） */
+  aiStatus: HaAiStatus | null = null;
+  aiSetupBusy = false;
+  aiSetupError = "";
+  /** 程序识别（不走 AI）的候选房间：底图像素坐标，叠在画布上等用户确认后再写进楼层 */
+  tracePreview: TracedRegion[] | null = null;
+  traceBusy = false;
+  traceNotice = "";
   /** task.* 实体（ai_task 通道的候选）；每次渲染从 hass.states 现算，用户可能刚装完集成 */
   areas: Array<{ id: string; name: string }> = [];
   haFloors: Array<Record<string, unknown>> = [];
@@ -432,34 +442,56 @@ export class LucoreFloorplanEditor extends LitElement {
       this.doc = doc;
       this.activeFloorId = doc.floors[0]?.id ?? null;
     }
-    await this.loadHaAiEntries();
+    // 既没保存过户型、HA 里也没有楼层：直接给一个默认楼层，别让新用户对着空画布先去找「+ 楼层」。
+    // 它只是起点：直接赋值，不进撤销栈、不置「未保存」；空画布上的三选一（识图 / 上传 / 放房间）照常显示。
+    if (this.doc.floors.length === 0) {
+      this.doc = addFloor(this.doc, { id: this.nextFloorId() })[0];
+      this.activeFloorId = this.doc.floors[0]?.id ?? null;
+    }
+    await this.loadHaAi();
     const hasTaskEntity = Object.keys(this.hass?.states ?? {}).some((entityId) => entityId.startsWith("task."));
     // 旧配置是浏览器直调（CORS 必挂）；HA 里有识图集成就静默迁过去，别让用户踩一遍坑才发现。
     const hasQueryImage = Boolean(this.hass?.services?.extended_openai_conversation?.query_image);
-    const migrated = migrateLegacyAnalyze(this.analyzeCfg, hasQueryImage, this.haAiEntries[0]?.entry_id ?? null);
+    const migrated = migrateLegacyAnalyze(
+      this.analyzeCfg,
+      hasQueryImage,
+      this.haAiEntries[0]?.entry_id ?? null,
+      this.defaultAiModel()
+    );
     if (migrated) {
       this.analyzeCfg = migrated;
       saveAnalyzeConfig(migrated);
     }
-    if (!loadAnalyzeConfig()) {
-      // 首次使用自动挑通道：HA 集成识图 > ai_task（要有 task.* 实体才算有提供者）。
-      const services = this.hass?.services ?? {};
-      if (services.extended_openai_conversation?.query_image) {
-        this.analyzeCfg = {
-          mode: "ha_query_image",
-          entryId: this.haAiEntries[0]?.entry_id ?? "",
-          model: "gpt-5.6-luna"
-        };
+    const savedCfg = loadAnalyzeConfig();
+    const defaults = defaultHaQueryImageConfig(this.aiStatus, this.defaultAiModel());
+    if (!savedCfg) {
+      // 首次使用自动挑通道。定制版随镜像带识图集成，所以默认就是「HA 集成识图」——
+      // 没配好时在设置里直接填接口与 Key；集成不在时才退到 ai_task（要有 task.* 实体才算有提供者）。
+      if (this.aiStatus?.available || hasQueryImage) {
+        this.analyzeCfg = defaults;
         saveAnalyzeConfig(this.analyzeCfg);
       } else if (hasTaskEntity) {
         this.analyzeCfg = { mode: "ai_task", taskName: "户型图识别" };
         saveAnalyzeConfig(this.analyzeCfg);
       }
+    } else if (savedCfg.mode === "ha_query_image") {
+      // 存过「HA 集成识图」：条目已被删掉或模型留空时，用 HA 侧的默认补齐。
+      const entryId = this.haAiEntries.some((entry) => entry.entry_id === savedCfg.entryId) ? savedCfg.entryId : defaults.entryId;
+      const model = savedCfg.model.trim() ? savedCfg.model : defaults.model;
+      if (entryId !== savedCfg.entryId || model !== savedCfg.model) {
+        this.analyzeCfg = { mode: "ha_query_image", entryId, model };
+        saveAnalyzeConfig(this.analyzeCfg);
+      }
     }
   }
 
-  /** 读 Extended OpenAI Conversation 的配置条目，失败静默（面板会显示未安装提示）。 */
-  private async loadHaAiEntries(): Promise<void> {
+  /** 识图通道在 HA 侧的现状：集成在不在、有哪些条目、默认用哪个条目与模型。读不到时退回只读条目列表。 */
+  private async loadHaAi(): Promise<void> {
+    this.aiStatus = this.hass ? await fetchHaAiStatus(this.hass) : null;
+    if (this.aiStatus) {
+      this.haAiEntries = this.aiStatus.entries.map((entry) => ({ ...entry }));
+      return;
+    }
     try {
       const entries = await this.hass?.callWS?.<Array<Record<string, unknown>>>({ type: "config_entries/get" });
       this.haAiEntries = (entries ?? [])
@@ -467,6 +499,100 @@ export class LucoreFloorplanEditor extends LitElement {
         .map((entry) => ({ entry_id: String(entry.entry_id ?? ""), title: String(entry.title ?? "") }));
     } catch {
       this.haAiEntries = [];
+    }
+  }
+
+  private defaultAiModel(): string {
+    return this.aiStatus?.default?.model ?? DEFAULT_QUERY_IMAGE_MODEL;
+  }
+
+  /** 在面板里配置识图服务：建好条目后直接切成「HA 集成识图」；HA 给的原因原样显示。 */
+  /** 候选房间换算成米：底图固定画在文档原点，像素除以比例就是米。 */
+  private tracePreviewMeters(): FloorplanPoint[][] | null {
+    const ppm = this.image?.ppm ?? 0;
+    if (!this.tracePreview || ppm <= 0) return null;
+    return this.tracePreview.map((region) =>
+      region.points.map(([x, y]) => [x / ppm, y / ppm] as FloorplanPoint)
+    );
+  }
+
+  /** 程序识别（不走 AI）：从底图里找墙线围出的封闭区域，先叠在画布上给用户确认。 */
+  private async runAutotrace(): Promise<void> {
+    const image = this.image;
+    if (!image || this.traceBusy) return;
+    this.traceBusy = true;
+    this.traceNotice = "";
+    this.requestUpdate();
+    try {
+      const result = autotraceFloorplan(await rgbaImageFromDataUrl(image.dataUrl));
+      if (!result.ok || result.regions.length === 0) {
+        this.tracePreview = null;
+        this.traceNotice =
+          result.reason ?? "没有从底图里认出封闭的房间：换一张墙线更清楚的图，或者直接照着图画。";
+      } else {
+        this.tracePreview = result.regions;
+        this.traceNotice = `在底图上找到 ${result.regions.length} 个封闭区域（虚线框）。确认后它们会变成当前楼层的房间，之后可以逐个改名、拖动顶点。`;
+      }
+    } catch {
+      this.tracePreview = null;
+      this.traceNotice = "读不出这张底图的像素：换一张 JPG 或 PNG 试试。";
+    } finally {
+      this.traceBusy = false;
+      this.requestUpdate();
+    }
+  }
+
+  /** 把叠在画布上的候选房间写进当前楼层（一步撤销）。 */
+  private acceptTrace(): void {
+    const floorId = this.activeFloorId;
+    const preview = this.tracePreviewMeters();
+    if (!floorId || !preview?.length) return;
+    let next = this.doc;
+    let added = 0;
+    for (const points of preview) {
+      const [doc, error] = closeRoom(next, floorId, points);
+      if (error) continue;
+      next = doc;
+      added += 1;
+    }
+    this.commit(next);
+    this.tracePreview = null;
+    this.traceNotice = "";
+    this.say(
+      added > 0
+        ? `已把 ${added} 个识别出的房间放到当前楼层：拖动顶点微调，点房间改名。`
+        : "没有可采用的结果。"
+    );
+    this.fitToContent();
+  }
+
+  private discardTrace(): void {
+    this.tracePreview = null;
+    this.traceNotice = "";
+    this.requestUpdate();
+  }
+
+  private async setupHaAi(input: HaAiSetupInput): Promise<void> {
+    if (!this.hass || this.aiSetupBusy) return;
+    this.aiSetupBusy = true;
+    this.aiSetupError = "";
+    this.requestUpdate();
+    try {
+      const status = await configureHaAi(this.hass, input);
+      this.aiStatus = status;
+      this.haAiEntries = status.entries.map((entry) => ({ ...entry }));
+      const entryId = status.default?.entry_id ?? status.configured_entry_id ?? "";
+      const model = status.default?.model ?? input.model.trim() ?? "";
+      this.analyzeCfg = { mode: "ha_query_image", entryId, model };
+      saveAnalyzeConfig(this.analyzeCfg);
+      this.say("识图服务已保存到 Home Assistant，现在可以直接用「AI 识别户型图」了。");
+    } catch (error) {
+      // callWS 抛出来的是 { code, message } 这样的普通对象，不是 Error 实例
+      const message = (error as { message?: unknown } | null)?.message;
+      this.aiSetupError = typeof message === "string" && message ? message : JSON.stringify(error);
+    } finally {
+      this.aiSetupBusy = false;
+      this.requestUpdate();
     }
   }
 
@@ -1344,7 +1470,7 @@ export class LucoreFloorplanEditor extends LitElement {
   /** 切换通道时给一份干净的默认值，避免残留其他通道的字段。 */
   private switchAnalyzeMode(mode: string): void {
     const base: Record<string, Record<string, string>> = {
-      ha_query_image: { mode: "ha_query_image", entryId: this.haAiEntries[0]?.entry_id ?? "", model: "gpt-5.6-luna" },
+      ha_query_image: { ...defaultHaQueryImageConfig(this.aiStatus, this.defaultAiModel()) },
       ai_task: { mode: "ai_task", taskName: "户型图识别" }
     };
     this.analyzeCfg = { ...(base[mode] ?? base.ha_query_image) } as AnalyzeConfig;
@@ -2339,6 +2465,7 @@ export class LucoreFloorplanEditor extends LitElement {
         tool: this.tool,
         multiSelection: this.multiSelection,
         marquee: this.marquee,
+        tracePreview: this.tracePreviewMeters(),
         alignGuide: this.alignGuide,
         sceneBounds: this.sceneBounds(),
         placePreview: this.placePreview()
@@ -2466,6 +2593,13 @@ export class LucoreFloorplanEditor extends LitElement {
       taskEntities: [],
       hasQueryImageService: false,
       haAiEntries: this.haAiEntries,
+      aiStatus: this.aiStatus,
+      aiSetupBusy: false,
+      aiSetupError: "",
+      traceAvailable: false,
+      traceBusy: false,
+      traceNotice: "",
+      traceCount: 0,
       analyzeReady: false,
       entities: [],
       roomAreaId: null,
@@ -2919,6 +3053,13 @@ export class LucoreFloorplanEditor extends LitElement {
         })(),
         hasQueryImageService: Boolean(this.hass?.services?.extended_openai_conversation?.query_image),
         haAiEntries: this.haAiEntries,
+        aiStatus: this.aiStatus,
+        aiSetupBusy: this.aiSetupBusy,
+        aiSetupError: this.aiSetupError,
+        traceAvailable: Boolean(this.image),
+        traceBusy: this.traceBusy,
+        traceNotice: this.traceNotice,
+        traceCount: this.tracePreview?.length ?? 0,
         analyzeReady: missingAnalyzeFields(this.analyzeCfg) === null,
         // 每次渲染重算实体列表：用户可能刚在别处建了实体，
         // 一次性缓存住会让编辑器停在上次的状态。
@@ -2960,6 +3101,10 @@ export class LucoreFloorplanEditor extends LitElement {
         onAnalyzeChosen: (event) => void this.onAnalyzeChosen(event),
         onAnalyzeMode: (mode) => this.switchAnalyzeMode(mode),
         onAnalyzeField: (patch) => this.patchAnalyze(patch),
+        onAiSetup: (input) => void this.setupHaAi(input),
+        onAutotrace: () => void this.runAutotrace(),
+        onTraceAccept: () => this.acceptTrace(),
+        onTraceDiscard: () => this.discardTrace(),
         onImageOpacity: (value) => {
           this.imageOpacity = value;
         },

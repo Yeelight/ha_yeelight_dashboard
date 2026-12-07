@@ -250,6 +250,10 @@ export const floorplanEditorStyles = css`
 .ai-settings input, .ai-settings select { width: 100%; box-sizing: border-box; padding: 4px 6px; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 6px; background: var(--card-background-color, #fff); color: inherit; font-size: 13px; }
 .ai-settings .hint { margin: 6px 0 0; font-size: 12px; color: var(--secondary-text-color, #727272); line-height: 1.5; }
 .ai-settings .hint.warn { color: var(--warning-color, #f39c12); }
+.ai-settings .hint.error { color: var(--error-color, #db4437); }
+.ai-setup { margin-top: 8px; padding: 8px; border: 1px dashed var(--divider-color, #e0e0e0); border-radius: 8px; }
+.ai-setup button { margin-top: 8px; min-height: 30px; padding: 0 12px; font-size: 12px; }
+.ai-setup button:disabled { opacity: 0.6; }
 /* 侧栏分三段：头部（楼层 + 工具）固定、中部属性区滚动、底部保存条固定。
    以前整列共用一个 overflow-y，滚到最底下才发现保存按钮，改一点东西还要再滚回去。 */
 /* 901px 以上侧栏随视口收放：1024 宽的笔记本上定宽 296px（含边框 297px）会把画布挤到 700px 出头，
@@ -348,6 +352,13 @@ export const floorplanEditorStyles = css`
 .file-label { position: relative; overflow: hidden; border: 1px dashed var(--divider-color, #e0e0e0); border-radius: 6px; padding: 8px; text-align: center; cursor: pointer; }
 .file-label input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .file-label.ai.dimmed { opacity: 0.55; }
+/* 底图页「自动识别房间」与确认条：和其它侧栏按钮同高，虚线感留给文件框。 */
+.side .trace-btn { min-height: 32px; padding: 0 10px; font-size: 13px; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 6px; background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121); cursor: pointer; }
+.side .trace-btn:disabled { opacity: 0.55; cursor: default; }
+.side .trace-btn.ghost { background: transparent; }
+.side .trace-result { margin-top: 8px; padding: 8px; border: 1px solid color-mix(in srgb, var(--fp-select, #4da3ff) 45%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--fp-select, #4da3ff) 8%, transparent); }
+/* 候选房间：青色半透明 + 虚线描边，描边宽度按屏幕算（画布 viewBox 是米）。 */
+.floorplan-canvas .fp-trace-preview polygon { fill: color-mix(in srgb, var(--fp-select, #4da3ff) 20%, transparent); stroke: var(--fp-select, #4da3ff); stroke-width: 2.5px; vector-effect: non-scaling-stroke; stroke-dasharray: 8 5; stroke-linejoin: round; }
 .floor-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 .floor-tabs button { padding: 4px 10px; }
 .floor-tabs button.active { border-color: var(--primary-color, #03a9f4); color: var(--primary-color, #03a9f4); font-weight: 600; background: color-mix(in srgb, var(--primary-color, #03a9f4) 8%, var(--card-background-color, #fff)); }

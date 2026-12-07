@@ -1,4 +1,6 @@
 /** 底图导入：选图 → 压缩 → dataURL 解码。与编辑器状态机无关，独立成模块便于单测。 */
+import type { RgbaImage } from "../../../domain/floorplan/autotrace";
+
 export const MAX_IMAGE_EDGE_PX = 2048;
 
 /** 纯函数：是否需要压缩（最长边超上限）。 */
@@ -83,4 +85,25 @@ export function imageNaturalSize(dataUrl: string): Promise<{ width: number; heig
     img.onerror = () => reject(new Error("image decode failed"));
     img.src = dataUrl;
   });
+}
+
+/** 把 dataURL 解码成像素矩阵，供程序识别（不走 AI）在浏览器里直接读图。 */
+export async function rgbaImageFromDataUrl(dataUrl: string): Promise<RgbaImage> {
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const element = new Image();
+    element.onload = () => resolve(element);
+    element.onerror = () => reject(new Error("image decode failed"));
+    element.src = dataUrl;
+  });
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("canvas 2d unavailable");
+  context.drawImage(image, 0, 0);
+  return {
+    width: canvas.width,
+    height: canvas.height,
+    data: context.getImageData(0, 0, canvas.width, canvas.height).data
+  };
 }

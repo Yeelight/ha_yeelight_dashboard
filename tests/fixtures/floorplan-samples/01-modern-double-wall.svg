@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760" width="1000" height="760">
+  <!-- 样例 01：现代双线墙三室一厅（1m ≈ 60px）。墙线 3px 双线、门洞 54px 带四分之一圆弧、三线窗、细线家具、尺寸标注、中文房名 -->
+  <rect width="1000" height="760" fill="#fff"/>
+  <g id="walls" fill="none" stroke="#000" stroke-width="3" stroke-linecap="square">
+    <!-- 外墙外线 / 内线（入户门 640..694；窗：主卧左墙 150..300、次卧左墙 400..550、书房顶墙 650..850、客厅右墙 300..450） -->
+    <path d="M80 60H650 M850 60H920 M80 620H640 M694 620H920 M80 60V150 M80 300V400 M80 550V620 M920 60V300 M920 450V620"/>
+    <path d="M94 74H650 M850 74H906 M94 606H640 M694 606H906 M94 74V150 M94 300V400 M94 550V606 M906 74V300 M906 450V606"/>
+    <!-- 左右分区竖墙（门：主卧 100..154、次卧 400..454） -->
+    <path d="M560 74V100 M560 154V400 M560 454V606 M573 74V100 M573 154V400 M573 454V606"/>
+    <!-- 左侧横墙（门 450..504） -->
+    <path d="M94 330H450 M504 330H560 M94 343H450 M504 343H560"/>
+    <!-- 书房横墙（门 620..674） -->
+    <path d="M573 240H620 M674 240H906 M573 253H620 M674 253H906"/>
+    <!-- 卫生间（门 520..574） -->
+    <path d="M760 480V520 M760 574V606 M773 480V520 M773 574V606 M760 480H906 M760 493H906"/>
+  </g>
+  <!-- 三线窗：墙线断开处三根细线 -->
+  <g fill="none" stroke="#000" stroke-width="1">
+    <path d="M80 150V300 M87 150V300 M94 150V300 M80 400V550 M87 400V550 M94 400V550"/>
+    <path d="M650 60H850 M650 67H850 M650 74H850 M920 300V450 M913 300V450 M906 300V450"/>
+  </g>
+  <!-- 门扇与四分之一圆弧 -->
+  <g fill="none" stroke="#000" stroke-width="1">
+    <path d="M640 606V552 M694 606A54 54 0 0 0 640 552"/>
+    <path d="M566 100H512 M512 100A54 54 0 0 0 566 154"/>
+    <path d="M566 454H512 M512 454A54 54 0 0 1 566 400"/>
+    <path d="M620 247V193 M620 193A54 54 0 0 1 674 247"/>
+    <path d="M766 520H820 M820 520A54 54 0 0 1 766 574"/>
+  </g>
+  <!-- 家具（细线） -->
+  <g fill="none" stroke="#333" stroke-width="1">
+    <rect x="150" y="120" width="200" height="160"/>
+    <rect x="160" y="130" width="85" height="30"/>
+    <rect x="255" y="130" width="85" height="30"/>
+    <path d="M150 190H350 M115 130H140 V160 H115 Z M360 130H385 V160 H360 Z"/>
+    <rect x="450" y="100" width="100" height="40"/>
+    <path d="M500 100V140"/>
+    <rect x="120" y="380" width="150" height="200"/>
+    <rect x="130" y="390" width="130" height="30"/>
+    <path d="M120 430H270"/>
+    <rect x="420" y="380" width="120" height="50"/>
+    <rect x="460" y="440" width="40" height="30"/>
+    <rect x="620" y="110" width="200" height="60"/>
+    <rect x="700" y="180" width="40" height="30"/>
+    <rect x="850" y="100" width="45" height="130"/>
+    <path d="M850 135H895 M850 165H895 M850 195H895"/>
+    <rect x="620" y="380" width="220" height="55"/>
+    <rect x="620" y="350" width="50" height="85"/>
+    <path d="M670 380V435 M720 380V435 M770 380V435"/>
+    <rect x="660" y="470" width="90" height="40"/>
+    <rect x="860" y="330" width="40" height="200"/>
+    <ellipse cx="800" cy="560" rx="18" ry="12"/>
+    <rect x="780" y="585" width="40" height="15"/>
+    <rect x="860" y="500" width="40" height="90"/>
+    <path d="M860 500L900 590"/>
+  </g>
+  <!-- 尺寸标注 -->
+  <g fill="none" stroke="#555" stroke-width="1">
+    <path d="M80 665H920 M80 660L90 670 M920 660L910 670 M80 650V680 M920 650V680"/>
+    <path d="M45 60V620 M40 60L50 70 M40 610L50 620 M30 60H60 M30 620H60"/>
+  </g>
+  <g fill="#444" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" text-anchor="middle">
+    <text x="500" y="660" font-size="12">14000</text>
+    <text x="38" y="340" font-size="12" transform="rotate(-90 38 340)">9300</text>
+    <text x="325" y="300" font-size="16">主卧</text>
+    <text x="325" y="318" font-size="11">16.2㎡</text>
+    <text x="250" y="560" font-size="16">次卧</text>
+    <text x="250" y="578" font-size="11">11.5㎡</text>
+    <text x="745" y="225" font-size="16">书房</text>
+    <text x="745" y="160" font-size="11">9.8㎡</text>
+    <text x="700" y="320" font-size="16">客厅</text>
+    <text x="700" y="560" font-size="11">28.6㎡</text>
+    <text x="833" y="548" font-size="12">卫生间</text>
+    <text x="500" y="730" font-size="18">现代三室一厅 · 建筑面积 89.5㎡</text>
+  </g>
+</svg>

@@ -125,6 +125,8 @@ export type CanvasState = {
   sceneBounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
   /** 放置预览：门/窗/家具跟着鼠标走的虚线草图（点下不落，抬起才落） */
   placePreview: PlacePreview | null;
+  /** 程序识别出的候选房间（米）：半透明多边形（主题强调色）叠在底图上，等用户确认。 */
+  tracePreview?: FloorplanPoint[][] | null;
 };
 
 /** 放置预览的几何：门窗给宽度，家具给尺寸与旋转。 */
@@ -804,6 +806,14 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
                  只留下房间外面那一圈，平面图就失去了「图纸」的连续感。 -->
             <g class="fp-grid-on-floor" pointer-events="none">${renderGrid(state, true)}</g>
             ${layer.rooms.map((room) => renderRoomGlow(room, state.litRooms.has(room.roomId)))}
+            ${state.tracePreview?.length
+              ? svg`<g class="fp-trace-preview" pointer-events="none">${state.tracePreview.map(
+                  (points) =>
+                    svg`<polygon points=${points
+                      .map((point) => `${point[0].toFixed(3)},${point[1].toFixed(3)}`)
+                      .join(" ")} />`
+                )}</g>`
+              : nothing}
             ${renderWalls(state)}
             ${renderFixtures(layer, handlers, multiKeys, state.selectedFixture, handleRadius, state.labelScales, screenUnits(1, state.pxPerMeter))}
             ${renderDimensions(state)}

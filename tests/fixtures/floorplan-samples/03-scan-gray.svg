@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760" width="1000" height="760">
+  <!-- 样例 03：扫描风。浅灰纸底 + 颗粒噪点、图框 + 图签、整张图轻微歪斜（-0.5°）、墙线 2.5px 单线带粗糙边缘、
+       门洞 50px、窗 = 断开 + 细线、尺寸线、中文房名与施工说明文字 -->
+  <defs>
+    <filter id="paper" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 0.35  0 0 0 0 0.34  0 0 0 0 0.32  0 0 0 1 0"/>
+    </filter>
+    <filter id="rough" x="-2%" y="-2%" width="104%" height="104%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="1" seed="3" result="t"/>
+      <feDisplacementMap in="SourceGraphic" in2="t" scale="1.6" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+  <rect width="1000" height="760" fill="#ebe8e1"/>
+  <rect width="1000" height="760" filter="url(#paper)" opacity="0.22"/>
+  <g transform="rotate(-0.5 500 380)">
+    <!-- 图框与图签 -->
+    <g fill="none" stroke="#2a2a2a" stroke-width="1.5">
+      <rect x="40" y="40" width="920" height="680"/>
+      <path d="M760 680H960 M760 700H960 M860 700V720 M760 680V720"/>
+    </g>
+    <!-- 墙线（带扫描粗糙边缘） -->
+    <g fill="none" stroke="#141414" stroke-width="2.5" stroke-linecap="square" filter="url(#rough)">
+      <!-- 外墙 160..860 × 100..600（入户门 580..630；窗：主卧左墙 150..290、次卧左墙 350..560、厨房顶墙 560..760、客厅右墙 330..520） -->
+      <path d="M160 100H560 M760 100H860 M160 600H580 M630 600H860 M160 100V150 M160 290V350 M160 560V600 M860 100V330 M860 520V600"/>
+      <!-- 竖隔墙（门：主卧 130..180、次卧 400..450） -->
+      <path d="M480 100V130 M480 180V400 M480 450V600"/>
+      <!-- 横隔墙（厨房门 520..570） -->
+      <path d="M160 300H480 M480 240H520 M570 240H860"/>
+    </g>
+    <!-- 窗：断开处细线 -->
+    <g fill="none" stroke="#141414" stroke-width="1.5">
+      <path d="M160 150V290 M160 350V560 M560 100H760 M860 330V520"/>
+    </g>
+    <!-- 门扇与门弧 -->
+    <g fill="none" stroke="#141414" stroke-width="1">
+      <path d="M580 600V550 M630 600A50 50 0 0 0 580 550"/>
+      <path d="M480 130H430 M430 130A50 50 0 0 0 480 180"/>
+      <path d="M480 450H430 M430 450A50 50 0 0 1 480 400"/>
+      <path d="M520 240V190 M520 190A50 50 0 0 1 570 240"/>
+    </g>
+    <!-- 家具 -->
+    <g fill="none" stroke="#3a3a3a" stroke-width="1" filter="url(#rough)">
+      <rect x="190" y="120" width="180" height="150"/>
+      <rect x="200" y="130" width="75" height="24"/>
+      <rect x="285" y="130" width="75" height="24"/>
+      <path d="M190 170H370 M400 120H460 V180 H400 Z"/>
+      <rect x="190" y="380" width="150" height="180"/>
+      <rect x="200" y="390" width="130" height="26"/>
+      <path d="M190 430H340 M380 380H460 V430 H380 Z"/>
+      <rect x="560" y="120" width="200" height="55"/>
+      <path d="M560 175H800 V195 H560 M620 120V175 M680 120V175 M740 120V175"/>
+      <circle cx="690" cy="150" r="14"/>
+      <rect x="560" y="380" width="220" height="60"/>
+      <path d="M615 380V440 M670 380V440 M725 380V440"/>
+      <rect x="610" y="480" width="100" height="50"/>
+      <rect x="800" y="330" width="40" height="200"/>
+    </g>
+    <!-- 尺寸标注 -->
+    <g fill="none" stroke="#333" stroke-width="1">
+      <path d="M160 640H860 M160 635L170 645 M480 635L490 645 M860 635L850 645 M160 625V655 M480 625V655 M860 625V655"/>
+      <path d="M120 100V600 M115 100L125 110 M115 300L125 310 M115 590L125 600 M105 100H135 M105 300H135 M105 600H135"/>
+    </g>
+    <g fill="#222" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif" text-anchor="middle">
+      <text x="320" y="636" font-size="12">5330</text>
+      <text x="670" y="636" font-size="12">6330</text>
+      <text x="112" y="205" font-size="12" transform="rotate(-90 112 205)">3330</text>
+      <text x="112" y="455" font-size="12" transform="rotate(-90 112 455)">5000</text>
+      <text x="320" y="260" font-size="16">主卧</text>
+      <text x="320" y="540" font-size="16">次卧</text>
+      <text x="700" y="220" font-size="16">厨房</text>
+      <text x="690" y="330" font-size="16">客厅</text>
+      <text x="860" y="696" font-size="11">户型图 1:100</text>
+      <text x="810" y="714" font-size="11">图号 A-101</text>
+      <text x="910" y="714" font-size="11">2026.12</text>
+      <text x="80" y="735" font-size="11" text-anchor="start">说明：1.墙体均为 200 厚砌块墙  2.门窗尺寸详见门窗表  3.标高 ±0.000为一层地面</text>
+    </g>
+  </g>
+</svg>

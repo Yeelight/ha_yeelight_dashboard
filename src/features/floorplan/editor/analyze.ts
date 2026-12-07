@@ -68,6 +68,56 @@ const ANALYZE_MODES = ["openai", "anthropic", "ai_task", "ha_query_image"] as co
 
 export const ANALYZE_CONFIG_STORAGE_KEY = "lucore-floorplan-analyze-config-v1";
 
+/** 没有任何更具体的信息时用的识图模型（只作占位；默认优先取 HA 侧记住的那一个）。 */
+export const DEFAULT_QUERY_IMAGE_MODEL = "gpt-5.6-luna";
+
+/** HA 侧识图通道的现状（lucore_floorplan.ai_status 的返回）。 */
+export type HaAiStatus = {
+  /** 这台 HA 带不带 Extended OpenAI Conversation（定制版随镜像带） */
+  available: boolean;
+  /** 至少有一个条目已加载（query_image 服务可用） */
+  loaded: boolean;
+  entries: Array<{ entry_id: string; title: string; loaded: boolean }>;
+  /** 编辑器默认用的条目与模型（lucore_floorplan.ai_configure 记下的） */
+  default: { entry_id: string; model: string } | null;
+};
+
+/** 在面板里配置识图服务要填的东西；Key 只发给 HA，由 HA 的配置条目保存。 */
+export type HaAiSetupInput = { baseUrl: string; apiKey: string; model: string };
+
+/** 常用服务商预设：接口地址预填，模型只是示例，以服务商当前在售的为准。 */
+export type AiProviderPreset = { id: string; label: string; baseUrl: string; models: string[]; hint: string };
+export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
+  {
+    id: "zhipu",
+    label: "智谱 GLM（open.bigmodel.cn）",
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    models: ["glm-4.6v", "glm-4.6v-flash"],
+    hint: "在智谱开放平台（bigmodel.cn）的「API Keys」里创建 Key；GLM-4.6V 系列都能看图，Flash 版免费。"
+  },
+  {
+    id: "dashscope",
+    label: "阿里云百炼（DashScope）",
+    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    models: ["qwen3-vl-plus", "qwen-vl-max"],
+    hint: "在阿里云百炼控制台的「API-KEY 管理」里创建 Key；模型填视觉理解（VL）系列。"
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    baseUrl: "https://api.openai.com/v1",
+    models: ["gpt-4.1-mini", "gpt-4o-mini"],
+    hint: "在 platform.openai.com 的「API keys」里创建 Key；这台 Home Assistant 要能直连 OpenAI。"
+  },
+  {
+    id: "custom",
+    label: "自定义（其它 OpenAI 兼容服务）",
+    baseUrl: "",
+    models: [],
+    hint: "填服务商给出的 OpenAI 兼容接口地址（一般以 /v1 结尾）和支持看图的模型名。"
+  }
+];
+
 /** Anthropic messages API 的固定版本头。 */
 const ANTHROPIC_VERSION = "2023-06-01";
 /** 视觉识别输出的是完整户型 JSON，给足输出预算。 */
@@ -548,11 +598,12 @@ export function loadAnalyzeConfig(): AnalyzeConfig | null {
 export function migrateLegacyAnalyze(
   config: AnalyzeConfig,
   hasQueryImage: boolean,
-  firstEntryId: string | null
+  firstEntryId: string | null,
+  model: string = DEFAULT_QUERY_IMAGE_MODEL
 ): AnalyzeConfig | null {
   if (config.mode !== "openai" && config.mode !== "anthropic") return null;
   if (!hasQueryImage) return null;
-  return { mode: "ha_query_image", entryId: firstEntryId ?? "", model: "gpt-5.6-luna" };
+  return { mode: "ha_query_image", entryId: firstEntryId ?? "", model };
 }
 
 export function saveAnalyzeConfig(config: AnalyzeConfig | null): void {
@@ -561,4 +612,53 @@ export function saveAnalyzeConfig(config: AnalyzeConfig | null): void {
     return;
   }
   localStorage.setItem(ANALYZE_CONFIG_STORAGE_KEY, JSON.stringify(config));
+}
+
+/** 调 lucore_floorplan 的带响应服务。HA 把响应包在 "<domain>.<service>" 键下，老版本直接返回。 */
+async function callFloorplanService<T>(hass: HomeAssistant, service: string, data: Record<string, unknown> = {}): Promise<T> {
+  const key = `lucore_floorplan.${service}`;
+  const result = await hass.callWS?.<Record<string, unknown>>({
+    type: "call_service",
+    domain: "lucore_floorplan",
+    service,
+    service_data: data,
+    return_response: true
+  });
+  if (!result || typeof result !== "object") return {} as T;
+  // HA 2026.10 的 WebSocket 带响应服务返回 { context, response }；更早的版本把返回值挂在「域名.服务名」下。两种都认。
+  const record = result as Record<string, unknown>;
+  const enveloped = record.response;
+  if (enveloped && typeof enveloped === "object" && !Array.isArray(enveloped)) return enveloped as T;
+  const keyed = record[key];
+  return (keyed && typeof keyed === "object" ? keyed : result) as T;
+}
+
+/** 读识图通道在 HA 侧的现状；读不到（老后端、非管理员、断线）返回 null。 */
+export async function fetchHaAiStatus(hass: HomeAssistant): Promise<HaAiStatus | null> {
+  try {
+    const status = await callFloorplanService<Partial<HaAiStatus>>(hass, "ai_status");
+    return typeof status.available === "boolean" ? (status as HaAiStatus) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 替用户在 HA 里建好（或选定）识图条目并记住默认模型；失败原样抛出 HA 给的原因。 */
+export async function configureHaAi(
+  hass: HomeAssistant,
+  input: HaAiSetupInput & { name?: string }
+): Promise<HaAiStatus & { configured_entry_id?: string }> {
+  // 服务的字段名是 snake_case（services.yaml 里定义的就是 base_url / api_key）；HA 对多余字段会直接拒绝。
+  const data: Record<string, unknown> = { model: input.model, api_key: input.apiKey };
+  if (input.baseUrl.trim()) data.base_url = input.baseUrl.trim();
+  if (input.name?.trim()) data.name = input.name.trim();
+  return callFloorplanService<HaAiStatus & { configured_entry_id?: string }>(hass, "ai_configure", data);
+}
+
+/** HA 集成识图的默认配置：优先 HA 侧记住的条目与模型，其次第一个已加载的条目。 */
+export function defaultHaQueryImageConfig(status: HaAiStatus | null, fallbackModel: string = DEFAULT_QUERY_IMAGE_MODEL): HaQueryImageConfig {
+  const firstLoaded = status?.entries.find((entry) => entry.loaded)?.entry_id;
+  const entryId = status?.default?.entry_id ?? firstLoaded ?? status?.entries[0]?.entry_id ?? "";
+  const model = status?.default?.model ?? fallbackModel;
+  return { mode: "ha_query_image", entryId, model };
 }
