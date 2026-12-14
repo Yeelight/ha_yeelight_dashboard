@@ -22,16 +22,50 @@ export function resetFloorplanDocumentCache(): void {
   docCache = null;
 }
 
-export async function loadFloorplanDocument(): Promise<unknown | null> {
+type FloorplanFetchHass = {
+  auth?: unknown;
+  fetchWithAuth?: (path: string, auth: unknown) => Promise<Response>;
+};
+
+function getAccessToken(auth: unknown): string | null {
+  if (!auth || typeof auth !== "object") return null;
+  const record = auth as Record<string, unknown>;
+  if (typeof record.accessToken === "string" && record.accessToken) return record.accessToken;
+  const data = record.data as Record<string, unknown> | undefined;
+  if (data && typeof data.access_token === "string" && data.access_token) return data.access_token;
+  return null;
+}
+
+async function fetchFloorplanPath(path: string, hass?: FloorplanFetchHass | null): Promise<Response | null> {
+  // /local/ 是 31 天 max-age，且 HA 的 Service Worker（workbox）对同源 GET 走缓存优先：
+  // 只靠 cache:"no-store" 挡不住，编辑器刚保存的户型会被旧缓存顶掉（真机探针实证），
+  // 所以每次加载都带唯一查询串，让 HTTP 缓存与 SW 缓存都认不出这个 URL。
+  const url = `${path}?t=${Date.now()}`;
+  if (!path.startsWith("/media/")) {
+    return fetch(url, { cache: "no-store" });
+  }
+  // HA 对 /media/local/* 强制鉴权：未带认证的裸 fetch 会返回 401 并触发 homeassistant.components.http.ban 告警，
+  // 因此仅在具备 HA 认证上下文时才尝试读取媒体库路径。
+  if (typeof hass?.fetchWithAuth === "function" && hass.auth) {
+    return hass.fetchWithAuth(url, hass.auth);
+  }
+  const token = getAccessToken(hass?.auth);
+  if (token) {
+    return fetch(url, {
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  }
+  return null;
+}
+
+export async function loadFloorplanDocument(hass?: FloorplanFetchHass | null): Promise<unknown | null> {
   if (docCache && Date.now() - docCache.at < DOC_CACHE_TTL_MS) return docCache.raw;
   let raw: unknown | null = null;
   for (const path of FLOORPLAN_DOC_PATHS) {
     try {
-      // /local/ 是 31 天 max-age，且 HA 的 Service Worker（workbox）对同源 GET 走缓存优先：
-      // 只靠 cache:"no-store" 挡不住，编辑器刚保存的户型会被旧缓存顶掉（真机探针实证），
-      // 所以每次加载都带唯一查询串，让 HTTP 缓存与 SW 缓存都认不出这个 URL。
-      const response = await fetch(`${path}?t=${Date.now()}`, { cache: "no-store" });
-      if (!response.ok) continue;
+      const response = await fetchFloorplanPath(path, hass);
+      if (!response || !response.ok) continue;
       const parsed: unknown = await response.json();
       if (parsed && typeof parsed === "object") {
         raw = parsed;

@@ -88,6 +88,8 @@ export type HomeAssistant = {
   callWS?: <T = unknown>(message: Record<string, unknown>) => Promise<T>;
   /** 当前仪表盘的 url_path（如 "yeelight"）：挂件配置保存时要读写它的 lovelace 配置。 */
   panelUrl?: string;
+  /** HA 已注册侧栏面板索引：用于判断是否启用了 /lucore-floorplan-editor 面板，未启用时不跳 404。 */
+  panels?: Record<string, { url_path?: string; component_name?: string; title?: string }>;
   /** HA 前端连接对象：只用到 subscribeEvents（户型卡订阅 lucore_floorplan_saved） */
   /** subscribeEvents 是异步的：返回 Promise<unsubscribe>（曾经按同步写，断开时"unsubscribe is not a function"且监听泄漏）。 */
   connection?: {

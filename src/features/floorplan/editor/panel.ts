@@ -421,7 +421,7 @@ export class LucoreFloorplanEditor extends LitElement {
     // 竞态守卫：await 期间用户可能已经点了「放一间 3×3 米房间」，回来后再查一次，别把人家刚画的覆盖掉。
     let saved: FloorplanDocument | null = null;
     try {
-      saved = parseFloorplanDocument(await loadFloorplanDocument()).doc;
+      saved = parseFloorplanDocument(await loadFloorplanDocument(this.hass)).doc;
     } catch (_error) {
       // 读不到（没保存过 / 网络抖动）就当新用户走空状态
     }
@@ -1546,7 +1546,7 @@ export class LucoreFloorplanEditor extends LitElement {
       const detail = error instanceof Error ? error.message : String(error);
       this.say(
         /not found|unable to find|服务|service/i.test(detail)
-          ? "保存失败：HA 里没有 lucore_floorplan 集成（服务 save_floorplan 不存在）。已改为下载 JSON，请手动上传到 /local/floorplan.json。"
+          ? "当前 Home Assistant 未启用一键保存服务，已自动导出 floorplan.json；请上传到 /config/www/floorplan.json（或通过「媒体 → 我的媒体」上传为 floorplan.json）即可生效。"
           : `保存失败：${detail || "未知错误"}`
       );
       this.exportJson();

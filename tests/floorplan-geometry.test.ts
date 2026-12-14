@@ -127,13 +127,27 @@ describe("loadFloorplanDocument", () => {
     resetFloorplanDocumentCache();
   });
 
-  it("falls back to the media-library path when /local has no document", async () => {
+  it("skips /media/local when no HA auth is available to avoid 401 http.ban warnings", async () => {
+    const seen = resetAndStub(() => ({ status: 404 }));
+    expect(await loadFloorplanDocument()).toBeNull();
+    expect(seen).toEqual(["/local/floorplan.json"]);
+  });
+
+  it("falls back to the media-library path using hass.fetchWithAuth when /local has no document", async () => {
     const doc = { version: 1, unit: "m", floors: [] };
-    const seen = resetAndStub((url) =>
-      url.startsWith("/local/") ? { status: 404 } : { status: 200, body: doc }
-    );
-    expect(await loadFloorplanDocument()).toEqual(doc);
-    expect(seen).toEqual(FLOORPLAN_DOC_PATHS);
+    const seen = resetAndStub(() => ({ status: 404 }));
+    const authSeen: string[] = [];
+    const hass = {
+      auth: { accessToken: "tok" },
+      fetchWithAuth: vi.fn(async (url: string) => {
+        authSeen.push(url.split("?")[0]);
+        expect(url).toMatch(/\?t=\d+$/);
+        return { ok: true, status: 200, json: async () => doc } as unknown as Response;
+      }),
+    };
+    expect(await loadFloorplanDocument(hass)).toEqual(doc);
+    expect(seen).toEqual(["/local/floorplan.json"]);
+    expect(authSeen).toEqual(["/media/local/floorplan.json"]);
   });
 
   it("prefers /local when it serves a document", async () => {
@@ -145,15 +159,20 @@ describe("loadFloorplanDocument", () => {
     expect(seen).toEqual(["/local/floorplan.json"]);
   });
 
-  it("skips a path whose json cannot parse", async () => {
+  it("skips a path whose json cannot parse and falls back to authenticated media path", async () => {
     const doc = { version: 1, unit: "m", floors: [] };
-    const seen = resetAndStub((url) =>
-      url.startsWith("/local/") ? { status: 200, body: "not json" } : { status: 200, body: doc }
-    );
-    // body "not json" 的 json() 直接返回字符串（非对象）——应跳过并落到媒体路径
-    console.log("SEEN", JSON.stringify(seen));
-    expect(await loadFloorplanDocument()).toEqual(doc);
-    expect(seen).toEqual(["/local/floorplan.json", "/media/local/floorplan.json"]);
+    const seen = resetAndStub(() => ({ status: 200, body: "not json" }));
+    const authSeen: string[] = [];
+    const hass = {
+      auth: { accessToken: "tok" },
+      fetchWithAuth: vi.fn(async (url: string) => {
+        authSeen.push(url.split("?")[0]);
+        return { ok: true, status: 200, json: async () => doc } as unknown as Response;
+      }),
+    };
+    expect(await loadFloorplanDocument(hass)).toEqual(doc);
+    expect(seen).toEqual(["/local/floorplan.json"]);
+    expect(authSeen).toEqual(["/media/local/floorplan.json"]);
   });
 });
 

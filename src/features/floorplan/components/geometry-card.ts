@@ -340,6 +340,84 @@ export class FloorplanGeometryCard extends LitElement {
   private draftEnvironment: FloorplanEnvironmentConfig = { mode: "ha" };
   /** 环境面板展开态：与视角控制一样默认收起 */
   private showEnvironment = false;
+  /** 非 Lucore 标准 HA 未注册 /lucore-floorplan-editor 面板时，弹出配置引导而非跳转 404 */
+  private editorGuideOpen = false;
+  private editorGuideCopied = false;
+
+  private hasEditorPanel(): boolean {
+    const panels = this.hass?.panels;
+    // 未提供 panels（如旧版环境或单测）默认保持原跳转行为
+    if (!panels) return true;
+    return Boolean(panels["lucore-floorplan-editor"]);
+  }
+
+  private openEditor(): void {
+    if (this.hasEditorPanel()) {
+      navigateToNativePath(EDITOR_PATH);
+      return;
+    }
+    this.editorGuideOpen = true;
+    this.editorGuideCopied = false;
+    this.requestUpdate();
+  }
+
+  private async copyEditorPanelYaml(): Promise<void> {
+    const yaml = [
+      "panel_custom:",
+      "  - name: lucore-floorplan-editor",
+      "    sidebar_title: 户型编辑器",
+      "    sidebar_icon: mdi:floor-plan",
+      "    url_path: lucore-floorplan-editor",
+      "    module_url: /hacsfiles/ha_yeelight_dashboard/ha_yeelight_floorplan_editor.js",
+    ].join("\n");
+    try {
+      await navigator.clipboard?.writeText(yaml);
+      this.editorGuideCopied = true;
+      this.requestUpdate();
+    } catch {
+      this.editorGuideCopied = false;
+    }
+  }
+
+  private renderEditorGuide(): Renderable {
+    if (!this.editorGuideOpen) return nothing;
+    const yaml = [
+      "panel_custom:",
+      "  - name: lucore-floorplan-editor",
+      "    sidebar_title: 户型编辑器",
+      "    sidebar_icon: mdi:floor-plan",
+      "    url_path: lucore-floorplan-editor",
+      "    module_url: /hacsfiles/ha_yeelight_dashboard/ha_yeelight_floorplan_editor.js",
+    ].join("\n");
+    return html`<div
+      class="fp-pop"
+      data-side="none"
+      role="dialog"
+      aria-label="启用户型编辑器"
+      style="position:absolute;inset:auto 16px 16px auto;max-width:440px;z-index:30;padding:16px;border-radius:14px;background:var(--card-background-color,#1e1e1e);border:1px solid var(--divider-color,rgba(255,255,255,.12));box-shadow:0 12px 32px rgba(0,0,0,.35);"
+    >
+      <div style="font-weight:600;font-size:15px;margin-bottom:8px;">在标准 Home Assistant 中启用户型编辑器</div>
+      <div style="font-size:13px;opacity:.85;line-height:1.5;margin-bottom:10px;">
+        当前 HA 尚未注册侧栏面板 <code>/lucore-floorplan-editor</code>。请在 <code>configuration.yaml</code> 中添加以下片段并重启 HA，即可从侧栏打开编辑器绘制户型图；导出 <code>floorplan.json</code> 后上传到 <code>/config/www/floorplan.json</code> 或「媒体 → 我的媒体」即可自动生效：
+      </div>
+      <pre style="margin:0 0 12px;padding:10px;border-radius:8px;background:rgba(0,0,0,.28);font-size:12px;overflow:auto;user-select:all;">${yaml}</pre>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" class="fp-btn" @click=${() => void this.copyEditorPanelYaml()}>
+          ${this.editorGuideCopied ? "已复制配置" : "复制配置"}
+        </button>
+        <button
+          type="button"
+          class="fp-btn"
+          @click=${() => {
+            this.editorGuideOpen = false;
+            this.requestUpdate();
+          }}
+        >
+          关闭
+        </button>
+      </div>
+    </div>`;
+  }
   /** 配置落盘串行队列：看板挂件与环境设置同时保存时，后一次要读到前一次写完的配置 */
   private strategyWriter = new StrategyConfigWriter(() => this.hass, () => this.touchView?.());
   /** 视图交接（见 view-handover.ts）：是否已登记为在屏卡片；续期函数，未登记时为 null */
@@ -791,7 +869,7 @@ export class FloorplanGeometryCard extends LitElement {
   private async refresh(): Promise<void> {
     try {
       const registry = await loadRegistry(this.hass);
-      const raw = await loadFloorplanDocument();
+      const raw = await loadFloorplanDocument(this.hass);
       this.index = buildRegistryIndex(this.hass, registry);
       const parsed = parseFloorplanDocument(raw);
       this.doc = parsed.doc;
@@ -1044,7 +1122,7 @@ export class FloorplanGeometryCard extends LitElement {
     const name = item.name || this.boundState(item.entityId ?? "")?.name || fallbackName;
     const edit = {
       label: localize(this.hass, "floorplan.bind_now" as TranslationKey),
-      run: () => navigateToNativePath(EDITOR_PATH)
+      run: () => this.openEditor()
     };
 
     if (item.entityId) {
@@ -1455,7 +1533,7 @@ export class FloorplanGeometryCard extends LitElement {
         onClose: () => this.closeSelection(),
         onRelink: () => {
           this.closeSelection(false);
-          void navigateToNativePath(EDITOR_PATH);
+          this.openEditor();
         },
         onLocal: (controlId, value) => this.applyLocal(controlId, value),
         onDraft: (controlId, value) => this.draftControl(controlId, value)
@@ -1509,7 +1587,7 @@ export class FloorplanGeometryCard extends LitElement {
         },
         onRelink: () => {
           this.closeSelection();
-          navigateToNativePath(EDITOR_PATH);
+          this.openEditor();
         },
         onCall: (spec) => {
           // 开合度是图上的预览：不发 HA 服务，落回本地状态
@@ -1570,7 +1648,7 @@ export class FloorplanGeometryCard extends LitElement {
       {
         kind: "notice",
         text: localize(this.hass, "floorplan.room_unlinked_tip" as TranslationKey, { name }),
-        action: { label: localize(this.hass, "floorplan.bind_now" as TranslationKey), run: () => navigateToNativePath(EDITOR_PATH) }
+        action: { label: localize(this.hass, "floorplan.bind_now" as TranslationKey), run: () => this.openEditor() }
       },
       spec,
       point
@@ -2333,7 +2411,7 @@ export class FloorplanGeometryCard extends LitElement {
       {
         label: localize(this.hass, "floorplan.editor_entry" as TranslationKey),
         icon: "mdi:pencil-ruler",
-        run: () => navigateToNativePath(EDITOR_PATH)
+        run: () => this.openEditor()
       }
     ];
     return html`<div
@@ -3776,6 +3854,7 @@ export class FloorplanGeometryCard extends LitElement {
           ${layer ? this.renderSelection(layer) : nothing}
           ${this.renderTip()}
           ${this.renderContextMenu()}
+          ${this.renderEditorGuide()}
           ${this.showZoomHint && layer ? html`<div class="fp-zoom-pill">${zoomHint}</div>` : nothing}
         </div>
         ${layer ? this.renderBoard() : nothing}
