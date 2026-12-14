@@ -107,6 +107,37 @@ export const FURNITURE_GROUP_LABEL: Record<FurnitureGroup, string> = {
   pets: "宠物"
 };
 
+export const FURNITURE_GROUP_LABEL_EN: Record<FurnitureGroup, string> = {
+  smart: "Smart Devices",
+  seating: "Seating",
+  sleeping: "Beds",
+  surface: "Tables",
+  storage: "Storage",
+  living: "Living & AV",
+  kitchen: "Kitchen",
+  appliance: "Appliances",
+  bathroom: "Bathroom",
+  climate: "Climate",
+  energy: "Energy",
+  office: "Office",
+  decor: "Decor",
+  plants: "Plants",
+  household: "Utility",
+  outdoor: "Outdoor",
+  structure: "Structure",
+  kids: "Kids",
+  fitness: "Fitness",
+  pets: "Pets"
+};
+
+function isZhLanguage(language: string | undefined): boolean {
+  return !language || /^zh(?:$|[-_])/i.test(language);
+}
+
+export function furnitureGroupLabel(group: FurnitureGroup, language?: string): string {
+  return isZhLanguage(language) ? FURNITURE_GROUP_LABEL[group] : FURNITURE_GROUP_LABEL_EN[group];
+}
+
 /**
  * 家具目录。
  *
@@ -469,7 +500,7 @@ export function furnitureCategory(key: string): FurnitureCategory {
 }
 
 /** 编辑器按分组渲染"添加家具"列表。 */
-export function furnitureByGroup(): Array<{ group: FurnitureGroup; label: string; items: FurnitureCategory[] }> {
+export function furnitureByGroup(language?: string): Array<{ group: FurnitureGroup; label: string; items: FurnitureCategory[] }> {
   // 顺序按"用户装修时会依次经过的空间"排：
   // 客厅 → 卧室 → 厨房 → 卫浴 → 家电/暖通/能源 → 工作区 → 软装 → 户外/结构 → 特定人群
   const groups: FurnitureGroup[] = [
@@ -480,48 +511,38 @@ export function furnitureByGroup(): Array<{ group: FurnitureGroup; label: string
   ];
   return groups.map((group) => ({
     group,
-    label: FURNITURE_GROUP_LABEL[group],
+    label: furnitureGroupLabel(group, language),
     items: FURNITURE_CATALOG.filter((item) => item.group === group)
   }));
 }
 
-/**
- * 按房间名推"这个房间通常放什么"：返回推荐的分组（NeonPlan 的"按房间类型过滤库"）。
- * 只做关键词匹配，认不出就返回 null——不猜，宁可不推荐也不把厨房电器推到卧室。
- *
- * 顺序即优先级，且必须"更具体的在前"：
- * - 儿童房 在 卧室 之前（"儿童房"含"房"，不是卧室的通用子集：婴儿床/尿布台只在儿童组）
- * - 餐厨 在 厨房 之前命中厨房（"餐厨"是一体空间，按厨房配）
- * - 餐厅 单独一条，因为纯餐厅只有餐桌椅和边柜，不需要灶台吊柜
- * - 衣帽间 在 卧室 之前（"主卧衣帽间"应当按衣帽间配，不是按卧室）
- * 不写成裸「室」这类宽词：一旦宽词在前，后面所有细分规则全部失效。
- */
-const ROOM_TYPE_GROUPS: Array<{ pattern: RegExp; groups: FurnitureGroup[]; label: string }> = [
-  { pattern: /儿童房|宝宝房|婴儿房|kids|nursery|children/i, groups: ["kids", "sleeping", "storage", "decor", "smart"], label: "儿童房" },
-  { pattern: /衣帽间|衣帽|衣柜|closet|wardrobe|dressing/i, groups: ["storage", "decor", "smart"], label: "衣帽间" },
-  { pattern: /卧室|主卧|次卧|老人房|客房|bedroom|guest/i, groups: ["sleeping", "storage", "surface", "seating", "decor", "smart"], label: "卧室" },
-  { pattern: /厨房|餐厨|kitchen/i, groups: ["kitchen", "appliance", "surface", "storage", "smart"], label: "厨房" },
-  { pattern: /餐厅|dining/i, groups: ["surface", "seating", "kitchen", "decor", "storage", "smart"], label: "餐厅" },
-  { pattern: /卫|浴|洗手间|厕所|bath|toilet|wc/i, groups: ["bathroom", "household", "storage", "smart"], label: "卫生间" },
-  { pattern: /客厅|起居|影音|living|media|theatre/i, groups: ["seating", "living", "surface", "storage", "plants", "decor", "smart"], label: "客厅" },
-  { pattern: /书房|办公|工作|study|office/i, groups: ["office", "surface", "seating", "storage", "smart"], label: "书房" },
-  { pattern: /阳台|露台|天台|庭院|花园|院|outdoor|balcony|terrace|garden|patio/i, groups: ["plants", "outdoor", "seating", "household"], label: "户外" },
-  { pattern: /健身|gym|fitness/i, groups: ["fitness", "household", "smart"], label: "健身区" },
-  { pattern: /车库|停车|garage|parking/i, groups: ["outdoor", "energy", "climate", "storage", "smart"], label: "车库" },
-  { pattern: /洗衣|家政|杂物|家务|laundry|utility/i, groups: ["household", "appliance", "storage", "smart"], label: "家政区" },
-  { pattern: /储物|储藏|仓库|storage room|pantry/i, groups: ["storage", "household", "smart"], label: "储物间" },
-  { pattern: /玄关|门厅|入口|entry|foyer/i, groups: ["storage", "household", "decor", "smart"], label: "玄关" },
-  { pattern: /走廊|过道|楼梯间|corridor|hallway|stairwell/i, groups: ["decor", "storage", "smart"], label: "走廊" },
-  { pattern: /宠物|猫|狗|pet/i, groups: ["pets", "household", "smart"], label: "宠物区" }
+const ROOM_TYPE_GROUPS: Array<{ pattern: RegExp; groups: FurnitureGroup[]; label: string; labelEn: string }> = [
+  { pattern: /儿童房|宝宝房|婴儿房|kids|nursery|children/i, groups: ["kids", "sleeping", "storage", "decor", "smart"], label: "儿童房", labelEn: "Kids" },
+  { pattern: /衣帽间|衣帽|衣柜|closet|wardrobe|dressing/i, groups: ["storage", "decor", "smart"], label: "衣帽间", labelEn: "Closet" },
+  { pattern: /卧室|主卧|次卧|老人房|客房|bedroom|guest/i, groups: ["sleeping", "storage", "surface", "seating", "decor", "smart"], label: "卧室", labelEn: "Bedroom" },
+  { pattern: /厨房|餐厨|kitchen/i, groups: ["kitchen", "appliance", "surface", "storage", "smart"], label: "厨房", labelEn: "Kitchen" },
+  { pattern: /餐厅|dining/i, groups: ["surface", "seating", "kitchen", "decor", "storage", "smart"], label: "餐厅", labelEn: "Dining" },
+  { pattern: /卫|浴|洗手间|厕所|bath|toilet|wc/i, groups: ["bathroom", "household", "storage", "smart"], label: "卫生间", labelEn: "Bathroom" },
+  { pattern: /客厅|起居|影音|living|media|theatre/i, groups: ["seating", "living", "surface", "storage", "plants", "decor", "smart"], label: "客厅", labelEn: "Living" },
+  { pattern: /书房|办公|工作|study|office/i, groups: ["office", "surface", "seating", "storage", "smart"], label: "书房", labelEn: "Study" },
+  { pattern: /阳台|露台|天台|庭院|花园|院|outdoor|balcony|terrace|garden|patio/i, groups: ["plants", "outdoor", "seating", "household"], label: "户外", labelEn: "Outdoor" },
+  { pattern: /健身|gym|fitness/i, groups: ["fitness", "household", "smart"], label: "健身区", labelEn: "Gym" },
+  { pattern: /车库|停车|garage|parking/i, groups: ["outdoor", "energy", "climate", "storage", "smart"], label: "车库", labelEn: "Garage" },
+  { pattern: /洗衣|家政|杂物|家务|laundry|utility/i, groups: ["household", "appliance", "storage", "smart"], label: "家政区", labelEn: "Laundry" },
+  { pattern: /储物|储藏|仓库|storage room|pantry/i, groups: ["storage", "household", "smart"], label: "储物间", labelEn: "Storage" },
+  { pattern: /玄关|门厅|入口|entry|foyer/i, groups: ["storage", "household", "decor", "smart"], label: "玄关", labelEn: "Entry" },
+  { pattern: /走廊|过道|楼梯间|corridor|hallway|stairwell/i, groups: ["decor", "storage", "smart"], label: "走廊", labelEn: "Hallway" },
+  { pattern: /宠物|猫|狗|pet/i, groups: ["pets", "household", "smart"], label: "宠物区", labelEn: "Pets" }
 ];
 
 export type RoomFurnitureHint = { label: string; groups: FurnitureGroup[] };
 
-export function roomFurnitureHint(roomName: string | null | undefined): RoomFurnitureHint | null {
+export function roomFurnitureHint(roomName: string | null | undefined, language?: string): RoomFurnitureHint | null {
   const name = (roomName ?? "").trim();
   if (!name) return null;
+  const zh = isZhLanguage(language);
   for (const rule of ROOM_TYPE_GROUPS) {
-    if (rule.pattern.test(name)) return { label: rule.label, groups: rule.groups };
+    if (rule.pattern.test(name)) return { label: zh ? rule.label : rule.labelEn, groups: rule.groups };
   }
   return null;
 }
@@ -536,18 +557,13 @@ export type FurnitureLibrarySection = {
 
 /**
  * 家具库的渲染顺序：按房间类型推荐的分组在前（每个只出现一次），其余分组在后。
- *
- * 为什么要这个函数：早先工具栏是"置顶组 + 全量组"各渲染一遍，
- * 同一个组在 300 项的下拉里出现两次，用户以为目录里有两套床具。
- * `onlyRecommended` 打开后只剩推荐的分组——这是"按房间过滤"真正落地的形态，
- * 而不是把推荐项顶到最前面还得让人往下拖着找。
  */
 export function furnitureLibrary(
   roomName: string | null | undefined,
-  options: { onlyRecommended?: boolean } = {}
+  options: { onlyRecommended?: boolean; language?: string } = {}
 ): { hint: RoomFurnitureHint | null; sections: FurnitureLibrarySection[] } {
-  const hint = roomFurnitureHint(roomName);
-  const byGroup = furnitureByGroup();
+  const hint = roomFurnitureHint(roomName, options.language);
+  const byGroup = furnitureByGroup(options.language);
   const sections: FurnitureLibrarySection[] = [];
   const used = new Set<FurnitureGroup>();
   for (const group of hint?.groups ?? []) {
@@ -627,6 +643,93 @@ export const LIGHT_CATALOG: LightCategory[] = [
 ];
 
 const LIGHT_BY_KEY = new Map(LIGHT_CATALOG.map((item) => [item.key, item]));
+
+const LIGHT_LABEL_EN: Record<string, string> = {
+  ceiling: "Ceiling Light",
+  pendant: "Pendant Light",
+  downlight: "Downlight",
+  spotlight: "Spotlight",
+  "table-lamp": "Table Lamp",
+  "floor-lamp": "Floor Lamp",
+  "wall-lamp": "Wall Sconce",
+  "light-strip": "Light Strip",
+  ambient: "Ambient Light",
+  "magnetic-track": "Magnetic Track Light",
+  "grille-lamp": "Grille Light",
+  "linear-lamp": "Linear Light",
+  "mirror-lamp": "Mirror Light",
+  "cabinet-lamp": "Cabinet Light",
+  "floor-guide": "Step Light",
+  "garden-lamp": "Garden Light",
+  "monitor-light": "Monitor Light Bar",
+  "projection-lamp": "Projection Light",
+  "ceiling-fan-lamp": "Ceiling Fan Light"
+};
+
+const FURNITURE_LABEL_EN_OVERRIDES: Record<string, string> = {
+  "smart-switch-2": "2-Gang Switch",
+  "smart-switch-3": "3-Gang Switch",
+  "full-screen-panel": "Full-Screen Switch",
+  "co2-sensor": "CO₂ Sensor",
+  "air-sensor": "Air Quality Sensor",
+  "ir-hub": "IR Hub",
+  "ac-companion": "AC Companion",
+  "ac-outdoor": "AC Outdoor Unit",
+  "wifi-ap": "Wi-Fi AP",
+  nas: "NAS",
+  ups: "UPS",
+  tv: "TV",
+  "tv-stand": "TV Stand",
+  bbq: "BBQ Grill",
+  bed: "Double Bed",
+  "bed-double": "King Bed",
+  "bed-single": "Single Bed",
+  "sectional-sofa": "L-Shaped Sofa",
+  "pull-up-bar": "Pull-Up Bar",
+  "ev-charger": "EV Charger",
+  "hifi-rack": "Hi-Fi Rack",
+  other: "Other"
+};
+
+const EN_ACRONYMS: Record<string, string> = {
+  tv: "TV",
+  ac: "AC",
+  ir: "IR",
+  co2: "CO₂",
+  wifi: "Wi-Fi",
+  ap: "AP",
+  nas: "NAS",
+  ups: "UPS",
+  bbq: "BBQ",
+  ev: "EV",
+  led: "LED",
+  pc: "PC",
+  dj: "DJ"
+};
+
+function englishFromKey(key: string): string {
+  const override = FURNITURE_LABEL_EN_OVERRIDES[key];
+  if (override) return override;
+  return key
+    .split("-")
+    .map((part) => EN_ACRONYMS[part] ?? (part ? part[0].toUpperCase() + part.slice(1) : ""))
+    .join(" ");
+}
+
+/** Localized label for a furniture catalog item or key. */
+export function furnitureLabel(keyOrItem: string | Pick<FurnitureCategory, "key" | "label">, language?: string): string {
+  const item = typeof keyOrItem === "string" ? furnitureCategory(keyOrItem) : keyOrItem;
+  if (isZhLanguage(language)) return item.label;
+  return englishFromKey(item.key);
+}
+
+/** Localized label for a light catalog item or key. */
+export function lightLabel(keyOrItem: string | Pick<LightCategory, "key" | "label">, language?: string): string {
+  const item = typeof keyOrItem === "string" ? lightCategory(keyOrItem) : keyOrItem;
+  if (!item) return typeof keyOrItem === "string" ? englishFromKey(keyOrItem) : "";
+  if (isZhLanguage(language)) return item.label;
+  return LIGHT_LABEL_EN[item.key] ?? englishFromKey(item.key);
+}
 
 /** 取灯具体条目；未登记的灯具类型返回 null（当作普通飘浮装饰物渲染）。 */
 export function lightCategory(key: string | null | undefined): LightCategory | null {

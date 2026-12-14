@@ -113,7 +113,8 @@ import {
   saveIsoViewConfig,
   type IsoViewPreset
 } from "../../../domain/floorplan/projection";
-import { fixtureFootprint, furnitureCategory } from "../../../domain/floorplan/catalog";
+import { fixtureFootprint, furnitureLabel } from "../../../domain/floorplan/catalog";
+import { isChineseLanguage, localizeLanguage, type TranslationKey } from "../../../shared/i18n/index";
 import { FloorplanGeometryLayer } from "../../../domain/floorplan/types";
 import type { HomeAssistant } from "../../../types";
 
@@ -399,6 +400,17 @@ export class LucoreFloorplanEditor extends LitElement {
     window.removeEventListener("blur", this.releaseSpace);
     window.removeEventListener("pointerdown", this.closeContextMenuOnOutside, true);
     window.removeEventListener("beforeunload", this.onBeforeUnload);
+    window.removeEventListener("pointermove", this.onLibraryDragMove);
+    window.removeEventListener("pointerup", this.onLibraryDragEnd);
+    window.removeEventListener("pointercancel", this.onLibraryDragEnd);
+    if (this.messageTimer !== null) {
+      window.clearTimeout(this.messageTimer);
+      this.messageTimer = null;
+    }
+    if (this.aiPersistTimer !== null) {
+      window.clearTimeout(this.aiPersistTimer);
+      this.aiPersistTimer = null;
+    }
     this.resizeObs?.disconnect();
     this.resizeObs = null;
     cancelAnimationFrame(this.viewAnim);
@@ -428,7 +440,7 @@ export class LucoreFloorplanEditor extends LitElement {
     if (this.doc.floors.length === 0 && saved) {
       this.doc = saved;
       this.activeFloorId = saved.floors[0]?.id ?? null;
-      this.say("已载入仪表盘上保存的户型，改完点「保存到仪表盘」即可生效。");
+      this.say(this.t("fp_editor.msg_loaded_saved"));
     }
     // HA 里已经配好楼层、而文档还是空的：直接按 HA 楼层建好，用户不用再一个个"+楼层"
     if (this.doc.floors.length === 0 && registry.floors.length > 0) {
@@ -471,7 +483,7 @@ export class LucoreFloorplanEditor extends LitElement {
         this.analyzeCfg = defaults;
         saveAnalyzeConfig(this.analyzeCfg);
       } else if (hasTaskEntity) {
-        this.analyzeCfg = { mode: "ai_task", taskName: "户型图识别" };
+        this.analyzeCfg = { mode: "ai_task", taskName: this.t("fp_editor.ai_task_default_name") };
         saveAnalyzeConfig(this.analyzeCfg);
       }
     } else if (savedCfg.mode === "ha_query_image") {
@@ -524,18 +536,18 @@ export class LucoreFloorplanEditor extends LitElement {
     this.traceNotice = "";
     this.requestUpdate();
     try {
-      const result = autotraceFloorplan(await rgbaImageFromDataUrl(image.dataUrl));
+      const result = autotraceFloorplan(await rgbaImageFromDataUrl(image.dataUrl), { language: this.language });
       if (!result.ok || result.regions.length === 0) {
         this.tracePreview = null;
         this.traceNotice =
-          result.reason ?? "没有从底图里认出封闭的房间：换一张墙线更清楚的图，或者直接照着图画。";
+          result.reason ?? this.t("fp_editor.msg_trace_none");
       } else {
         this.tracePreview = result.regions;
-        this.traceNotice = `在底图上找到 ${result.regions.length} 个封闭区域（虚线框）。确认后它们会变成当前楼层的房间，之后可以逐个改名、拖动顶点。`;
+        this.traceNotice = this.t("fp_editor.msg_trace_found", { count: result.regions.length });
       }
     } catch {
       this.tracePreview = null;
-      this.traceNotice = "读不出这张底图的像素：换一张 JPG 或 PNG 试试。";
+      this.traceNotice = this.t("fp_editor.msg_trace_unreadable");
     } finally {
       this.traceBusy = false;
       this.requestUpdate();
@@ -560,8 +572,8 @@ export class LucoreFloorplanEditor extends LitElement {
     this.traceNotice = "";
     this.say(
       added > 0
-        ? `已把 ${added} 个识别出的房间放到当前楼层：拖动顶点微调，点房间改名。`
-        : "没有可采用的结果。"
+        ? this.t("fp_editor.msg_trace_added", { count: added })
+        : this.t("fp_editor.msg_trace_empty")
     );
     this.fitToContent();
   }
@@ -585,7 +597,7 @@ export class LucoreFloorplanEditor extends LitElement {
       const model = status.default?.model ?? input.model.trim() ?? "";
       this.analyzeCfg = { mode: "ha_query_image", entryId, model };
       saveAnalyzeConfig(this.analyzeCfg);
-      this.say("识图服务已保存到 Home Assistant，现在可以直接用「AI 识别户型图」了。");
+      this.say(this.t("fp_editor.msg_ai_saved"));
     } catch (error) {
       // callWS 抛出来的是 { code, message } 这样的普通对象，不是 Error 实例
       const message = (error as { message?: unknown } | null)?.message;
@@ -629,7 +641,7 @@ export class LucoreFloorplanEditor extends LitElement {
   private undo(): void {
     const prev = this.undoStack.pop();
     if (!prev) {
-      this.say("没有可撤销的操作了。");
+      this.say(this.t("fp_editor.msg_no_undo"));
       return;
     }
     this.redoStack.push(this.doc);
@@ -688,7 +700,7 @@ export class LucoreFloorplanEditor extends LitElement {
   private redo(): void {
     const next = this.redoStack.pop();
     if (!next) {
-      this.say("没有可重做的操作了。");
+      this.say(this.t("fp_editor.msg_no_redo"));
       return;
     }
     this.undoStack.push(this.doc);
@@ -701,6 +713,14 @@ export class LucoreFloorplanEditor extends LitElement {
   }
 
   /** 侧栏提示：几秒后自动收起，避免一直占着底部。 */
+  private get language(): string | undefined {
+    return this.hass?.locale?.language ?? this.hass?.language;
+  }
+
+  private t(key: TranslationKey, values?: Record<string, string | number>): string {
+    return localizeLanguage(this.language, key, values);
+  }
+
   private say(message: string): void {
     this.message = message;
     if (this.messageTimer !== null) window.clearTimeout(this.messageTimer);
@@ -713,6 +733,7 @@ export class LucoreFloorplanEditor extends LitElement {
   }
 
   private messageTimer: number | null = null;
+  private aiPersistTimer: number | null = null;
 
   protected override updated(changed: PropertyValues): void {
     super.updated(changed);
@@ -910,7 +931,7 @@ export class LucoreFloorplanEditor extends LitElement {
     if (!ctx.moved && Math.hypot(offset[0], offset[1]) < 0.02) return;
     // Shift 复制：第一次真正移动时才生成副本，之后拖的是副本
     if (ctx.mode === "copy" && ctx.copyOf) {
-      const [next, copyId] = duplicateRoom(this.doc, this.floorId, ctx.copyOf, [0, 0]);
+      const [next, copyId] = duplicateRoom(this.doc, this.floorId, ctx.copyOf, [0, 0], this.language);
       if (!copyId) return;
       this.doc = next;
       ctx.targets = [{ kind: "room", id: copyId }];
@@ -983,7 +1004,7 @@ export class LucoreFloorplanEditor extends LitElement {
       this.selection = { kind: "room", floorId: this.floorId, id: ctx.targets[0].id };
       // 单项拖完就是普通单选，不留一项的"多选"（会让 Delete 走批量分支、Esc 多按一次）
       this.multiSelection = ctx.targets.length > 1 ? ctx.targets : [];
-      if (ctx.targets.length > 1) this.say(`已移动 ${ctx.targets.length} 项。`);
+      if (ctx.targets.length > 1) this.say(this.t("fp_editor.msg_moved_multi", { count: ctx.targets.length }));
     }
   }
 
@@ -1014,7 +1035,7 @@ export class LucoreFloorplanEditor extends LitElement {
     for (const win of floor.windows ?? []) if (win.id && inside(win.at[0], win.at[1])) picked.push({ kind: "window", id: win.id });
     for (const item of floor.furniture ?? []) if (item.id && inside(item.at[0], item.at[1])) picked.push({ kind: "furniture", id: item.id });
     this.commitMulti(picked);
-    if (picked.length > 1) this.say(`选中 ${picked.length} 项：拖动任意一项一起移动，Delete 全部删除，Esc 取消。`);
+    if (picked.length > 1) this.say(this.t("fp_editor.msg_selected_multi", { count: picked.length }));
   }
 
   /** 多选落地：写 multiSelection，主选中优先取房间（属性面板才有东西可显示）。 */
@@ -1214,15 +1235,15 @@ export class LucoreFloorplanEditor extends LitElement {
         // 菜单 / 侧栏面板已在 onKeyDown 开头关掉；确认态优先撤回：Esc 的语义是"退出当前这一步"，不是删掉一层楼。
         if (this.confirmingDeleteFloor) {
           this.confirmingDeleteFloor = false;
-          this.say("已取消删除楼层。");
+          this.say(this.t("fp_editor.msg_cancel_del_floor"));
         } else if (this.drawingPoints.length > 0 || this.calibrationPts) {
           this.drawingPoints = [];
           this.calibrationPts = null;
-          this.say("已取消。");
+          this.say(this.t("fp_editor.msg_cancelled"));
         } else if (this.tool !== "select") {
           // 画到一半的折线上面已经处理；走到这里的是「放门窗 / 放家具」这类放置工具：Esc 先退回选择工具
           this.pickTool("select");
-          this.say("已退出放置。");
+          this.say(this.t("fp_editor.msg_exit_place"));
         } else if (this.multiSelection.length > 0 || this.marquee) {
           this.multiSelection = [];
           this.marquee = null;
@@ -1319,17 +1340,17 @@ export class LucoreFloorplanEditor extends LitElement {
       const finalSize = shrunk === original ? size : await imageNaturalSize(shrunk);
       if (shrunk !== original) {
         this.say(
-          `原图 ${size.width}×${size.height} 已压缩到 ${finalSize.width}×${finalSize.height}（识别/上传更省流量）。`
+          this.t("fp_editor.msg_image_shrunk", { w1: size.width, h1: size.height, w2: finalSize.width, h2: finalSize.height })
         );
       }
       // 初始比例假设图宽 15 米（常见户型图打印宽度），由「校准」修正。
       this.image = { dataUrl: shrunk, widthPx: finalSize.width, heightPx: finalSize.height, ppm: finalSize.width / 15 };
       this.calibrationPts = null;
       if (shrunk === original) {
-        this.say("底图已加载。点「校准比例」，在图上先点已知线段一端、再点另一端，然后填真实米数。");
+        this.say(this.t("fp_editor.msg_image_loaded"));
       }
     } catch (_error) {
-      this.say("图片解析失败。");
+      this.say(this.t("fp_editor.msg_image_failed"));
     }
     input.value = "";
   }
@@ -1347,8 +1368,8 @@ export class LucoreFloorplanEditor extends LitElement {
       this.calibrationPts = [...this.calibrationPts, pt];
       this.say(
         this.calibrationPts.length === 1
-          ? "已记录第一端，再点另一端。"
-          : "已记录两端，请在下方输入线段真实长度后确认。"
+          ? this.t("fp_editor.msg_calib_pt1")
+          : this.t("fp_editor.msg_calib_pt2")
       );
       return;
     }
@@ -1417,14 +1438,14 @@ export class LucoreFloorplanEditor extends LitElement {
     const meters = Number(input?.value || 0);
     if (!this.image || !this.calibrationPts || this.calibrationPts.length < 2 || meters <= 0) {
       this.calibrationPts = null;
-      this.say("校准取消。");
+      this.say(this.t("fp_editor.msg_calib_cancelled"));
       return;
     }
     const [a, b] = this.calibrationPts;
     const pxPerMeter = Math.hypot(b[0] - a[0], b[1] - a[1]) / meters;
     this.image = { ...this.image, ppm: pxPerMeter > 0 ? pxPerMeter : this.image.ppm };
     this.calibrationPts = null;
-    this.say(`校准完成：1 米 ≈ ${pxPerMeter.toFixed(1)} px。`);
+    this.say(this.t("fp_editor.msg_calib_done", { px: pxPerMeter.toFixed(1) }));
   }
 
   // ---------- AI 识别 ----------
@@ -1433,13 +1454,13 @@ export class LucoreFloorplanEditor extends LitElement {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
-    const missing = missingAnalyzeFields(this.analyzeCfg);
+    const missing = missingAnalyzeFields(this.analyzeCfg, this.language);
     if (missing) {
-      this.say(`AI 识别未配置完整：${missing}（展开「AI 识别设置」填写）`);
+      this.say(this.t("fp_editor.msg_ai_incomplete", { missing }));
       input.value = "";
       return;
     }
-    this.busy = this.analyzeCfg.mode === "ha_query_image" || this.analyzeCfg.mode === "ai_task" ? "上传图片到 HA…" : "识别中…";
+    this.busy = this.analyzeCfg.mode === "ha_query_image" || this.analyzeCfg.mode === "ai_task" ? this.t("fp_editor.busy_uploading") : this.t("fp_editor.busy_analyzing");
     try {
       const draft = await analyzeFloorplanImage(this.hass as HomeAssistant, file, this.analyzeCfg);
       const [linked, report] = autoLinkRooms(draft, this.areas, (name) => this.matchAreaByName(name));
@@ -1450,28 +1471,47 @@ export class LucoreFloorplanEditor extends LitElement {
       this.selection = linked.floors[0]?.rooms[0] ? { kind: "room", floorId: linked.floors[0].id, id: linked.floors[0].rooms[0].id } : null;
       this.tool = "select";
       this.fitToContent();
-      const parts = [`识别出 ${linked.floors.reduce((n, floor) => n + floor.rooms.length, 0)} 个房间`];
-      if (report.areaMatches > 0) parts.push(`${report.areaMatches} 间已按名字对上 区域`);
-      if (report.outdoorMarks > 0) parts.push(`${report.outdoorMarks} 间标为户外`);
-      this.say(`${parts.join("，")}。右侧检查每间的名字与关联，拖角点修边界。`);
+      const sep = isChineseLanguage(this.language) ? "，" : ", ";
+      const parts = [this.t("fp_editor.msg_ai_rooms", { count: linked.floors.reduce((n, floor) => n + floor.rooms.length, 0) })];
+      if (report.areaMatches > 0) parts.push(this.t("fp_editor.msg_ai_matched_areas", { count: report.areaMatches }));
+      if (report.outdoorMarks > 0) parts.push(this.t("fp_editor.msg_ai_outdoor", { count: report.outdoorMarks }));
+      this.say(`${parts.join(sep)}${this.t("fp_editor.msg_ai_done_suffix")}`);
     } catch (error) {
       this.busy = "";
-      this.say(error instanceof Error ? error.message : "识别失败，请改用底图描摹。");
+      this.say(error instanceof Error ? error.message : this.t("fp_editor.msg_ai_failed"));
     }
     input.value = "";
   }
 
-  /** 更新识别配置的一个字段并落 localStorage。 */
+  /** 更新识别配置的一个字段并落 localStorage；HA 集成识图同时回写 lucore_floorplan.ai_configure 持久化。 */
   private patchAnalyze(patch: Record<string, string>): void {
     this.analyzeCfg = { ...this.analyzeCfg, ...patch } as AnalyzeConfig;
     saveAnalyzeConfig(this.analyzeCfg);
+    if (this.analyzeCfg.mode === "ha_query_image" && this.aiStatus?.available && this.hass) {
+      const entryId = this.analyzeCfg.entryId.trim();
+      const model = this.analyzeCfg.model.trim();
+      if (entryId && model) {
+        if (this.aiPersistTimer !== null) {
+          window.clearTimeout(this.aiPersistTimer);
+          this.aiPersistTimer = null;
+        }
+        const delay = "entryId" in patch ? 0 : 600;
+        const persist = () => {
+          this.aiPersistTimer = null;
+          if (!this.hass) return;
+          void configureHaAi(this.hass, { entryId, model }).catch(() => {});
+        };
+        if (delay === 0) persist();
+        else this.aiPersistTimer = window.setTimeout(persist, delay);
+      }
+    }
   }
 
   /** 切换通道时给一份干净的默认值，避免残留其他通道的字段。 */
   private switchAnalyzeMode(mode: string): void {
     const base: Record<string, Record<string, string>> = {
       ha_query_image: { ...defaultHaQueryImageConfig(this.aiStatus, this.defaultAiModel()) },
-      ai_task: { mode: "ai_task", taskName: "户型图识别" }
+      ai_task: { mode: "ai_task", taskName: this.t("fp_editor.ai_task_default_name") }
     };
     this.analyzeCfg = { ...(base[mode] ?? base.ha_query_image) } as AnalyzeConfig;
     saveAnalyzeConfig(this.analyzeCfg);
@@ -1487,21 +1527,21 @@ export class LucoreFloorplanEditor extends LitElement {
       const raw: unknown = JSON.parse(await file.text());
       const parsed = parseFloorplanDocument(raw);
       if (!parsed.doc) {
-        this.say(`导入失败：${parsed.warnings[0] || "不是有效的户型文档"}`);
+        this.say(this.t("fp_editor.msg_import_failed", { reason: parsed.warnings[0] || this.t("fp_editor.msg_invalid_doc") }));
         return;
       }
       const [linked, report] = autoLinkRooms(parsed.doc, this.areas, (name) => this.matchAreaByName(name));
       this.commit(linked);
       this.floorId;
       this.fitToContent();
-      const note = report.areaMatches > 0 ? `，${report.areaMatches} 间已按名字对上 区域` : "";
+      const note = report.areaMatches > 0 ? this.t("fp_editor.msg_import_matched", { count: report.areaMatches }) : "";
       this.say(
         parsed.warnings.length > 0
-          ? `已导入，${parsed.warnings.length} 条警告：${parsed.warnings[0]}`
-          : `已导入${note}。`
+          ? this.t("fp_editor.msg_import_warn", { count: parsed.warnings.length, first: parsed.warnings[0] })
+          : this.t("fp_editor.msg_import_ok", { note })
       );
     } catch (_error) {
-      this.say("导入失败：不是合法的 JSON 文件。");
+      this.say(this.t("fp_editor.msg_invalid_json"));
     }
     input.value = "";
   }
@@ -1510,26 +1550,49 @@ export class LucoreFloorplanEditor extends LitElement {
   private blockedReason(): string | null {
     const unassigned = findRoomsWithoutArea(this.doc);
     if (unassigned.length > 0 && !hasAnyAreaAssignment(this.doc)) {
-      return `还没有任何房间关联 区域。请先在「房间属性 → 关联区域」里选好（${unassigned
-        .map((room) => room.roomName)
-        .join("、")}），否则户型图上的灯光统计会全部显示 0。`;
+      const sep = isChineseLanguage(this.language) ? "、" : ", ";
+      return this.t("fp_editor.msg_blocked_no_area", { rooms: unassigned.map((room) => room.roomName).join(sep) });
     }
     return null;
+  }
+
+  /** 提取 HA callWS 抛出的普通对象 { code, message } 或标准 Error 文本。 */
+  private extractWsError(error: unknown): { code: string; message: string } {
+    if (error instanceof Error) return { code: "", message: error.message };
+    if (error && typeof error === "object") {
+      const record = error as { code?: unknown; message?: unknown };
+      const code = typeof record.code === "string" ? record.code : "";
+      const message = typeof record.message === "string" ? record.message : "";
+      if (message || code) return { code, message: message || code };
+      try {
+        return { code: "", message: JSON.stringify(error) };
+      } catch {
+        return { code: "", message: "" };
+      }
+    }
+    return { code: "", message: typeof error === "string" ? error : "" };
   }
 
   /** 保存到仪表盘：走 lucore_floorplan.save_floorplan 服务写 www/floorplan.json，不下载文件。 */
   private async saveToDashboard(): Promise<void> {
     const blocked = this.blockedReason();
     if (blocked) {
-      this.say(`保存已取消：${blocked}`);
+      this.say(this.t("fp_editor.msg_save_cancelled", { reason: blocked }));
       return;
     }
     if (!this.hass) return;
+    if (!this.hass.callWS) {
+      this.exportJson({ silent: true });
+      this.say(
+        this.t("fp_editor.msg_save_no_service")
+      );
+      return;
+    }
     // 连点会并发两次写入：第二次可能覆盖或报错，先挡住。
     if (this.busy) return;
-    this.busy = "保存中…";
+    this.busy = this.t("fp_editor.busy_saving");
     try {
-      const result = await this.hass.callWS?.<{ path?: string }>({
+      const result = await this.hass.callWS<{ path?: string; response?: { path?: string } }>({
         type: "call_service",
         domain: "lucore_floorplan",
         service: "save_floorplan",
@@ -1540,23 +1603,31 @@ export class LucoreFloorplanEditor extends LitElement {
       // 同一个 SPA 里 loader 的 30s 文档缓存是模块级共享的：不清掉，切回仪表盘还是旧户型
       resetFloorplanDocumentCache();
       this.setDirty(false);
-      this.say(`已保存到仪表盘${result?.path ? `（${result.path}）` : ""}。打开「易来家庭中枢 → 户型图」即可看到。`);
+      // HA 2026.10 带响应服务返回 { context, response: { path } }，旧版本或测试直返 { path }
+      const savedPath = result?.response?.path ?? result?.path;
+      const pathSuffix = savedPath ? (isChineseLanguage(this.language) ? `（${savedPath}）` : ` (${savedPath})`) : "";
+      this.say(this.t("fp_editor.msg_saved_ok", { path: pathSuffix }));
     } catch (error) {
       this.busy = "";
-      const detail = error instanceof Error ? error.message : String(error);
-      this.say(
-        /not found|unable to find|服务|service/i.test(detail)
-          ? "当前 Home Assistant 未启用一键保存服务，已自动导出 floorplan.json；请上传到 /config/www/floorplan.json（或通过「媒体 → 我的媒体」上传为 floorplan.json）即可生效。"
-          : `保存失败：${detail || "未知错误"}`
-      );
-      this.exportJson();
+      const { code, message } = this.extractWsError(error);
+      const isMissingService =
+        code === "service_not_found" ||
+        /service_not_found|unable to find service|service\s+\S+\s+not found|action\s+\S+\s+not found/i.test(message);
+      if (isMissingService) {
+        this.exportJson({ silent: true });
+        this.say(
+          this.t("fp_editor.msg_save_no_service")
+        );
+      } else {
+        this.say(this.t("fp_editor.msg_save_failed", { reason: message || this.t("fp_editor.unknown_error") }));
+      }
     }
   }
 
-  private exportJson(): void {
+  private exportJson(options?: { silent?: boolean }): void {
     const blocked = this.blockedReason();
     if (blocked) {
-      this.say(`导出已取消：${blocked}`);
+      if (!options?.silent) this.say(this.t("fp_editor.msg_export_cancelled", { reason: blocked }));
       return;
     }
     const unassigned = findRoomsWithoutArea(this.doc);
@@ -1567,12 +1638,12 @@ export class LucoreFloorplanEditor extends LitElement {
     link.download = "floorplan.json";
     link.click();
     URL.revokeObjectURL(url);
+    if (options?.silent) return;
+    const sep = isChineseLanguage(this.language) ? "、" : ", ";
     this.say(
       unassigned.length > 0
-        ? `已导出 floorplan.json，但 ${unassigned
-            .map((room) => room.roomName)
-            .join("、")} 没关联区域，这些房间的灯光统计会是 0。请上传到 HA 的 /local/ 目录（设置 → 文件管理）。`
-        : "已导出 floorplan.json。请上传到 HA 的 /local/ 目录（设置 → 文件管理）让平面卡生效。"
+        ? this.t("fp_editor.msg_exported_partial", { rooms: unassigned.map((room) => room.roomName).join(sep) })
+        : this.t("fp_editor.msg_exported_ok")
     );
   }
 
@@ -1736,7 +1807,7 @@ export class LucoreFloorplanEditor extends LitElement {
         areaNames: this.sortedAreasForRoom(room?.name ?? ""),
         currentArea: room?.area ?? null,
         hasCopy: Boolean(room)
-      });
+      }, this.language);
     } else if (hit?.kind === "door" || hit?.kind === "window") {
       const floor = this.floorDoc;
       const fixture =
@@ -1752,17 +1823,17 @@ export class LucoreFloorplanEditor extends LitElement {
         hasEntity: Boolean(fixture?.entity),
         doorState: (fixture as FloorplanDocDoor | undefined)?.state ?? "closed",
         openingKind
-      });
+      }, this.language);
     } else if (hit?.kind === "furniture") {
       const item = (this.floorDoc?.furniture ?? []).find((candidate) => candidate.id === hit.id);
-      sections = furnitureMenu({ hasEntity: Boolean(item?.entity), hasCustomSize: Boolean(item?.size) });
+      sections = furnitureMenu({ hasEntity: Boolean(item?.entity), hasCustomSize: Boolean(item?.size) }, this.language);
     } else {
       sections = canvasMenu({
         canUndo: this.canUndo,
         canRedo: this.canRedo,
         hasSelection: Boolean(this.selection) || this.multiSelection.length > 0,
         hasRooms: (this.floorDoc?.rooms ?? []).length > 0
-      });
+      }, this.language);
     }
     // 视口坐标 → 容器相对坐标。夹边按"容器"而不是窗口算：容器已经比窗口窄
     // （左侧还有 HA 侧栏），按窗口夹会把菜单放到容器外面去。
@@ -1834,16 +1905,16 @@ export class LucoreFloorplanEditor extends LitElement {
         for (const w of floor.windows ?? []) if (w.id) all.push({ kind: "window", id: w.id });
         for (const f of floor.furniture ?? []) if (f.id) all.push({ kind: "furniture", id: f.id });
         this.commitMulti(all);
-        this.say(`已选中本层 ${all.length} 项。`);
+        this.say(this.t("fp_editor.msg_selected_all", { count: all.length }));
         return;
       }
       case "duplicate-room": {
         if (selection?.kind !== "room") return;
-        const [next, copyId] = duplicateRoom(this.doc, floorId, selection.id, [0.6, 0.6]);
+        const [next, copyId] = duplicateRoom(this.doc, floorId, selection.id, [0.6, 0.6], this.language);
         if (!copyId) return;
         this.commit(next);
         this.selection = { kind: "room", floorId, id: copyId };
-        this.say("已复制一间，拖动调整位置。");
+        this.say(this.t("fp_editor.msg_duplicated_one"));
         return;
       }
       case "rename-room": {
@@ -1904,7 +1975,7 @@ export class LucoreFloorplanEditor extends LitElement {
           const picker = this.renderRoot.querySelector(".side .entity-picker, .side select[data-entity-picker]") as HTMLElement | null;
           picker?.scrollIntoView({ block: "center", behavior: "smooth" });
         });
-        this.say("在右侧「绑定设备」里选一个实体。");
+        this.say(this.t("fp_editor.msg_pick_entity_right"));
         return;
       }
       case "rotate-90":
@@ -1974,7 +2045,7 @@ export class LucoreFloorplanEditor extends LitElement {
     const state = this.renameDialog;
     if (!state) return nothing;
     const isRoom = state.kind === "room";
-    const label = isRoom ? "房间名称" : "家具名称（留空按类型默认）";
+    const label = isRoom ? this.t("fp_editor.rename_room_label") : this.t("fp_editor.rename_furn_label");
     return html`
       <dialog
         class="rename-dialog"
@@ -1991,11 +2062,11 @@ export class LucoreFloorplanEditor extends LitElement {
             this.submitRename(input?.value ?? "");
           }}
         >
-          <h3 class="rename-title">${isRoom ? "重命名房间" : "重命名家具"}</h3>
+          <h3 class="rename-title">${isRoom ? this.t("fp_editor.rename_room_title") : this.t("fp_editor.rename_furn_title")}</h3>
           <label>${label}<input type="text" maxlength="40" .value=${state.value} autocomplete="off" spellcheck="false" /></label>
           <div class="rename-actions">
-            <button type="button" @click=${() => this.closeRenameDialog()}>取消</button>
-            <button type="submit" class="primary">确定</button>
+            <button type="button" @click=${() => this.closeRenameDialog()}>${this.t("fp_editor.cancel")}</button>
+            <button type="submit" class="primary">${this.t("fp_editor.confirm")}</button>
           </div>
         </form>
       </dialog>
@@ -2015,7 +2086,7 @@ export class LucoreFloorplanEditor extends LitElement {
       patch.outdoor = true;
     }
     this.commit(assignRoom(this.doc, floorId, roomId, patch)[0]);
-    if (area) this.say(`已关联到 区域「${this.areas.find((candidate) => candidate.id === area)?.name}」。`);
+    if (area) this.say(this.t("fp_editor.msg_area_linked", { name: this.areas.find((candidate) => candidate.id === area)?.name ?? "" }));
   }
 
   // ---------- 放置预览 ----------
@@ -2058,14 +2129,14 @@ export class LucoreFloorplanEditor extends LitElement {
   private placeAt(at: FloorplanPoint): void {
     const floorId = this.floorId;
     if (!floorId) {
-      this.say("请先添加楼层。");
+      this.say(this.t("fp_editor.msg_add_floor_first"));
       return;
     }
     if (this.tool === "door" || this.tool === "window") {
       const layer = this.geometryLayer();
       const snap = layer ? snapPointToWall(at, layer.rooms, SNAP_PLACE_TOLERANCE_M) : null;
       if (!snap) {
-        this.say("门窗要放在墙上：把鼠标移到墙面附近（半米内）再松开。");
+        this.say(this.t("fp_editor.msg_opening_need_wall"));
         return;
       }
       const kind = this.tool;
@@ -2211,31 +2282,31 @@ export class LucoreFloorplanEditor extends LitElement {
     const room = this.floorDoc?.rooms.find((candidate) => candidate.id === roomId);
     const base = (room?.name ?? "").trim();
     if (!base) {
-      this.say("先给房间起个名字，再让 HA 建同名区域。");
+      this.say(this.t("fp_editor.msg_name_room_first"));
       return;
     }
     const callWS = this.hass?.callWS;
     if (!callWS) {
-      this.say("HA 还没就绪，稍后再试。");
+      this.say(this.t("fp_editor.msg_ha_not_ready"));
       return;
     }
     const taken = new Set(this.areas.map((area) => area.name.trim()));
     let name = base;
     for (let index = 2; taken.has(name) && index < 50; index += 1) name = `${base} ${index}`;
-    this.busy = "正在 HA 里创建区域…";
+    this.busy = this.t("fp_editor.busy_creating_area");
     try {
       const created = await callWS.call(this.hass, {
         type: "config/area_registry/create",
         name
       });
       const areaId = (created as { area_id?: string } | undefined)?.area_id ?? null;
-      if (!areaId) throw new Error("区域创建没有返回 id");
+      if (!areaId) throw new Error(this.t("fp_editor.err_area_no_id"));
       this.areas = [...this.areas, { id: areaId, name }];
       const floorId = this.floorId;
       if (floorId) this.commit(assignRoom(this.doc, floorId, roomId, { name, area: areaId })[0]);
-      this.say(`已在 HA 里创建区域「${name}」并关联。`);
+      this.say(this.t("fp_editor.msg_area_created", { name }));
     } catch (error) {
-      this.say(`创建区域失败：${error instanceof Error ? error.message : String(error)}`);
+      this.say(this.t("fp_editor.msg_area_create_failed", { reason: error instanceof Error ? error.message : String(error) }));
     } finally {
       this.busy = "";
     }
@@ -2245,12 +2316,12 @@ export class LucoreFloorplanEditor extends LitElement {
   private duplicateSelection(): void {
     const rooms = this.multiSelection.filter((item) => item.kind === "room").map((item) => item.id);
     if (rooms.length === 0) return;
-    const [next, created] = duplicateSelection(this.doc, this.floorId, rooms);
+    const [next, created] = duplicateSelection(this.doc, this.floorId, rooms, this.language);
     if (created.length === 0) return;
     this.commit(next);
     this.multiSelection = created.map((id) => ({ kind: "room" as const, id }));
     this.selection = { kind: "room", floorId: this.floorId, id: created[0] };
-    this.say(`已复制 ${created.length} 个房间，副本摆在原件右侧。`);
+    this.say(this.t("fp_editor.msg_duplicated_multi", { count: created.length }));
   }
 
   private deleteSelection(): void {
@@ -2293,6 +2364,7 @@ export class LucoreFloorplanEditor extends LitElement {
   private renderPreview3dModal(): TemplateResult {
     const layer = this.geometryLayer() ?? null;
     const state: Preview3dModalState = {
+      language: this.language,
       open: this.preview3d,
       layer,
       litRoomIds: this.litRoomIds(),
@@ -2344,7 +2416,7 @@ export class LucoreFloorplanEditor extends LitElement {
         this.selection = { kind: "furniture", floorId, id };
         this.multiSelection = [];
         this.pickTool("select");
-        this.say("已在 3D 里选中该家具，可在右侧改属性。");
+        this.say(this.t("fp_editor.msg_3d_selected"));
       }
     });
   }
@@ -2416,20 +2488,20 @@ export class LucoreFloorplanEditor extends LitElement {
   }
 
   private canvasHint(): string | null {
-    if (this.calibrationPts) return this.calibrationPts.length === 1 ? "校准：再点同一面墙的另一端" : "校准：在图上点一面已知长度的墙的两端";
-    if (this.spaceHeld || this.panning) return "拖动平移 · 松开后继续";
+    if (this.calibrationPts) return this.calibrationPts.length === 1 ? this.t("fp_editor.hud_calib_1") : this.t("fp_editor.hud_calib_0");
+    if (this.spaceHeld || this.panning) return this.t("fp_editor.hud_panning");
     switch (this.tool) {
       case "room":
-        if (this.drawingPoints.length === 0) return "沿着墙角点一圈 · 滚轮缩放，空格+拖动平移";
-        return this.drawingPoints.length >= 3 ? "点回起点或按 Enter 闭合 · Esc 取消" : "继续点下一个墙角 · 至少 3 个点";
+        if (this.drawingPoints.length === 0) return this.t("fp_editor.hud_room_start");
+        return this.drawingPoints.length >= 3 ? this.t("fp_editor.hud_room_close") : this.t("fp_editor.hud_room_more");
       case "door":
-        return "在哪面墙上开门，就点哪里";
+        return this.t("fp_editor.hud_door");
       case "window":
-        return "在哪面墙上开窗，就点哪里";
+        return this.t("fp_editor.hud_window");
       case "furniture":
-        return `点击放置「${furnitureCategory(this.furnitureType).label}」· 按住拖动平移画布 · Esc 退出放置`;
+        return this.t("fp_editor.hud_furniture", { name: furnitureLabel(this.furnitureType, this.language) });
       default:
-        return this.selection ? "拖动角点改形状 · Delete 删除 · Esc 取消选择" : "点房间改名关联 · 滚轮缩放 · 空格+拖动平移";
+        return this.selection ? this.t("fp_editor.hud_select_active") : this.t("fp_editor.hud_select_idle");
     }
   }
 
@@ -2439,6 +2511,7 @@ export class LucoreFloorplanEditor extends LitElement {
     const empty = !this.image && floorRooms.length === 0;
     return renderEditorCanvas(
       {
+        language: this.language,
         layer: this.geometryLayer(),
         image: this.image,
         imageOpacity: this.imageOpacity,
@@ -2490,7 +2563,7 @@ export class LucoreFloorplanEditor extends LitElement {
           const exists = base.some((item) => item.kind === "room" && item.id === roomId);
           if (this.lastClickShift && !exists) {
             this.commitMulti([...base, { kind: "room", id: roomId }]);
-            this.say("已加入多选：再 Shift+点继续加，拖任意一项一起移动。");
+            this.say(this.t("fp_editor.msg_multi_added"));
           } else if (this.lastClickShift && exists) {
             this.commitMulti(base.filter((item) => !(item.kind === "room" && item.id === roomId)));
           } else if (this.multiSelection.length <= 1) {
@@ -2568,7 +2641,7 @@ export class LucoreFloorplanEditor extends LitElement {
     const roomId = next.floors.find((floor) => floor.id === floorId)?.rooms.slice(-1)[0]?.id;
     if (roomId) this.selection = { kind: "room", floorId, id: roomId };
     this.pickTool("select");
-    this.say("已放好一间 3×3 米的房间：拖角点改大小，右侧改名并关联 区域。要更多房间按 R 画。");
+    this.say(this.t("fp_editor.msg_starter_placed"));
   }
 
   /**
@@ -2577,6 +2650,7 @@ export class LucoreFloorplanEditor extends LitElement {
    */
   private renderProgress(): TemplateResult {
     const progress = guideProgress({
+      language: this.language,
       doc: this.doc,
       activeFloorId: this.activeFloorId,
       floorRooms: this.floorDoc?.rooms ?? [],
@@ -2614,7 +2688,7 @@ export class LucoreFloorplanEditor extends LitElement {
       sheet: null
     });
     if (progress.done >= progress.total) return html`${nothing}`;
-    return html`<span class="topbar-progress" title=${`引导：${progress.label}`}>
+    return html`<span class="topbar-progress" title=${`${this.t("fp_editor.guide_prefix")}${progress.label}`}>
       <span class="topbar-progress-track"><span style=${`width:${Math.round((progress.done / progress.total) * 100)}%`}></span></span>
       <span class="topbar-progress-text">${progress.done}/${progress.total} ${progress.label}</span>
     </span>`;
@@ -2623,12 +2697,13 @@ export class LucoreFloorplanEditor extends LitElement {
   private renderToolbar(): TemplateResult {
     return renderToolbar(
       {
+        language: this.language,
         tool: this.tool,
         furnitureType: this.furnitureType,
         canUndo: this.canUndo,
         canRedo: this.canRedo,
         hasFurnitureSelection: this.selection?.kind === "furniture",
-        furnitureLabel: furnitureCategory(this.furnitureType).label,
+        furnitureLabel: furnitureLabel(this.furnitureType, this.language),
         preview3d: this.preview3d
       },
       {
@@ -2655,6 +2730,7 @@ export class LucoreFloorplanEditor extends LitElement {
   private renderLibrary(): TemplateResult {
     return renderLibrary(
       {
+        language: this.language,
         furnitureType: this.furnitureType,
         roomName: this.selectedRoomName(),
         category: this.libraryCategory,
@@ -2745,7 +2821,7 @@ export class LucoreFloorplanEditor extends LitElement {
       // 落件后压住虚框：指针正停在新物件上（原因同 onCanvasPointerUp 里的落件）
       this.pausePlacePreview(event);
     } else {
-      this.say("拖到户型图上再松手，才能放置。");
+      this.say(this.t("fp_editor.msg_drop_on_canvas"));
     }
   };
 
@@ -2772,12 +2848,12 @@ export class LucoreFloorplanEditor extends LitElement {
   private finishDrawing(): void {
     const floorId = this.floorId;
     if (!floorId) {
-      this.say("请先添加楼层。");
+      this.say(this.t("fp_editor.msg_add_floor_first"));
       return;
     }
     const [next, error] = closeRoom(this.doc, floorId, this.drawingPoints);
     if (error) {
-      this.say(error.code === "too_few_points" ? `至少 3 个点（当前 ${this.drawingPoints.length}）。` : "楼层不存在。");
+      this.say(error.code === "too_few_points" ? this.t("fp_editor.msg_too_few_points", { count: this.drawingPoints.length }) : this.t("fp_editor.msg_floor_missing"));
       return;
     }
     this.drawingPoints = [];
@@ -2792,7 +2868,7 @@ export class LucoreFloorplanEditor extends LitElement {
       input?.focus();
       input?.select();
     });
-    this.say("房间已闭合。给它起个名字，与 区域同名会自动关联。");
+    this.say(this.t("fp_editor.msg_room_closed"));
   }
 
   /**
@@ -2869,7 +2945,7 @@ export class LucoreFloorplanEditor extends LitElement {
       )
     };
     this.commit(next);
-    this.say(entityId ? `已绑定 ${entityId}，可在户型图上直接控制。` : "已解除绑定。");
+    this.say(entityId ? this.t("fp_editor.msg_entity_bound", { entityId }) : this.t("fp_editor.msg_entity_unbound"));
   }
 
   /**
@@ -2993,14 +3069,15 @@ export class LucoreFloorplanEditor extends LitElement {
       const unbound = (floor.furniture ?? []).filter((item) => !item.entity && item.id);
       const roomsWithoutArea = floor.rooms.filter((room) => !room.area || !this.areas.some((area) => area.id === room.area));
       const parts: string[] = [];
-      if (unbound.length === 0) parts.push("当前楼层的设备都已绑定。");
+      const sep = isChineseLanguage(this.language) ? "；" : "; ";
+      if (unbound.length === 0) parts.push(this.t("fp_editor.msg_match_all_bound"));
       else {
-        if (roomsWithoutArea.length > 0) parts.push(`${roomsWithoutArea.length} 个房间还没关联 区域（先给房间起个与区域同名的名字即可自动关联）`);
+        if (roomsWithoutArea.length > 0) parts.push(this.t("fp_editor.msg_match_unlinked_rooms", { count: roomsWithoutArea.length }));
         const withArea = entities.filter((entity) => entity.areaId).length;
-        if (withArea === 0) parts.push("HA 里还没有分配到区域的实体");
-        else parts.push(`${unbound.length} 台未绑定设备与候选实体对不上：同一房间有多盏同类灯时不自动猜，请选中设备后手动选`);
+        if (withArea === 0) parts.push(this.t("fp_editor.msg_match_no_area_entities"));
+        else parts.push(this.t("fp_editor.msg_match_ambiguous", { count: unbound.length }));
       }
-      this.say(`没有能自动匹配的设备。${parts.join("；")}。`);
+      this.say(this.t("fp_editor.msg_match_none", { details: parts.join(sep) }));
       return;
     }
     // 一次性写入所有建议，进一次撤销栈（用户不满意可以一键全部撤回）
@@ -3021,7 +3098,7 @@ export class LucoreFloorplanEditor extends LitElement {
       };
     }
     this.commit(doc);
-    this.say(`已自动匹配 ${suggestions.length} 台设备。不确定的请在选中设备后手动选择。`);
+    this.say(this.t("fp_editor.msg_match_done", { count: suggestions.length }));
   }
 
   private renderSide(): TemplateResult {
@@ -3029,6 +3106,7 @@ export class LucoreFloorplanEditor extends LitElement {
     const floor = this.floorDoc;
     return renderSidePanel(
       {
+        language: this.language,
         doc: this.doc,
         activeFloorId: this.activeFloorId,
         floorRooms: floor?.rooms ?? [],
@@ -3093,7 +3171,7 @@ export class LucoreFloorplanEditor extends LitElement {
         onBindEntity: (furnitureId, entityId) => this.bindEntity(furnitureId, entityId),
         onBindFixtureEntity: (kind, id, entityId) => {
           this.commit(bindFixtureEntity(this.doc, this.floorId, kind, id, entityId)[0]);
-          this.say(entityId ? `已绑定 ${entityId}，可在户型图上直接控制。` : "已解除绑定。");
+          this.say(entityId ? this.t("fp_editor.msg_entity_bound", { entityId }) : this.t("fp_editor.msg_entity_unbound"));
         },
         onEntityFilter: (key, patch) => this.patchEntityFilter(key, patch),
         onPickLightKind: (furnitureId, lightKind) => this.pickLightKind(furnitureId, lightKind),
@@ -3110,7 +3188,7 @@ export class LucoreFloorplanEditor extends LitElement {
         },
         onStartCalibration: () => {
           this.calibrationPts = [];
-          this.say("在图上点已知线段的两端。");
+          this.say(this.t("fp_editor.msg_calib_start"));
         },
         onConfirmCalibration: () => this.confirmCalibration(),
         onJsonChosen: (event) => void this.onJsonChosen(event),
@@ -3141,10 +3219,10 @@ export class LucoreFloorplanEditor extends LitElement {
           if (!this.activeFloorId) return;
           if (!this.confirmingDeleteFloor) {
             this.confirmingDeleteFloor = true;
-            this.say("再点一次「确认删除」才会删掉这一层；可以按取消或 Esc 撤回。");
+            this.say(this.t("fp_editor.msg_del_floor_confirm"));
             return;
           }
-          const floorName = this.doc.floors.find((floor) => floor.id === this.activeFloorId)?.name ?? "当前楼层";
+          const floorName = this.doc.floors.find((floor) => floor.id === this.activeFloorId)?.name ?? this.t("fp_editor.current_floor");
           const removedId = this.activeFloorId;
           this.confirmingDeleteFloor = false;
           this.selection = null;
@@ -3153,7 +3231,7 @@ export class LucoreFloorplanEditor extends LitElement {
           this.commit(next);
           // 删掉的正是当前层：必须把活动层挪到剩下的一层，否则 floorId 会指向不存在的层
           this.activeFloorId = next.floors[0]?.id ?? null;
-          this.say(`已删除「${floorName}」，Ctrl/Cmd+Z 可撤销。`);
+          this.say(this.t("fp_editor.msg_floor_deleted", { name: floorName }));
         },
         onDuplicateSelection: () => this.duplicateSelection(),
         onDeleteMultiSelection: () => this.deleteSelection(),
@@ -3171,8 +3249,8 @@ export class LucoreFloorplanEditor extends LitElement {
           const markedOutdoor = !current?.outdoor && /阳台|露台|天台|庭院|花园|院子|车库|门廊|檐廊|balcony|terrace|patio|garden|yard|garage|porch|deck/i.test(name.trim());
           if (markedOutdoor) patch.outdoor = true;
           this.commit(assignRoom(this.doc, floorId, roomId, patch)[0]);
-          if (matched && !alreadyBound) this.say(`已按名称关联到 区域「${this.areas.find((area) => area.id === matched)?.name}」。`);
-          if (markedOutdoor) this.say(`「${name.trim()}」已标记为户外区域，立体图里画成栏杆。`);
+          if (matched && !alreadyBound) this.say(this.t("fp_editor.msg_area_auto_linked", { name: this.areas.find((area) => area.id === matched)?.name ?? "" }));
+          if (markedOutdoor) this.say(this.t("fp_editor.msg_marked_outdoor", { name: name.trim() }));
         },
         onAssignArea: (roomId, area) => {
           this.commit(assignRoom(this.doc, floorId, roomId, { area })[0]);
@@ -3211,7 +3289,7 @@ export class LucoreFloorplanEditor extends LitElement {
         onApplyRoomStyleToAll: (roomId) => {
           const [next, changed] = applyRoomStyleToAll(this.doc, roomId);
           if (next !== this.doc) this.commit(next);
-          this.say(changed > 0 ? `已应用到另外 ${changed} 间房。` : "其它房间已经是一样的地板与墙面。");
+          this.say(changed > 0 ? this.t("fp_editor.msg_applied_rooms", { count: changed }) : this.t("fp_editor.msg_applied_same"));
         },
         onSetFurnitureStyle: (id, style) => {
           const [next] = updateFurnitureStyle(this.doc, floorId, id, style);
@@ -3233,7 +3311,7 @@ export class LucoreFloorplanEditor extends LitElement {
     return html`
       <div class="editor-shell" @contextmenu=${this.onShellContextMenu}>
         <div class="topbar">
-          <span class="title">户型编辑器${this.dirty ? html`<span class="dirty" title="有改动还没保存到仪表盘">● 未保存</span>` : nothing}</span>
+          <span class="title">${this.t("fp_editor.title")}${this.dirty ? html`<span class="dirty" title=${this.t("fp_editor.dirty_title")}>${this.t("fp_editor.dirty_badge")}</span>` : nothing}</span>
           ${this.renderProgress()} ${this.renderToolbar()}
         </div>
         <div class="workspace ${this.sideOpen ? "side-open" : ""} ${this.tool === "furniture" ? "with-library" : ""}">
@@ -3242,8 +3320,8 @@ export class LucoreFloorplanEditor extends LitElement {
           <button
             class="side-toggle"
             type="button"
-            title="属性与工具面板"
-            aria-label="属性与工具面板"
+            title=${this.t("fp_editor.side_toggle_title")}
+            aria-label=${this.t("fp_editor.side_toggle_title")}
             aria-expanded=${this.sideOpen}
             @click=${() => {
               this.sideOpen = !this.sideOpen;

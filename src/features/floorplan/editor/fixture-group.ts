@@ -17,7 +17,8 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 
-import { LIGHT_CATALOG, furnitureCategory, lightCategory } from "../../../domain/floorplan/catalog";
+import { LIGHT_CATALOG, furnitureCategory, lightCategory, lightLabel } from "../../../domain/floorplan/catalog";
+import { isChineseLanguage, localizeLanguage, type TranslationKey } from "../../../shared/i18n/index";
 import { DOMAIN_BY_KIND, kindGroupOf } from "../../../domain/floorplan/entity-kinds";
 import {
   FURNITURE_BASE_HEIGHT_MAX_M,
@@ -150,6 +151,72 @@ const DOMAIN_LABEL: Record<string, string> = {
   device_automation: "设备自动化"
 };
 
+const DOMAIN_LABEL_EN: Record<string, string> = {
+  light: "Light",
+  switch: "Switch",
+  fan: "Fan",
+  cover: "Cover",
+  media_player: "Media Player",
+  scene: "Scene",
+  script: "Script",
+  automation: "Automation",
+  binary_sensor: "Binary Sensor",
+  sensor: "Sensor",
+  input_boolean: "Input Boolean",
+  input_number: "Input Number",
+  input_select: "Input Select",
+  input_text: "Input Text",
+  input_datetime: "Input Datetime",
+  climate: "Climate",
+  water_heater: "Water Heater",
+  humidifier: "Humidifier",
+  dehumidifier: "Dehumidifier",
+  lock: "Lock",
+  camera: "Camera",
+  vacuum: "Vacuum",
+  alarm_control_panel: "Alarm Panel",
+  siren: "Siren",
+  lawn_mower: "Lawn Mower",
+  remote: "Remote",
+  valve: "Valve",
+  button: "Button",
+  weather: "Weather",
+  person: "Person",
+  device_tracker: "Device Tracker",
+  number: "Number",
+  select: "Select",
+  text: "Text",
+  date: "Date",
+  time: "Time",
+  datetime: "Date & Time",
+  calendar: "Calendar",
+  todo: "To-do",
+  update: "Update",
+  zone: "Zone",
+  sun: "Sun",
+  group: "Group",
+  event: "Event",
+  counter: "Counter",
+  timer: "Timer",
+  schedule: "Schedule",
+  notify: "Notify",
+  tts: "Text-to-Speech",
+  stt: "Speech-to-Text",
+  conversation: "Conversation",
+  ai_task: "AI Task",
+  image: "Image",
+  water: "Water",
+  gas: "Gas",
+  energy: "Energy",
+  assist_satellite: "Assist Satellite",
+  tag: "Tag",
+  device_automation: "Device Automation"
+};
+
+export function entityDomainLabel(domain: string, language?: string): string {
+  return (isChineseLanguage(language) ? DOMAIN_LABEL[domain] : DOMAIN_LABEL_EN[domain]) ?? domain;
+}
+
 /**
  * 从 hass.states 与 registry 里挑出可绑定实体，并带上区域/归属/占用信息。
  *
@@ -185,6 +252,7 @@ export function collectEntityOptions(
     const areaId = registryEntity?.area_id || device?.area_id || null;
     const yeelight =
       registryEntity?.platform === "yeelight_pro" ||
+      registryEntity?.platform === "lucore_gateway" ||
       /\b(yeelight|lucore)\b/i.test([device?.manufacturer, device?.model, device?.name].filter(Boolean).join(" "));
     options.push({
       entityId,
@@ -260,8 +328,9 @@ export function rankEntityOptions(
     const area = option.areaId ? options.areaNames?.get(option.areaId) ?? "" : "";
     // 域的中文名也算搜索目标：实体名常是英文（Demo Weather South），
     // 用户搜「天气」时不该因为 friendly_name 是英文就搜不到。
-    const domainLabel = DOMAIN_LABEL[option.domain] ?? option.domain;
-    return normalizeText(`${option.name} ${option.entityId} ${area} ${domainLabel}`).includes(query);
+    const domainZh = DOMAIN_LABEL[option.domain] ?? option.domain;
+    const domainEn = DOMAIN_LABEL_EN[option.domain] ?? option.domain;
+    return normalizeText(`${option.name} ${option.entityId} ${area} ${domainZh} ${domainEn}`).includes(query);
   });
   const scored = matched
     .map((option) => {
@@ -285,7 +354,10 @@ export function rankEntityOptions(
 }
 
 /** 域筛选下拉的选项：常见域按固定顺序在前，其余按数量降序。 */
-export function entityDomainOptions(entities: EntityOption[]): Array<{ domain: string; label: string; count: number }> {
+export function entityDomainOptions(
+  entities: EntityOption[],
+  language?: string
+): Array<{ domain: string; label: string; count: number }> {
   const counts = new Map<string, number>();
   for (const option of entities) counts.set(option.domain, (counts.get(option.domain) ?? 0) + 1);
   const rank = (domain: string): number => {
@@ -293,7 +365,7 @@ export function entityDomainOptions(entities: EntityOption[]): Array<{ domain: s
     return index === -1 ? COMMON_DOMAINS.length : index;
   };
   return [...counts.entries()]
-    .map(([domain, count]) => ({ domain, label: DOMAIN_LABEL[domain] ?? domain, count }))
+    .map(([domain, count]) => ({ domain, label: entityDomainLabel(domain, language), count }))
     .sort((a, b) => rank(a.domain) - rank(b.domain) || b.count - a.count || a.domain.localeCompare(b.domain));
 }
 
@@ -310,6 +382,7 @@ export type EntityPickerState = {
   entities: EntityOption[];
   filter: EntityFilter;
   areaNames: Map<string, string>;
+  language?: string;
 };
 
 export type EntityPickerHandlers = {
@@ -317,10 +390,16 @@ export type EntityPickerHandlers = {
   onFilter: (patch: Partial<EntityFilter>) => void;
 };
 
-function renderOption(option: EntityOption, areaNames: Map<string, string>, current: string | undefined): TemplateResult {
+function renderOption(
+  option: EntityOption,
+  areaNames: Map<string, string>,
+  current: string | undefined,
+  language?: string
+): TemplateResult {
   const prefix = option.areaId && areaNames.get(option.areaId) ? `${areaNames.get(option.areaId)} · ` : "";
+  const idText = isChineseLanguage(language) ? `（${option.entityId}）` : ` (${option.entityId})`;
   return html`<option value=${option.entityId} ?selected=${current === option.entityId}>
-    ${prefix}${option.name}${option.yeelight ? " ⚡" : ""}（${option.entityId}）
+    ${prefix}${option.name}${option.yeelight ? " ⚡" : ""}${idText}
   </option>`;
 }
 
@@ -331,24 +410,23 @@ function renderOption(option: EntityOption, areaNames: Map<string, string>, curr
  * 属性被编辑器的右键菜单「绑定设备」动作依赖（它按选择器滚到这里），不要改。
  */
 export function renderEntityPicker(state: EntityPickerState, handlers: EntityPickerHandlers): TemplateResult {
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => localizeLanguage(state.language, key, values);
   const { ranked, filter, current } = state;
-  const domains = entityDomainOptions(state.entities);
+  const domains = entityDomainOptions(state.entities, state.language);
   const chips = ranked.recommended.slice(0, CHIP_LIMIT);
   const others = ranked.others.slice(0, PICKER_LIMIT);
   const truncated = ranked.others.length - others.length;
   const currentOption = current ? state.entities.find((option) => option.entityId === current) : undefined;
-  // 下拉里**实际渲染出来**的选项里有没有当前绑定：三个来源都要看
-  // （推荐 optgroup 也会被 PICKER_LIMIT 截断，且"当前绑定"可能只存在于还没进
-  // 候选的实体里——被隐藏 / 被禁用 / 已从 hass.states 消失）。
   const rendered = new Set([...ranked.recommended.slice(0, PICKER_LIMIT), ...others].map((option) => option.entityId));
-  // 当前绑定不在渲染结果里时必须补一个占位项：否则下拉显示成"（不绑定）"，
-  // 用户会以为自己已经解绑了。实体已经不在候选里时只有 id，就显示 id。
   const currentHidden = Boolean(current) && !rendered.has(current ?? "");
+  const isZh = isChineseLanguage(state.language);
 
   return html`
     ${chips.length
       ? html`
-          <div class="recommend-label">本房间的设备${ranked.recommended.length > chips.length ? `（共 ${ranked.recommended.length} 个）` : ""}</div>
+          <div class="recommend-label">${ranked.recommended.length > chips.length
+            ? t("fp_editor.room_devices_count", { count: ranked.recommended.length })
+            : t("fp_editor.room_devices")}</div>
           <div class="chips">
             ${chips.map(
               (option) => html`
@@ -365,7 +443,7 @@ export function renderEntityPicker(state: EntityPickerState, handlers: EntityPic
       <input
         class="entity-search"
         type="search"
-        placeholder="搜索名称 / 实体 id / 区域"
+        placeholder=${t("fp_editor.search_entity_placeholder")}
         .value=${filter.query}
         @input=${(event: Event) => handlers.onFilter({ query: (event.target as HTMLInputElement).value })}
       />
@@ -374,9 +452,9 @@ export function renderEntityPicker(state: EntityPickerState, handlers: EntityPic
         .value=${filter.domain}
         @change=${(event: Event) => handlers.onFilter({ domain: (event.target as HTMLSelectElement).value })}
       >
-        <option value="">全部类型（${ranked.total}）</option>
+        <option value="">${t("fp_editor.all_domains", { count: ranked.total })}</option>
         ${domains.map(
-          (item) => html`<option value=${item.domain} ?selected=${filter.domain === item.domain}>${item.label}（${item.count}）</option>`
+          (item) => html`<option value=${item.domain} ?selected=${filter.domain === item.domain}>${item.label}${isZh ? `（${item.count}）` : ` (${item.count})`}</option>`
         )}
       </select>
     </div>
@@ -387,26 +465,26 @@ export function renderEntityPicker(state: EntityPickerState, handlers: EntityPic
       .value=${current ?? ""}
       @change=${(event: Event) => handlers.onBind((event.target as HTMLSelectElement).value)}
     >
-      <option value="">（不绑定）</option>
+      <option value="">${t("fp_editor.unbound_option")}</option>
       ${currentHidden
-        ? html`<option value=${current} selected>当前：${currentOption?.name ?? current}（不在筛选结果里）</option>`
+        ? html`<option value=${current} selected>${t("fp_editor.current_filtered_out", { name: currentOption?.name ?? current ?? "" })}</option>`
         : nothing}
       ${ranked.recommended.length
-        ? html`<optgroup label="本房间 / 易来">${ranked.recommended
+        ? html`<optgroup label=${t("fp_editor.group_recommended")}>${ranked.recommended
             .slice(0, PICKER_LIMIT)
-            .map((option) => renderOption(option, state.areaNames, current))}</optgroup>`
+            .map((option) => renderOption(option, state.areaNames, current, state.language))}</optgroup>`
         : nothing}
       ${others.length
-        ? html`<optgroup label="其它">${others.map((option) => renderOption(option, state.areaNames, current))}</optgroup>`
+        ? html`<optgroup label=${t("fp_editor.group_others")}>${others.map((option) => renderOption(option, state.areaNames, current, state.language))}</optgroup>`
         : nothing}
       ${truncated > 0
-        ? html`<option value="" disabled>… 还有 ${truncated} 个，用上面的搜索或类型筛选缩小范围</option>`
+        ? html`<option value="" disabled>${t("fp_editor.more_entities", { count: truncated })}</option>`
         : nothing}
     </select>
 
     ${ranked.matched === 0
       ? html`<p class="hint">
-          ${filter.query || filter.domain ? "没有匹配的实体，换个关键词或把类型改回「全部类型」。" : "HA 里还没有可绑定的实体。"}
+          ${filter.query || filter.domain ? t("fp_editor.no_matching_entities") : t("fp_editor.no_bindable_entities")}
         </p>`
       : nothing}
   `;
@@ -422,16 +500,18 @@ export function renderBoundCard(
   entityId: string,
   option: EntityOption | undefined,
   areaNames: Map<string, string>,
-  onUnbind: () => void
+  onUnbind: () => void,
+  language?: string
 ): TemplateResult {
+  const t = (key: TranslationKey) => localizeLanguage(language, key);
   const area = option?.areaId ? areaNames.get(option.areaId) : null;
   return html`
     <div class="bound-card">
       <div class="bound-name">${option?.name ?? entityId}</div>
       <div class="bound-meta">
-        ${area ?? "未分配区域"}${option?.yeelight ? " · 易来" : ""}${option ? ` · ${DOMAIN_LABEL[option.domain] ?? option.domain}` : ""}
+        ${area ?? t("fp_editor.unassigned_area")}${option?.yeelight ? t("fp_editor.yeelight_tag") : ""}${option ? ` · ${entityDomainLabel(option.domain, language)}` : ""}
       </div>
-      <button class="danger" @click=${() => onUnbind()}>解除绑定</button>
+      <button class="danger" @click=${() => onUnbind()}>${t("fp_editor.unbind")}</button>
     </div>
   `;
 }
@@ -447,6 +527,7 @@ export type FixtureGroupState = {
   labelScale: number;
   /** 这个物件的搜索/域筛选状态（按物件分别存） */
   filter: EntityFilter;
+  language?: string;
 };
 
 export type FixtureGroupHandlers = {
@@ -477,6 +558,7 @@ function defaultBaseHeight(furniture: FloorplanDocFurniture): number {
 }
 
 export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGroupHandlers): TemplateResult {
+  const t = (key: TranslationKey) => localizeLanguage(state.language, key);
   const { furniture } = state;
   const currentLight = lightCategory(furniture.light ?? (furniture.type.startsWith("light") ? furniture.type : null));
   const isLight = currentLight !== null || Boolean(furniture.light);
@@ -494,45 +576,43 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
   return html`
     <section class="group fixture-group">
       <div class="group-title">
-        设备
-        ${tip(isLight
-          ? "绑定的灯会在这里直接控制：开关、亮度、色温、颜色；情景也可以绑，点一下就触发。灯具类型决定 3D 里的外形与安装高度。"
-          : "绑定后可以在户型图上直接控制这台设备；不绑定则只作装饰。HA 里的任何实体都能绑——包括传感器、天气、摄像头。")}
+        ${t("fp_editor.device")}
+        ${tip(isLight ? t("fp_editor.device_tip_light") : t("fp_editor.device_tip_other"))}
       </div>
 
-      ${furniture.entity ? renderBoundCard(furniture.entity, current, state.areaNames, () => handlers.onBindEntity(furniture.id ?? "", "")) : nothing}
+      ${furniture.entity ? renderBoundCard(furniture.entity, current, state.areaNames, () => handlers.onBindEntity(furniture.id ?? "", ""), state.language) : nothing}
 
       ${renderEntityPicker(
-        { current: furniture.entity, ranked, entities: state.entities, filter: state.filter, areaNames: state.areaNames },
+        { current: furniture.entity, ranked, entities: state.entities, filter: state.filter, areaNames: state.areaNames, language: state.language },
         {
           onBind: (entityId) => handlers.onBindEntity(furniture.id ?? "", entityId),
           onFilter: handlers.onFilter
         }
       )}
 
-      <label class="field-label">灯具类型
+      <label class="field-label">${t("fp_editor.light_kind")}
         <select
           .value=${furniture.light ?? ""}
           @change=${(event: Event) => handlers.onPickLightKind(furniture.id ?? "", (event.target as HTMLSelectElement).value)}
         >
-          <option value="">（不是灯具）</option>
+          <option value="">${t("fp_editor.not_a_light")}</option>
           ${LIGHT_CATALOG.map(
-            (item) => html`<option value=${item.key} ?selected=${furniture.light === item.key}>${item.label}</option>`
+            (item) => html`<option value=${item.key} ?selected=${furniture.light === item.key}>${lightLabel(item, state.language)}</option>`
           )}
         </select>
       </label>
 
-      <label class="field-label">名称
+      <label class="field-label">${t("fp_editor.name")}
         <input
           class="furniture-name"
           .value=${furniture.name ?? ""}
-          placeholder="例如：主灯 / 沙发"
+          placeholder=${t("fp_editor.fixture_name_placeholder")}
           @change=${(event: Event) => handlers.onRename((event.target as HTMLInputElement).value)}
         />
       </label>
 
       <div class="slider-row">
-        <span class="slider-label">标注字号</span>
+        <span class="slider-label">${t("fp_editor.label_scale")}</span>
         <input
           type="range"
           min="0.5"
@@ -546,30 +626,32 @@ export function renderFixtureGroup(state: FixtureGroupState, handlers: FixtureGr
 
       <!-- 高度：离地高度决定立体图里物件底边（悬挂件是顶边）离地多高；自身高度决定它多高。
            两个都"默认"时按品类目录画（沙发 0.75m 高、开关 1.3m 高…）。 -->
-      <div class="group-subtitle">高度</div>
+      <div class="group-subtitle">${t("fp_editor.height_section")}</div>
       ${heightField({
-        caption: "离地高度",
+        caption: t("fp_editor.base_height"),
         value: furniture.baseHeightM,
         fallback: defaultBaseHeight(furniture),
         min: FURNITURE_BASE_HEIGHT_MIN_M,
         max: FURNITURE_BASE_HEIGHT_MAX_M,
         apply: (next) => handlers.onSetHeight({ baseHeightM: next }),
-        tip: "物件底边离地多高（顶部悬挂的卷帘 / 百叶按顶边算）。立体图按它抬升；平面图不表达。"
+        tip: t("fp_editor.base_height_tip"),
+        language: state.language
       })}
       ${heightField({
-        caption: "自身高度",
+        caption: t("fp_editor.item_height"),
         value: furniture.heightM,
         fallback: defaultFurnitureHeight(furniture.type),
         min: FURNITURE_HEIGHT_MIN_M,
         max: FURNITURE_HEIGHT_MAX_M,
         apply: (next) => handlers.onSetHeight({ heightM: next }),
-        tip: "物件自己多高。立体图按它拉伸；贴墙件、悬挂件会被剖切墙高（1.6m）裁掉露出来的那一截。"
+        tip: t("fp_editor.item_height_tip"),
+        language: state.language
       })}
 
       <div class="actions-row">
-        <button class="subtle grow" @click=${() => handlers.onResetSize()}>恢复默认尺寸${furniture.size ? "" : "（已是默认）"}</button>
+        <button class="subtle grow" @click=${() => handlers.onResetSize()}>${furniture.size ? t("fp_editor.reset_size") : t("fp_editor.reset_size_already")}</button>
         <button class="danger" @click=${() => handlers.onDelete()}>
-          <ha-icon icon="mdi:trash-can-outline"></ha-icon>删除
+          <ha-icon icon="mdi:trash-can-outline"></ha-icon>${t("fp_editor.ctx_delete")}
         </button>
       </div>
     </section>

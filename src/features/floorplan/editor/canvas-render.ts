@@ -51,6 +51,7 @@ import {
   unitsFromPxPerMeter,
   wallBand
 } from "../components/plan-2d-common";
+import { localizeLanguage, type TranslationKey } from "../../../shared/i18n/index";
 import type { CanvasView } from "./view";
 
 export type EditorImage = { dataUrl: string; widthPx: number; heightPx: number; ppm: number } | null;
@@ -85,6 +86,8 @@ export type CanvasHandlers = {
 export type LabelScales = { room: number; furniture: number; fixture: number };
 
 export type CanvasState = {
+  /** UI 语言，缺省中文 */
+  language?: string;
   layer: FloorplanGeometryLayer | null;
   image: EditorImage;
   imageOpacity: number;
@@ -224,6 +227,7 @@ function renderRoomBody(
   handlers: CanvasHandlers,
   multiIds: ReadonlySet<string>
 ): TemplateResult {
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => localizeLanguage(state.language, key, values);
   const selected = room.roomId === state.selectedRoomId;
   const multi = multiIds.has(room.roomId);
   const lit = state.litRooms.has(room.roomId);
@@ -282,7 +286,7 @@ function renderRoomLabel(
   if (!room.name && state.labelMode === "name") return nothing;
   const nameSize = roomLabelSizeM(room, scale);
   const metaSize = Math.round(nameSize * 0.52 * 1000) / 1000;
-  const name = room.name ?? "未命名";
+  const name = room.name ?? localizeLanguage(state.language, "fp_editor.unnamed");
   // 标签整体上移，把房间中心让给吸顶灯与用户摆的家具。
   //
   // 吸顶灯永远在房间几何中心附近，标签压在上面就互相打架；
@@ -296,9 +300,9 @@ function renderRoomLabel(
   const metaY = r7(nameY + nameSize * 0.62 + metaSize * 0.5);
   const area = roomArea(room);
   const meta = room.outdoor
-    ? `户外 · ${formatArea(area)}`
+    ? localizeLanguage(state.language, "fp_editor.outdoor_area", { area: formatArea(area) })
     : state.litRooms.has(room.roomId)
-      ? `${formatArea(area)} · 亮着`
+      ? localizeLanguage(state.language, "fp_editor.area_lit", { area: formatArea(area) })
       : formatArea(area);
   return svg`<g class="room-label-group" pointer-events="none">
     <text class="room-label" x=${cx} y=${nameY} style=${`font-size:${nameSize}px`}>${name}</text>
@@ -749,6 +753,7 @@ function renderCalibration(points: FloorplanPoint[]): TemplateResult {
  * 状态与事件都由调用方传入，这里只管把几何画出来。
  */
 export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers): TemplateResult {
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => localizeLanguage(state.language, key, values);
   const { layer, image, imageOpacity, drawingPoints, calibrationPts } = state;
   const box = viewBoxFromImage(image);
   const viewBox = state.view
@@ -826,25 +831,25 @@ export function renderEditorCanvas(state: CanvasState, handlers: CanvasHandlers)
       </svg>
       ${state.empty
         ? html`<div class="canvas-empty">
-            <h2>从一张户型图开始</h2>
-            <p>上传图片让 AI 认出房间，或先放一间默认房间再改</p>
+            <h2>${t("fp_editor.empty_heading")}</h2>
+            <p>${t("fp_editor.empty_desc")}</p>
             <div class="actions">
               ${state.analyzeReady
-                ? html`<button class="primary" @click=${() => handlers.onEmptyPick("analyze")}>AI 识别户型图</button>`
+                ? html`<button class="primary" @click=${() => handlers.onEmptyPick("analyze")}>${t("fp_editor.empty_ai_btn")}</button>`
                 : nothing}
-              <button @click=${() => handlers.onEmptyPick("upload")}>上传底图</button>
-              <button title="先放一间 3×3 米的房间，再拖角点改大小；更多房间按 R 画" @click=${() => handlers.onEmptyPick("draw")}>
-                放一间 3×3 米房间
+              <button @click=${() => handlers.onEmptyPick("upload")}>${t("fp_editor.empty_upload_btn")}</button>
+              <button title=${t("fp_editor.empty_starter_title")} @click=${() => handlers.onEmptyPick("draw")}>
+                ${t("fp_editor.empty_starter_btn")}
               </button>
             </div>
-            <span class="foot">随时 Ctrl+Z 撤销，画坏了不怕</span>
+            <span class="foot">${t("fp_editor.empty_foot")}</span>
           </div>`
         : nothing}
       <div class="zoom-pill">
-        <button title="缩小（-）" @click=${() => handlers.onZoom(1 / 1.5)}>−</button>
-        <button class="zoom-value" title="点击回到适配视图（0）" @click=${() => handlers.onFitView()}>${state.zoomPercent}%</button>
-        <button title="放大（+）" @click=${() => handlers.onZoom(1.5)}>+</button>
-        <button title="适配视图（0）" @click=${() => handlers.onFitView()}>适配</button>
+        <button title=${t("fp_editor.zoom_out_title")} @click=${() => handlers.onZoom(1 / 1.5)}>−</button>
+        <button class="zoom-value" title=${t("fp_editor.zoom_fit_click_title")} @click=${() => handlers.onFitView()}>${state.zoomPercent}%</button>
+        <button title=${t("fp_editor.zoom_in_title")} @click=${() => handlers.onZoom(1.5)}>+</button>
+        <button title=${t("fp_editor.zoom_fit_title")} @click=${() => handlers.onFitView()}>${t("fp_editor.zoom_fit")}</button>
       </div>
       ${state.hint ? html`<div class="canvas-hint">${state.hint}</div>` : nothing}
     </div>

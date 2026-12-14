@@ -10,7 +10,7 @@ import { resetFloorplanDocumentCache } from "../src/domain/floorplan/loader";
 import { LucoreFloorplanEditor } from "../src/features/floorplan/editor/panel";
 import {
   ANALYZE_CONFIG_STORAGE_KEY,
-  AI_PROVIDER_PRESETS,
+  aiProviderPresets,
   configureHaAi,
   defaultHaQueryImageConfig,
   fetchHaAiStatus,
@@ -122,13 +122,17 @@ describe("识图通道默认配置", () => {
   });
 
   it("常用服务商都带接口地址与示例模型，自定义那一项留空", () => {
-    const ids = AI_PROVIDER_PRESETS.map((preset) => preset.id);
+    const presets = aiProviderPresets("zh-Hans");
+    const ids = presets.map((preset) => preset.id);
     expect(ids).toEqual(["zhipu", "dashscope", "openai", "custom"]);
-    for (const preset of AI_PROVIDER_PRESETS.slice(0, 3)) {
+    for (const preset of presets.slice(0, 3)) {
       expect(preset.baseUrl).toMatch(/^https:\/\//);
       expect(preset.models.length).toBeGreaterThan(0);
     }
-    expect(AI_PROVIDER_PRESETS[3]).toMatchObject({ baseUrl: "", models: [] });
+    expect(presets[3]).toMatchObject({ baseUrl: "", models: [] });
+    // 服务商预设的名称与提示都已接入双语词条（D-P1-3）
+    expect(presets[0].label).toBe("智谱 GLM（open.bigmodel.cn）");
+    expect(aiProviderPresets("en")[0].label).toBe("Zhipu GLM (open.bigmodel.cn)");
   });
 });
 
@@ -181,7 +185,7 @@ describe("编辑器面板里的识图通道", () => {
     expect(form).not.toBeNull();
     const provider = form!.querySelector("[data-ai-provider]") as HTMLSelectElement;
     expect(Array.from(provider.options).map((option) => option.value)).toEqual(["zhipu", "dashscope", "openai", "custom"]);
-    expect((form!.querySelector("[data-ai-base-url]") as HTMLInputElement).value).toBe(AI_PROVIDER_PRESETS[0].baseUrl);
+    expect((form!.querySelector("[data-ai-base-url]") as HTMLInputElement).value).toBe(aiProviderPresets()[0].baseUrl);
     provider.value = "openai";
     provider.dispatchEvent(new Event("change"));
     expect((form!.querySelector("[data-ai-base-url]") as HTMLInputElement).value).toBe("https://api.openai.com/v1");

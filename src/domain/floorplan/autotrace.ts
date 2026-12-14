@@ -44,6 +44,8 @@ export interface AutotraceOptions {
   minRoomAreaRatio?: number;
   /** 多边形简化容差（像素）。缺省 1.5 */
   simplifyTolerancePx?: number;
+  /** 可选语言标识（如 "en" / "zh-Hans"），决定失败原因语言，缺省中文 */
+  language?: string;
 }
 
 export interface AutotraceResult {
@@ -1286,6 +1288,7 @@ function orderCandidates(entries: EvalEntry[]): EvalEntry[] {
 }
 
 export function autotraceFloorplan(image: RgbaImage, options: AutotraceOptions = {}): AutotraceResult {
+  const isZh = !options.language || /^zh(?:$|[-_])/i.test(options.language);
   const width = Math.floor(Number(image && image.width) || 0);
   const height = Math.floor(Number(image && image.height) || 0);
   const total = Math.max(0, width * height);
@@ -1296,7 +1299,9 @@ export function autotraceFloorplan(image: RgbaImage, options: AutotraceOptions =
       inkRatio: 0,
       wallMask: new Uint8Array(total),
       ok: false,
-      reason: width <= 0 || height <= 0 ? "图片尺寸无效，无法识别" : "像素数据长度与尺寸不符，无法识别"
+      reason: width <= 0 || height <= 0
+        ? (isZh ? "图片尺寸无效，无法识别" : "Invalid image dimensions.")
+        : (isZh ? "像素数据长度与尺寸不符，无法识别" : "Pixel buffer length does not match image dimensions.")
     };
   }
   const minRoomAreaRatio = clamp(Number(options.minRoomAreaRatio ?? 0.02), 0, 1);
@@ -1336,10 +1341,17 @@ export function autotraceFloorplan(image: RgbaImage, options: AutotraceOptions =
     reason
   });
   if (tried.every((t) => inkRatioAt(hist, t) > MAX_INK_RATIO)) {
-    return blank(`墨占至少 ${(inkRatioAt(hist, tried[tried.length - 1]) * 100).toFixed(0)}%，超过 45%：画面过深（照片或大片深色填充），不像户型线稿`);
+    const pct = (inkRatioAt(hist, tried[tried.length - 1]) * 100).toFixed(0);
+    return blank(isZh
+      ? `墨占至少 ${pct}%，超过 45%：画面过深（照片或大片深色填充），不像户型线稿`
+      : `Ink covers at least ${pct}% (>45%): image is too dark (photo or solid fill) to be a floorplan line drawing.`);
   }
   if (tried.every((t) => inkRatioAt(hist, t) < MIN_INK_RATIO)) {
-    return blank(`墨只占 ${(inkRatioAt(hist, tried[0]) * 100).toFixed(2)}%，低于 ${(MIN_INK_RATIO * 100).toFixed(1)}%：几乎是空白图，不像户型线稿`);
+    const pct = (inkRatioAt(hist, tried[0]) * 100).toFixed(2);
+    const minPct = (MIN_INK_RATIO * 100).toFixed(1);
+    return blank(isZh
+      ? `墨只占 ${pct}%，低于 ${minPct}%：几乎是空白图，不像户型线稿`
+      : `Ink covers only ${pct}% (<${minPct}%): image is nearly blank, not a floorplan line drawing.`);
   }
   let order = pairs;
   if (pairs.length > 1) {
@@ -1387,13 +1399,22 @@ export function autotraceFloorplan(image: RgbaImage, options: AutotraceOptions =
   let reason: string | undefined;
   if (inkRatio < MIN_INK_RATIO) {
     regions.length = 0;
-    reason = `墨只占 ${(inkRatio * 100).toFixed(2)}%，低于 ${(MIN_INK_RATIO * 100).toFixed(1)}%：几乎是空白图，不像户型线稿`;
+    const pct = (inkRatio * 100).toFixed(2);
+    const minPct = (MIN_INK_RATIO * 100).toFixed(1);
+    reason = isZh
+      ? `墨只占 ${pct}%，低于 ${minPct}%：几乎是空白图，不像户型线稿`
+      : `Ink covers only ${pct}% (<${minPct}%): image is nearly blank, not a floorplan line drawing.`;
   } else if (inkRatio > MAX_INK_RATIO) {
     regions.length = 0;
-    reason = `墨占 ${(inkRatio * 100).toFixed(0)}%，超过 45%：画面过深（照片或大片深色填充），不像线稿`;
+    const pct = (inkRatio * 100).toFixed(0);
+    reason = isZh
+      ? `墨占 ${pct}%，超过 45%：画面过深（照片或大片深色填充），不像线稿`
+      : `Ink covers ${pct}% (>45%): image is too dark (photo or solid fill) to be a line drawing.`;
   } else if (regions.length < 2) {
     regions.length = 0;
-    reason = `只围出 ${output.candidates.length} 个封闭区域（阈值 ${chosen.threshold}）：门洞太大或墙线太浅，无法确认房间`;
+    reason = isZh
+      ? `只围出 ${output.candidates.length} 个封闭区域（阈值 ${chosen.threshold}）：门洞太大或墙线太浅，无法确认房间`
+      : `Only ${output.candidates.length} closed region(s) found (threshold ${chosen.threshold}): doorways are too wide or wall lines too faint to confirm rooms.`;
   }
   return {
     regions,

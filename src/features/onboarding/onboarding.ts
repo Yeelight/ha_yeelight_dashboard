@@ -57,12 +57,35 @@ type LovelaceCardElement = HTMLElement & {
   getCardSize(): number;
 };
 
+const DONE_STORAGE_KEY = "lucore-onboarding-done-v1";
+
+function readLocalOnboardingDone(): boolean {
+  try {
+    return window.localStorage.getItem(DONE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeLocalOnboardingDone(done: boolean): void {
+  try {
+    if (done) window.localStorage.setItem(DONE_STORAGE_KEY, "1");
+    else window.localStorage.removeItem(DONE_STORAGE_KEY);
+  } catch {
+    // 隐私模式下忽略 localStorage 失败，本次会话仍靠组件内存态隐藏。
+  }
+}
+
 /**
- * 向导是否仍在进行中。只看一个信号：`input_boolean.yl_setup_done` 是否为 on。
+ * 向导是否仍在进行中。
+ * - Lucore 环境存在 `input_boolean.yl_setup_done` 时优先以实体状态为准；
+ * - 标准 HA 无该实体时以浏览器 localStorage 完成态兜底，避免向导永久无法关闭。
  * 实体数、区域数都不是信号——网关同步进来几十个实体不代表用户做过向导。
  */
 export function onboardingPending(hass: HomeAssistant | undefined): boolean {
-  return hass?.states?.[ONBOARDING_DONE_ENTITY]?.state !== "on";
+  const helper = hass?.states?.[ONBOARDING_DONE_ENTITY];
+  if (helper !== undefined) return helper.state !== "on";
+  return !readLocalOnboardingDone();
 }
 
 export type ConfigEntrySnapshot = { domain: string; state: string };
@@ -80,8 +103,11 @@ export async function loadConfigEntries(hass?: HomeAssistant): Promise<ConfigEnt
   entriesHass = hass;
   entriesAt = now;
   try {
-    const entries = await hass.callWS<{ domain: string; state: string }[]>({ type: "config/config_entries/get" });
-    entriesCache = (entries || []).map((entry) => ({ domain: String(entry?.domain ?? ""), state: String(entry?.state ?? "") }));
+    const entries = await hass.callWS<Array<{ domain?: string; state?: string }>>({ type: "config_entries/get" });
+    entriesCache = (Array.isArray(entries) ? entries : []).map((entry) => ({
+      domain: String(entry?.domain ?? ""),
+      state: String(entry?.state ?? "")
+    }));
   } catch {
     entriesCache = [];
   }
@@ -137,6 +163,8 @@ export class YeelightDashboardOnboardingCard extends LitElement implements Lovel
   private signature = "";
   /** 折叠态记在本地：用户收起来之后不该每次进页面都再展开一遍。 */
   private collapsed = readCollapsed();
+  /** 无 yl_setup_done 实体时点完成后的当次会话关闭态（localStorage 不可用时也生效）。 */
+  private dismissed = false;
 
   setConfig(): void {
     // 向导卡没有可配置项；步骤完成态实时推导，不烘焙进 config。
@@ -193,7 +221,7 @@ export class YeelightDashboardOnboardingCard extends LitElement implements Lovel
 
   protected override render(): TemplateResult {
     const hass = this.hass;
-    if (!hass) return html`${nothing}`;
+    if (!hass || this.dismissed || !onboardingPending(hass)) return html`${nothing}`;
     const index = this.index ?? buildRegistryIndex(hass, { areas: [], devices: [], entities: [], floors: [], labels: [] });
     const doneCount = STEPS.filter((step) => step.done(hass, index, this.entries)).length;
     const allDone = doneCount >= TOTAL_STEPS;
@@ -244,7 +272,11 @@ export class YeelightDashboardOnboardingCard extends LitElement implements Lovel
               ${STEPS.map((step, position) => this.renderStep(step, position, index))}
             </ol>
             <div class="footer">
-              <button type="button" ?disabled=${!allDone} @click=${this.finishSetup}>
+              <button
+                type="button"
+                ?disabled=${hass.states?.[ONBOARDING_DONE_ENTITY] !== undefined && !allDone}
+                @click=${this.finishSetup}
+              >
                 ${localize(hass, "onboarding.step.done.action")}
               </button>
             </div>
@@ -304,8 +336,15 @@ export class YeelightDashboardOnboardingCard extends LitElement implements Lovel
 
   private async finishSetup(): Promise<void> {
     const hass = this.hass;
-    if (!hass?.callService) return;
-    await hass.callService("input_boolean", "turn_on", { entity_id: ONBOARDING_DONE_ENTITY });
+    if (!hass) return;
+    if (hass.states?.[ONBOARDING_DONE_ENTITY] !== undefined) {
+      if (!hass.callService) return;
+      await hass.callService("input_boolean", "turn_on", { entity_id: ONBOARDING_DONE_ENTITY });
+      return;
+    }
+    writeLocalOnboardingDone(true);
+    this.dismissed = true;
+    this.requestUpdate();
   }
 }
 

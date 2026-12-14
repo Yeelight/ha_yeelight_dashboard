@@ -5,6 +5,7 @@
 // 放在独立模块里，是因为侧栏（side-render）与家具面板（fixture-group）都要用，而两者互相 import 会成环。
 
 import { html, nothing, type TemplateResult } from "lit";
+import { localizeLanguage } from "../../../shared/i18n/index";
 
 export type HeightFieldOptions = {
   /** 字段名（"门高" / "离地高度"…） */
@@ -19,6 +20,8 @@ export type HeightFieldOptions = {
   apply: (next: number | null) => void;
   /** 悬停说明，可省 */
   tip?: string;
+  /** 可选语言代码，缺省中文 */
+  language?: string;
 };
 
 const STEP_M = 0.05;
@@ -55,10 +58,10 @@ export function heightField(options: HeightFieldOptions): TemplateResult {
         .value=${shown.toFixed(2)}
         @change=${onChange}
       />
-      <span class="unit">米</span>
-      <label class="height-follow" title=${`勾选 = 按类型默认（${fallback.toFixed(2)} 米）画；改数值会自动取消勾选`}>
+      <span class="unit">${localizeLanguage(options.language, "fp_editor.unit_m")}</span>
+      <label class="height-follow" title=${localizeLanguage(options.language, "fp_editor.height_follow_title", { fallback: fallback.toFixed(2) })}>
         <input type="checkbox" ?checked=${!overridden} @change=${onToggle} />
-        默认
+        ${localizeLanguage(options.language, "fp_editor.default")}
       </label>
     </div>
   `;

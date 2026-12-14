@@ -163,6 +163,12 @@ export const dashboardCardBaseStyles = css`
   /* 内层块：实色内层面、无边框、10px 圆角（胶囊类各自改成 999px）。 */
   .metric,
   .device-feature,
+  .comfort-feature,
+  .comfort-reading,
+  .ops-feature,
+  .ops-reading,
+  .ops-insights span,
+  .ops-insight-link,
   .environment-zones button,
   .environment-zone,
   .health-hero,

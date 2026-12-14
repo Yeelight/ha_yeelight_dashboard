@@ -562,7 +562,8 @@ function weatherFacts(hass: HomeAssistant | undefined, now: WeatherNow): Weather
     facts.push({ icon: "mdi:water-percent", label: localize(hass, widgetKey("humidity")), value: `${Math.round(now.humidity)}%` });
   }
   if (isNum(now.windSpeed)) {
-    facts.push({ icon: "mdi:weather-windy", label: localize(hass, widgetKey("wind")), value: formatValue(now.windSpeed) });
+    const windUnit = now.windSpeedUnit || "km/h";
+    facts.push({ icon: "mdi:weather-windy", label: localize(hass, widgetKey("wind")), value: `${formatValue(now.windSpeed)} ${windUnit}` });
   }
   if (isNum(now.pressure)) {
     facts.push({

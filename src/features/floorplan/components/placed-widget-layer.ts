@@ -1144,7 +1144,8 @@ export class FloorplanWidgetLayer extends LitElement {
     cameraStamp: { attribute: false },
     cameraStatus: { attribute: false },
     edit: { type: Boolean },
-    viewMode: { attribute: false }
+    viewMode: { attribute: false },
+    roomNames: { attribute: false }
   };
 
   hass?: HomeAssistant;
@@ -1157,6 +1158,8 @@ export class FloorplanWidgetLayer extends LitElement {
   /** 自上次存盘以来改过：编辑面板才给出「取消」（没改过就不必让人多想一步）。 */
   dirty = false;
   viewMode: "2d" | "3d" = "2d";
+  /** 区域 id → 户型图房间名（由宿主传入）；灯光挂件优先显示户型图里的房名。 */
+  roomNames: Record<string, string> = {};
   /** 户型米制坐标 → 挂件层内像素；转出画面或不在当前楼层时返回 null（宿主提供）。 */
   projectPlan: ((floorId: string, x: number, y: number) => Point | null) | null = null;
   /** 挂件层内坐标 → 户型米制坐标（「钉在户型上」的反算）；宿主不提供时钉不住。 */
@@ -1190,6 +1193,10 @@ export class FloorplanWidgetLayer extends LitElement {
     if (this.resetTimer) clearTimeout(this.resetTimer);
     if (this.nudgeTimer) clearTimeout(this.nudgeTimer);
     if (this.moveTimer) clearTimeout(this.moveTimer);
+    this.stopWatchPress?.();
+    this.stopWatchPress = null;
+    for (const timer of this.mountTimers) window.clearTimeout(timer);
+    this.mountTimers.clear();
     super.disconnectedCallback();
   }
 
@@ -1258,6 +1265,8 @@ export class FloorplanWidgetLayer extends LitElement {
   private nudgeTimer: ReturnType<typeof setTimeout> | null = null;
   /** 方向键挪挂件的回写定时器（连按时合并成一次）。 */
   private moveTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopWatchPress: (() => void) | null = null;
+  private readonly mountTimers = new Set<number>();
   /** 这一次摆位时当作障碍的面板（宿主的看板抽屉、本层的编辑面板）：方向键挪挂件时同样绕开。 */
   private obstacles: Box[] = [];
   /** 已挂载的 HA 卡片元素（card 类型挂件用），hass 更新时要跟着喂。 */
@@ -1712,7 +1721,7 @@ export class FloorplanWidgetLayer extends LitElement {
     return [...byArea.entries()]
       .map(([areaId, lights]) => ({
         areaId,
-        name: areas.find((area) => area.area_id === areaId)?.name ?? areaId,
+        name: this.roomNames?.[areaId] || areas.find((area) => area.area_id === areaId)?.name || areaId,
         lights,
         on: lights.filter((entityId) => states[entityId]?.state === "on").length
       }))
@@ -2376,17 +2385,20 @@ export class FloorplanWidgetLayer extends LitElement {
    */
   /** 平时按住挂件挪动超过阈值：提示「要挪位置先进编辑挂件」。只在 window 上看这一次按压，松手即撤。 */
   private watchPress(event: PointerEvent): void {
+    this.stopWatchPress?.();
     const { clientX: x, clientY: y } = event;
     const stop = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", stop);
       window.removeEventListener("pointercancel", stop);
+      if (this.stopWatchPress === stop) this.stopWatchPress = null;
     };
     const onMove = (moved: PointerEvent) => {
       if (Math.hypot(moved.clientX - x, moved.clientY - y) < NUDGE_SLOP_PX) return;
       stop();
       this.showNudge();
     };
+    this.stopWatchPress = stop;
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerup", stop);
     window.addEventListener("pointercancel", stop);
@@ -2514,10 +2526,13 @@ export class FloorplanWidgetLayer extends LitElement {
       container.dataset.state = "ok";
       // custom 卡的脚本可能还在按需加载：给一段时间，还升不了级就当失败
       timer = window.setTimeout(() => {
+        this.mountTimers.delete(timer);
+        if (!container.isConnected) return;
         if (!card.shadowRoot && !card.childElementCount && !customElements.get(card.localName)) {
           container.dataset.state = "error";
         }
       }, CARD_MOUNT_TIMEOUT_MS);
+      this.mountTimers.add(timer);
     } catch (error) {
       if (container.isConnected) {
         container.dataset.mounting = "";
@@ -2525,7 +2540,6 @@ export class FloorplanWidgetLayer extends LitElement {
         container.dataset.message = error instanceof Error ? error.message : String(error);
       }
     }
-    void timer;
   }
 }
 

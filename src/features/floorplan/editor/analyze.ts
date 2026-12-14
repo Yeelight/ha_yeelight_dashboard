@@ -19,6 +19,7 @@
 import type { HomeAssistant } from "../../../types";
 import { FloorplanDocument } from "../../../domain/floorplan/types";
 import { parseFloorplanDocument } from "../../../domain/floorplan/parse";
+import { localizeLanguage } from "../../../shared/i18n/index";
 import { shrinkImageFile } from "./image-import";
 
 export type AnalyzeProgress = (stage: "upload" | "analyze" | "done") => void;
@@ -83,40 +84,42 @@ export type HaAiStatus = {
 };
 
 /** 在面板里配置识图服务要填的东西；Key 只发给 HA，由 HA 的配置条目保存。 */
-export type HaAiSetupInput = { baseUrl: string; apiKey: string; model: string };
+export type HaAiSetupInput = { baseUrl?: string; apiKey?: string; model: string; entryId?: string; name?: string };
 
 /** 常用服务商预设：接口地址预填，模型只是示例，以服务商当前在售的为准。 */
 export type AiProviderPreset = { id: string; label: string; baseUrl: string; models: string[]; hint: string };
-export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
-  {
-    id: "zhipu",
-    label: "智谱 GLM（open.bigmodel.cn）",
-    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-    models: ["glm-4.6v", "glm-4.6v-flash"],
-    hint: "在智谱开放平台（bigmodel.cn）的「API Keys」里创建 Key；GLM-4.6V 系列都能看图，Flash 版免费。"
-  },
-  {
-    id: "dashscope",
-    label: "阿里云百炼（DashScope）",
-    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    models: ["qwen3-vl-plus", "qwen-vl-max"],
-    hint: "在阿里云百炼控制台的「API-KEY 管理」里创建 Key；模型填视觉理解（VL）系列。"
-  },
-  {
-    id: "openai",
-    label: "OpenAI",
-    baseUrl: "https://api.openai.com/v1",
-    models: ["gpt-4.1-mini", "gpt-4o-mini"],
-    hint: "在 platform.openai.com 的「API keys」里创建 Key；这台 Home Assistant 要能直连 OpenAI。"
-  },
-  {
-    id: "custom",
-    label: "自定义（其它 OpenAI 兼容服务）",
-    baseUrl: "",
-    models: [],
-    hint: "填服务商给出的 OpenAI 兼容接口地址（一般以 /v1 结尾）和支持看图的模型名。"
-  }
-];
+export function aiProviderPresets(language?: string): readonly AiProviderPreset[] {
+  return [
+    {
+      id: "zhipu",
+      label: localizeLanguage(language, "fp_editor.preset_zhipu_label"),
+      baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+      models: ["glm-4.6v", "glm-4.6v-flash"],
+      hint: localizeLanguage(language, "fp_editor.preset_zhipu_hint")
+    },
+    {
+      id: "dashscope",
+      label: localizeLanguage(language, "fp_editor.preset_dashscope_label"),
+      baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      models: ["qwen3-vl-plus", "qwen-vl-max"],
+      hint: localizeLanguage(language, "fp_editor.preset_dashscope_hint")
+    },
+    {
+      id: "openai",
+      label: "OpenAI",
+      baseUrl: "https://api.openai.com/v1",
+      models: ["gpt-4.1-mini", "gpt-4o-mini"],
+      hint: localizeLanguage(language, "fp_editor.preset_openai_hint")
+    },
+    {
+      id: "custom",
+      label: localizeLanguage(language, "fp_editor.preset_custom_label"),
+      baseUrl: "",
+      models: [],
+      hint: localizeLanguage(language, "fp_editor.preset_custom_hint")
+    }
+  ];
+}
 
 /** Anthropic messages API 的固定版本头。 */
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -124,33 +127,33 @@ const ANTHROPIC_VERSION = "2023-06-01";
 const MAX_TOKENS = 8192;
 
 export class FloorplanAnalyzeUnavailableError extends Error {
-  constructor(reason: string) {
-    super(`户型图识别服务未配置：${reason}`);
+  constructor(reason: string, language?: string) {
+    super(localizeLanguage(language, "fp_editor.err_analyze_unconfigured", { reason }));
     this.name = "FloorplanAnalyzeUnavailableError";
   }
 }
 
 export class FloorplanAnalyzeInvalidError extends Error {
-  constructor(reason: string) {
-    super(`识别结果不是有效的户型文档：${reason}`);
+  constructor(reason: string, language?: string) {
+    super(localizeLanguage(language, "fp_editor.err_analyze_invalid", { reason }));
     this.name = "FloorplanAnalyzeInvalidError";
   }
 }
 
 /** 归一化 base_url：去尾斜杠，空值抛配置错误。 */
-function normalizeBaseUrl(baseUrl: string): string {
+function normalizeBaseUrl(baseUrl: string, language?: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, "");
   if (!trimmed) {
-    throw new FloorplanAnalyzeUnavailableError("API 地址为空");
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(language, "fp_editor.err_api_url_empty"), language);
   }
   return trimmed;
 }
 
 /** dataURL → {mediaType, base64}；不认识的格式抛配置错误。 */
-function dataUrlParts(dataUrl: string): { mediaType: string; base64: string } {
+function dataUrlParts(dataUrl: string, language?: string): { mediaType: string; base64: string } {
   const match = /^data:([^;,]+);base64,(.+)$/.exec(dataUrl);
   if (!match) {
-    throw new FloorplanAnalyzeUnavailableError("图片不是 base64 dataURL");
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(language, "fp_editor.err_not_data_url"), language);
   }
   return { mediaType: match[1], base64: match[2] };
 }
@@ -222,17 +225,13 @@ function tryParse(text: string): unknown {
   }
 }
 
-function postJson(url: string, headers: Record<string, string>, body: unknown): Promise<unknown> {
+function postJson(url: string, headers: Record<string, string>, body: unknown, language?: string): Promise<unknown> {
   return fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body)
   }).catch(() => {
-    // fetch 抛 TypeError("Failed to fetch") 时几乎都是网关不允许浏览器跨域（CORS）：
-    // OpenAI 官方 API 允许，但自建网关/中转站默认不带 Access-Control-Allow-Origin。
-    throw new FloorplanAnalyzeUnavailableError(
-      "浏览器直调模型失败（通常是网关不允许跨域 CORS）：请改用「HA 集成识图」通道，识别走你在 HA 里配置的模型，无需在本页填 Key"
-    );
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(language, "fp_editor.err_cors_direct"), language);
   }).then(async (response) => {
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok) {
@@ -240,7 +239,10 @@ function postJson(url: string, headers: Record<string, string>, body: unknown): 
         payload && typeof payload === "object" && "error" in payload
           ? JSON.stringify((payload as Record<string, unknown>).error)
           : `HTTP ${response.status}`;
-      throw new FloorplanAnalyzeUnavailableError(`模型服务返回错误：${detail}`);
+      throw new FloorplanAnalyzeUnavailableError(
+        localizeLanguage(language, "fp_editor.err_model_http", { detail }),
+        language
+      );
     }
     return payload;
   });
@@ -249,9 +251,10 @@ function postJson(url: string, headers: Record<string, string>, body: unknown): 
 /** OpenAI 兼容通道：POST {baseUrl}/chat/completions，返回首条文本。 */
 export async function analyzeViaOpenAi(
   config: OpenAiCompatibleConfig,
-  imageDataUrl: string
+  imageDataUrl: string,
+  language?: string
 ): Promise<string> {
-  const base = normalizeBaseUrl(config.baseUrl);
+  const base = normalizeBaseUrl(config.baseUrl, language);
   const payload = (await postJson(
     `${base}/chat/completions`,
     { Authorization: `Bearer ${config.apiKey}` },
@@ -267,28 +270,29 @@ export async function analyzeViaOpenAi(
           ]
         }
       ]
-    }
+    },
+    language
   )) as { choices?: Array<{ message?: { content?: unknown } }> } | null;
   const content = payload?.choices?.[0]?.message?.content;
   if (typeof content === "string") {
     return content;
   }
-  // 兼容把 content 拆成分段数组的网关
   if (Array.isArray(content)) {
     return content
       .map((part) => (part && typeof part === "object" && "text" in part ? String(part.text) : ""))
       .join("");
   }
-  throw new FloorplanAnalyzeUnavailableError("响应缺少 choices[0].message.content");
+  throw new FloorplanAnalyzeUnavailableError(localizeLanguage(language, "fp_editor.err_missing_choices"), language);
 }
 
 /** Anthropic 兼容通道：POST {baseUrl}/v1/messages，base64 图片。 */
 export async function analyzeViaAnthropic(
   config: AnthropicCompatibleConfig,
-  imageDataUrl: string
+  imageDataUrl: string,
+  language?: string
 ): Promise<string> {
-  const base = normalizeBaseUrl(config.baseUrl);
-  const { mediaType, base64 } = dataUrlParts(imageDataUrl);
+  const base = normalizeBaseUrl(config.baseUrl, language);
+  const { mediaType, base64 } = dataUrlParts(imageDataUrl, language);
   const payload = (await postJson(
     `${base}/v1/messages`,
     {
@@ -309,14 +313,15 @@ export async function analyzeViaAnthropic(
           ]
         }
       ]
-    }
+    },
+    language
   )) as { content?: Array<{ type?: string; text?: string }> } | null;
   const text = (payload?.content ?? [])
     .filter((part) => part?.type === "text" && typeof part.text === "string")
     .map((part) => part.text as string)
     .join("");
   if (!text) {
-    throw new FloorplanAnalyzeUnavailableError("响应缺少 content[].text");
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(language, "fp_editor.err_missing_content"), language);
   }
   return text;
 }
@@ -327,15 +332,21 @@ export async function analyzeViaAnthropic(
  * supports_response（query_image 又是 SupportsResponse.ONLY 注册），必须显式
  * return_response: true 才拿得到服务返回值。
  */
+function hassLanguage(hass: HomeAssistant | undefined, explicit?: string): string | undefined {
+  return explicit ?? hass?.locale?.language ?? hass?.language;
+}
+
 async function haCallWithResponse(
   hass: HomeAssistant,
   domain: string,
   service: string,
-  serviceData: Record<string, unknown>
+  serviceData: Record<string, unknown>,
+  language?: string
 ): Promise<unknown> {
+  const lang = hassLanguage(hass, language);
   const callWS = hass.callWS;
   if (!callWS) {
-    throw new FloorplanAnalyzeUnavailableError("当前前端不支持 WebSocket 服务调用");
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(lang, "fp_editor.err_no_ws"), lang);
   }
   let response: unknown;
   try {
@@ -349,7 +360,12 @@ async function haCallWithResponse(
     response = message?.response ?? null;
   } catch (error) {
     throw new FloorplanAnalyzeUnavailableError(
-      `${domain}.${service} 调用失败：${error instanceof Error ? error.message : String(error)}`
+      localizeLanguage(lang, "fp_editor.err_service_failed", {
+        domain,
+        service,
+        detail: error instanceof Error ? error.message : String(error)
+      }),
+      lang
     );
   }
   return response;
@@ -359,31 +375,30 @@ async function haCallWithResponse(
 export async function analyzeViaAiTask(
   hass: HomeAssistant,
   config: AiTaskConfig,
-  mediaContentId: string
+  mediaContentId: string,
+  language?: string
 ): Promise<string> {
+  const lang = hassLanguage(hass, language);
   const entityId = config.entityId?.trim();
-  // structure 不是 JSON Schema：是 {字段: {selector: {...}}}，顶层每个键就是输出对象的一个字段。
-  // 只声明一个 text 字段，模型把整份户型 JSON 塞进去，再由 extractJsonPayload 剥出来。
   const serviceData: Record<string, unknown> = {
-    task_name: config.taskName.trim() || "户型图识别",
+    task_name: config.taskName.trim() || localizeLanguage(lang, "fp_editor.ai_task_default_name"),
     instructions: buildFloorplanPrompt(),
     structure: { text: { selector: { text: { multiline: true } } } },
     attachments: [{ media_content_id: mediaContentId }]
   };
   if (entityId) serviceData.entity_id = entityId;
-  const response = (await haCallWithResponse(hass, "ai_task", "generate_data", serviceData)) as {
+  const response = (await haCallWithResponse(hass, "ai_task", "generate_data", serviceData, lang)) as {
     text?: unknown;
     data?: unknown;
   } | null;
   if (response && typeof response.text === "string" && response.text) {
     return response.text;
   }
-  // 带 structure 时 ai_task 返回 {data: {text: "..."}}；text 是直接结果。
   if (response && response.data && typeof response.data === "object") {
     const inner = (response.data as Record<string, unknown>).text;
     if (typeof inner === "string" && inner) return inner;
   }
-  throw new FloorplanAnalyzeUnavailableError("ai_task 未返回文本（检查 AI 任务集成与媒体路径）");
+  throw new FloorplanAnalyzeUnavailableError(localizeLanguage(lang, "fp_editor.err_ai_task_empty"), lang);
 }
 
 /**
@@ -395,43 +410,47 @@ export async function analyzeViaAiTask(
 export async function analyzeViaQueryImage(
   hass: HomeAssistant,
   config: HaQueryImageConfig,
-  imagePaths: string[]
+  imagePaths: string[],
+  language?: string
 ): Promise<string> {
+  const lang = hassLanguage(hass, language);
   if (!config.entryId.trim() || !config.model.trim()) {
-    throw new FloorplanAnalyzeUnavailableError("请选择 HA 集成条目并填写模型名");
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(lang, "fp_editor.err_select_entry_model"), lang);
   }
   if (imagePaths.length === 0) {
-    throw new FloorplanAnalyzeUnavailableError("缺少图片路径");
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(lang, "fp_editor.err_missing_image_path"), lang);
   }
   let lastError: FloorplanAnalyzeUnavailableError | null = null;
   for (const imagePath of imagePaths) {
     try {
-      return await queryImageOnce(hass, config, imagePath);
+      return await queryImageOnce(hass, config, imagePath, lang);
     } catch (error) {
       lastError = error instanceof FloorplanAnalyzeUnavailableError
         ? error
-        : new FloorplanAnalyzeUnavailableError(String(error));
+        : new FloorplanAnalyzeUnavailableError(String(error), lang);
       const retriable = /does not exist|no access to path|is not an image/i.test(lastError.message);
       if (!retriable) {
         throw lastError;
       }
     }
   }
-  throw lastError ?? new FloorplanAnalyzeUnavailableError("query_image 未返回文本");
+  throw lastError ?? new FloorplanAnalyzeUnavailableError(localizeLanguage(lang, "fp_editor.err_query_image_empty"), lang);
 }
 
 async function queryImageOnce(
   hass: HomeAssistant,
   config: HaQueryImageConfig,
-  imagePath: string
+  imagePath: string,
+  language?: string
 ): Promise<string> {
+  const lang = hassLanguage(hass, language);
   const response = (await haCallWithResponse(hass, "extended_openai_conversation", "query_image", {
     config_entry: config.entryId,
     model: config.model,
     prompt: buildFloorplanPrompt(),
     images: [{ url: imagePath }],
     max_tokens: MAX_TOKENS
-  })) as { choices?: Array<{ message?: { content?: unknown } }> } | null;
+  }, lang)) as { choices?: Array<{ message?: { content?: unknown } }> } | null;
   const content = response?.choices?.[0]?.message?.content;
   const text =
     typeof content === "string"
@@ -442,7 +461,7 @@ async function queryImageOnce(
             .join("")
         : "";
   if (!text) {
-    throw new FloorplanAnalyzeUnavailableError("query_image 未返回文本");
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(lang, "fp_editor.err_query_image_empty"), lang);
   }
   return text;
 }
@@ -457,11 +476,26 @@ async function queryImageOnce(
 export async function uploadFloorplanMedia(
   hass: HomeAssistant,
   file: File,
-  filename: string
+  filename: string,
+  language?: string
 ): Promise<{ mediaContentId: string; localPaths: string[] }> {
-  const accessToken = (hass.auth as { accessToken?: string } | undefined)?.accessToken;
+  const lang = hassLanguage(hass, language);
+  const auth = hass.auth as {
+    accessToken?: string;
+    data?: { access_token?: string };
+    expired?: boolean;
+    refreshAccessToken?: () => Promise<void>;
+  } | undefined;
+  if (auth?.expired && typeof auth.refreshAccessToken === "function") {
+    try {
+      await auth.refreshAccessToken();
+    } catch {
+      // 刷新失败时继续尝试现有 token，让下方明确报出认证错误
+    }
+  }
+  const accessToken = auth?.accessToken || auth?.data?.access_token;
   if (!accessToken) {
-    throw new FloorplanAnalyzeUnavailableError("当前前端不支持上传媒体");
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(lang, "fp_editor.err_no_media_upload"), lang);
   }
   const form = new FormData();
   form.append("media_content_id", "media-source://media_source/local");
@@ -477,15 +511,18 @@ export async function uploadFloorplanMedia(
       body: form
     });
   } catch {
-    throw new FloorplanAnalyzeUnavailableError("上传到 HA 媒体库失败（网络或权限）");
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(lang, "fp_editor.err_media_upload_net"), lang);
   }
   const payload = (await response.json().catch(() => null)) as { media_content_id?: unknown } | null;
   if (!response.ok) {
-    throw new FloorplanAnalyzeUnavailableError(`上传到 HA 媒体库失败：HTTP ${response.status}`);
+    throw new FloorplanAnalyzeUnavailableError(
+      localizeLanguage(lang, "fp_editor.err_media_upload_http", { status: response.status }),
+      lang
+    );
   }
   const mediaContentId = payload?.media_content_id;
   if (typeof mediaContentId !== "string" || !mediaContentId) {
-    throw new FloorplanAnalyzeUnavailableError("上传响应缺少 media_content_id");
+    throw new FloorplanAnalyzeUnavailableError(localizeLanguage(lang, "fp_editor.err_missing_media_id"), lang);
   }
   return { mediaContentId, localPaths: [`/media/${filename}`, `/config/media/${filename}`] };
 }
@@ -499,11 +536,11 @@ async function cleanupMedia(hass: HomeAssistant, mediaContentId: string): Promis
   }
 }
 
-function fileToDataUrl(file: File): Promise<string> {
+function fileToDataUrl(file: File, language?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new FloorplanAnalyzeUnavailableError("图片读取失败"));
+    reader.onerror = () => reject(new FloorplanAnalyzeUnavailableError(localizeLanguage(language, "fp_editor.err_image_read"), language));
     reader.readAsDataURL(file);
   });
 }
@@ -512,35 +549,36 @@ function fileToDataUrl(file: File): Promise<string> {
 export async function analyzeFloorplanImage(
   hass: HomeAssistant,
   file: File,
-  config: AnalyzeConfig
+  config: AnalyzeConfig,
+  language?: string
 ): Promise<FloorplanDocument> {
-  // 先把过大的图压到 2048px：手机原图直连模型会撞请求体上限，走媒体库也白占板端空间
+  const lang = hassLanguage(hass, language);
   const source = await shrinkImageFile(file);
   let raw: string;
   if (config.mode === "ha_query_image" || config.mode === "ai_task") {
-    const { mediaContentId, localPaths } = await uploadFloorplanMedia(hass, source, source.name || "floorplan.jpg");
+    const { mediaContentId, localPaths } = await uploadFloorplanMedia(hass, source, source.name || "floorplan.jpg", lang);
     try {
       raw =
         config.mode === "ha_query_image"
-          ? await analyzeViaQueryImage(hass, config, localPaths)
-          : await analyzeViaAiTask(hass, config, mediaContentId);
+          ? await analyzeViaQueryImage(hass, config, localPaths, lang)
+          : await analyzeViaAiTask(hass, config, mediaContentId, lang);
     } finally {
       void cleanupMedia(hass, mediaContentId);
     }
   } else {
-    const imageDataUrl = await fileToDataUrl(source);
+    const imageDataUrl = await fileToDataUrl(source, lang);
     raw =
       config.mode === "openai"
-        ? await analyzeViaOpenAi(config, imageDataUrl)
-        : await analyzeViaAnthropic(config, imageDataUrl);
+        ? await analyzeViaOpenAi(config, imageDataUrl, lang)
+        : await analyzeViaAnthropic(config, imageDataUrl, lang);
   }
   const payload = extractJsonPayload(raw);
   if (!payload || typeof payload !== "object") {
-    throw new FloorplanAnalyzeInvalidError("模型输出里没有 JSON 对象");
+    throw new FloorplanAnalyzeInvalidError(localizeLanguage(lang, "fp_editor.err_no_json"), lang);
   }
   const parsed = parseFloorplanDocument(payload);
   if (!parsed.doc) {
-    throw new FloorplanAnalyzeInvalidError(parsed.warnings[0] || "version/unit 不符合 v1 契约");
+    throw new FloorplanAnalyzeInvalidError(parsed.warnings[0] || localizeLanguage(lang, "fp_editor.err_v1_contract"), lang);
   }
   return parsed.doc;
 }
@@ -549,13 +587,13 @@ export async function analyzeFloorplanImage(
  * 校验配置完整性，返回缺什么的人话提示；null = 可以调用。
  * 放在模型层是为了让编辑器与测试共用同一口径。
  */
-export function missingAnalyzeFields(config: AnalyzeConfig): string | null {
+export function missingAnalyzeFields(config: AnalyzeConfig, language?: string): string | null {
   if (config.mode === "ha_query_image") {
     if (!config.entryId.trim()) {
-      return "请选择 HA 集成条目（Extended OpenAI Conversation）";
+      return localizeLanguage(language, "fp_editor.missing_ha_entry");
     }
     if (!config.model.trim()) {
-      return "请填写模型名";
+      return localizeLanguage(language, "fp_editor.missing_model");
     }
     return null;
   }
@@ -564,7 +602,7 @@ export function missingAnalyzeFields(config: AnalyzeConfig): string | null {
     return null;
   }
   if (!config.baseUrl.trim() || !config.model.trim() || !config.apiKey.trim()) {
-    return "请填写 API 地址、模型与 Key";
+    return localizeLanguage(language, "fp_editor.missing_direct_fields");
   }
   return null;
 }
@@ -648,9 +686,11 @@ export async function configureHaAi(
   hass: HomeAssistant,
   input: HaAiSetupInput & { name?: string }
 ): Promise<HaAiStatus & { configured_entry_id?: string }> {
-  // 服务的字段名是 snake_case（services.yaml 里定义的就是 base_url / api_key）；HA 对多余字段会直接拒绝。
-  const data: Record<string, unknown> = { model: input.model, api_key: input.apiKey };
-  if (input.baseUrl.trim()) data.base_url = input.baseUrl.trim();
+  // 服务的字段名是 snake_case（services.yaml 里定义的就是 base_url / api_key / entry_id）；HA 对多余字段会直接拒绝。
+  const data: Record<string, unknown> = { model: input.model };
+  if (input.entryId?.trim()) data.entry_id = input.entryId.trim();
+  if (input.apiKey?.trim()) data.api_key = input.apiKey.trim();
+  if (input.baseUrl?.trim()) data.base_url = input.baseUrl.trim();
   if (input.name?.trim()) data.name = input.name.trim();
   return callFloorplanService<HaAiStatus & { configured_entry_id?: string }>(hass, "ai_configure", data);
 }

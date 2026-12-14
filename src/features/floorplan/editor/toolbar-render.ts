@@ -2,28 +2,30 @@
 // 纯模板，状态与回调都由面板传入。
 import { html, nothing, type TemplateResult } from "lit";
 
-import { furnitureCategory, isLightKey, similarFurniture } from "../../../domain/floorplan/catalog";
+import { furnitureCategory, furnitureLabel, isLightKey, similarFurniture } from "../../../domain/floorplan/catalog";
+import { localizeLanguage, type TranslationKey } from "../../../shared/i18n/index";
 import type { Tool } from "./types";
 
 /** 工具快捷键和 Figma / excalidraw 一致：V 选择、R 矩形/房间、D 门、W 窗、F 家具。 */
-const TOOLS: Array<{ key: Tool; label: string; hotkey: string }> = [
-  { key: "select", label: "选择", hotkey: "V" },
-  { key: "room", label: "画房间", hotkey: "R" },
-  { key: "door", label: "门", hotkey: "D" },
-  { key: "window", label: "窗", hotkey: "W" },
-  { key: "furniture", label: "家具", hotkey: "F" }
+const TOOLS: Array<{ key: Tool; labelKey: TranslationKey; hotkey: string }> = [
+  { key: "select", labelKey: "fp_editor.tool_select", hotkey: "V" },
+  { key: "room", labelKey: "fp_editor.tool_room", hotkey: "R" },
+  { key: "door", labelKey: "fp_editor.tool_door", hotkey: "D" },
+  { key: "window", labelKey: "fp_editor.tool_window", hotkey: "W" },
+  { key: "furniture", labelKey: "fp_editor.tool_furniture", hotkey: "F" }
 ];
 
 export type ToolbarState = {
   tool: Tool;
   furnitureType: string;
-  /** 当前家具类型的中文名：显示在「当前类型」胶囊上 */
+  /** 当前家具类型的本地化名：显示在「当前类型」胶囊上 */
   furnitureLabel: string;
   canUndo: boolean;
   canRedo: boolean;
   hasFurnitureSelection: boolean;
   /** 是否开了 3D 弹窗（按钮高亮） */
   preview3d: boolean;
+  language?: string;
 };
 
 export type ToolbarHandlers = {
@@ -50,39 +52,42 @@ function renderSimilarChips(state: ToolbarState, handlers: ToolbarHandlers): Tem
   if (isLightKey(state.furnitureType)) return html``;
   const family = similarFurniture(state.furnitureType, 6);
   if (family.length === 0) return html``;
-  return html`<span class="similar-chips" title="同尺寸家族：一点就换">
-    <span class="chips-label">同类尺寸</span>
+  const t = (key: TranslationKey) => localizeLanguage(state.language, key);
+  return html`<span class="similar-chips" title=${t("fp_editor.similar_title")}>
+    <span class="chips-label">${t("fp_editor.similar_label")}</span>
     ${family.map(
-      (item) => html`<button class="chip" @click=${() => handlers.onPickFurnitureType(item.key)}>${item.label}</button>`
+      (item) => html`<button class="chip" @click=${() => handlers.onPickFurnitureType(item.key)}>${furnitureLabel(item, state.language)}</button>`
     )}
   </span>`;
 }
 
 export function renderToolbar(state: ToolbarState, handlers: ToolbarHandlers): TemplateResult {
+  const t = (key: TranslationKey) => localizeLanguage(state.language, key);
   return html`
-    ${TOOLS.map(
-      (item) => html`
-        <button class=${state.tool === item.key ? "active" : ""} title=${`${item.label}（${item.hotkey}）`} @click=${() => handlers.onPickTool(item.key)}>
-          ${item.label}<kbd>${item.hotkey}</kbd>
+    ${TOOLS.map((item) => {
+      const label = t(item.labelKey);
+      return html`
+        <button class=${state.tool === item.key ? "active" : ""} title=${`${label} (${item.hotkey})`} @click=${() => handlers.onPickTool(item.key)}>
+          ${label}<kbd>${item.hotkey}</kbd>
         </button>
-      `
-    )}
-    ${state.tool === "room" ? html`<button class="primary" title="Enter" @click=${() => handlers.onFinishRoom()}>闭合房间 <kbd>⏎</kbd></button>` : nothing}
+      `;
+    })}
+    ${state.tool === "room" ? html`<button class="primary" title="Enter" @click=${() => handlers.onFinishRoom()}>${t("fp_editor.finish_room")} <kbd>⏎</kbd></button>` : nothing}
     ${state.tool === "furniture"
       ? html`
-          <button class="current-type" title="当前要放置的类型：点一下去素材库搜索、换类型" @click=${() => handlers.onFocusLibrary()}>
+          <button class="current-type" title=${t("fp_editor.current_type_title")} @click=${() => handlers.onFocusLibrary()}>
             <ha-icon icon="mdi:shape-outline"></ha-icon>${state.furnitureLabel}
           </button>
           ${state.hasFurnitureSelection
-            ? html`<button @click=${() => handlers.onRotateFurniture()}>旋转选中 +15°</button>`
+            ? html`<button @click=${() => handlers.onRotateFurniture()}>${t("fp_editor.rotate_15")}</button>`
             : nothing}
           ${renderSimilarChips(state, handlers)}
         `
       : nothing}
-    <button class=${state.preview3d ? "active" : ""} title="打开 3D 预览（可拖拽旋转 / 滚轮缩放）" @click=${() => handlers.onOpen3d()}>
+    <button class=${state.preview3d ? "active" : ""} title=${t("fp_editor.preview_3d_title")} @click=${() => handlers.onOpen3d()}>
       <ha-icon icon="mdi:cube-outline"></ha-icon>3D
     </button>
-    <button class="undo" title="撤销（Ctrl/Cmd+Z）" @click=${() => handlers.onUndo()} ?disabled=${!state.canUndo}>撤销</button>
-    <button class="redo" title="重做（Ctrl/Cmd+Shift+Z）" @click=${() => handlers.onRedo()} ?disabled=${!state.canRedo}>重做</button>
+    <button class="undo" title=${t("fp_editor.undo_title")} @click=${() => handlers.onUndo()} ?disabled=${!state.canUndo}>${t("fp_editor.undo")}</button>
+    <button class="redo" title=${t("fp_editor.redo_title")} @click=${() => handlers.onRedo()} ?disabled=${!state.canRedo}>${t("fp_editor.redo")}</button>
   `;
 }

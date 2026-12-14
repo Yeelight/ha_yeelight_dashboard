@@ -112,6 +112,10 @@ export class YeelightDashboardCanvasView extends LitElement {
     cancelColorSchemeSync(this);
     window.clearTimeout(this.resetTimer);
     window.clearTimeout(this.feedbackTimer);
+    window.removeEventListener("pointermove", this.handlePointerMove);
+    window.removeEventListener("pointerup", this.finishPointerEdit);
+    window.removeEventListener("pointercancel", this.finishPointerEdit);
+    this.pointer = undefined;
     super.disconnectedCallback();
   }
 

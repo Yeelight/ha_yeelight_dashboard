@@ -53,6 +53,31 @@ export const KIND_GROUP_LABEL: Record<string, string> = {
   window: "窗"
 };
 
+export const KIND_GROUP_LABEL_EN: Record<string, string> = {
+  light: "Lights",
+  cover: "Curtains",
+  sensor: "Sensors",
+  media: "Media",
+  climate: "Climate",
+  switch: "Switches / Plugs",
+  lock: "Locks",
+  camera: "Cameras",
+  vacuum: "Vacuums",
+  alarm: "Alarm Panels",
+  siren: "Sirens",
+  mower: "Mowers",
+  valve: "Valves",
+  remote: "Remotes",
+  button: "Wireless Switches / Buttons",
+  door: "Doors",
+  window: "Windows"
+};
+
+export function kindGroupLabel(group: string, language?: string): string {
+  const isZh = !language || /^zh(?:$|[-_])/i.test(language);
+  return isZh ? (KIND_GROUP_LABEL[group] ?? group) : (KIND_GROUP_LABEL_EN[group] ?? KIND_GROUP_LABEL[group] ?? group);
+}
+
 /**
  * 家具类型 → 品类分组键。
  *

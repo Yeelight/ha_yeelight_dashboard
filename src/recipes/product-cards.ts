@@ -53,9 +53,9 @@ export function areaProductCards(context: DashboardContext): LovelaceCardConfig[
   if (!nativeExtrasEnabled(context)) return [overview];
   return [
     overview,
-    ...optionalDashboardCard(context, "devices", deviceSubtypeEntities(context, "list"), "areas.devices_list", { subtype: "list", area_summaries: areaSummaries(context) }),
-    ...optionalDashboardCard(context, "devices", deviceSubtypeEntities(context, "universal"), "areas.devices_universal", { subtype: "universal", area_summaries: areaSummaries(context) }),
-    ...optionalDashboardCard(context, "devices", deviceSubtypeEntities(context, "single"), "areas.device_focus", { subtype: "single", area_summaries: areaSummaries(context) })
+    ...optionalDashboardCard(context, "devices", deviceSubtypeEntities(context, "list"), "areas.devices_list", { subtype: "list", show_metrics: false, show_area_summaries: false }),
+    ...optionalDashboardCard(context, "devices", deviceSubtypeEntities(context, "universal"), "areas.devices_universal", { subtype: "universal", show_metrics: false, show_area_summaries: false }),
+    ...optionalDashboardCard(context, "devices", deviceSubtypeEntities(context, "single"), "areas.device_focus", { subtype: "single", show_metrics: false, show_area_summaries: false })
   ];
 }
 

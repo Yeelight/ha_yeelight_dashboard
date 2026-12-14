@@ -94,10 +94,12 @@ function airDetail(hass: HomeAssistant | undefined, entity: NormalizedEntity, ga
 }
 
 function renderComfortReading(host: ComfortRenderHost, entity: NormalizedEntity): TemplateResult {
+  const value = primaryValue(host.hass, entity);
+  const isNumeric = /\d/.test(value);
   return html`
-    <button class=${`comfort-reading ${entity.available ? "" : "muted"}`} type="button" @click=${() => fireMoreInfo(host, entity.entityId)}>
+    <button class=${`comfort-reading ${entity.available ? "" : "muted"} ${isNumeric ? "" : "is-state"}`} type="button" @click=${() => fireMoreInfo(host, entity.entityId)}>
       <ha-icon .icon=${entity.icon}></ha-icon>
-      <strong>${primaryValue(host.hass, entity)}</strong>
+      <strong>${value}</strong>
       <span>${entity.name}</span>
     </button>
   `;
@@ -140,6 +142,12 @@ function primaryValue(hass: HomeAssistant | undefined, entity: NormalizedEntity)
   if (temperature) return temperature;
   if (entity.domain === "weather" && typeof entity.attributes.temperature !== "undefined") {
     return temperatureValue(hass, entity.attributes.temperature, entity.attributes.temperature_unit || entity.attributes.unit_of_measurement);
+  }
+  if (entity.domain === "fan" && entity.state === "on" && typeof entity.attributes.percentage === "number") {
+    return `${Math.round(entity.attributes.percentage)}%`;
+  }
+  if (entity.domain === "humidifier" && entity.state === "on" && typeof entity.attributes.humidity === "number") {
+    return `${Math.round(entity.attributes.humidity)}%`;
   }
   return entity.domain === "sensor" ? sensorValue(hass, entity) : entityStateText(hass, entity);
 }

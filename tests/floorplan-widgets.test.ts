@@ -83,6 +83,7 @@ describe("天气实况读取", () => {
       temperature: 21.6,
       humidity: 92,
       windSpeed: 3.4,
+      windSpeedUnit: "km/h",
       feelsLike: null,
       pressure: null,
       pressureUnit: "hPa",

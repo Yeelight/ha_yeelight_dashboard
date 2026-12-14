@@ -7,6 +7,7 @@ import { EN_RECIPE } from "./locales/en/recipe";
 import { EN_ONBOARDING } from "./locales/en/onboarding";
 import { EN_EMPTY } from "./locales/en/empty";
 import { EN_FLOORPLAN } from "./locales/en/floorplan";
+import { EN_FLOORPLAN_EDITOR } from "./locales/en/floorplan-editor";
 import { EN_SECTION } from "./locales/en/section";
 import { EN_CANVAS } from "./locales/en/canvas";
 import { EN_SETUP } from "./locales/en/setup";
@@ -28,6 +29,7 @@ export const EN = {
   ...EN_ONBOARDING,
   ...EN_EMPTY,
   ...EN_FLOORPLAN,
+  ...EN_FLOORPLAN_EDITOR,
   ...EN_SECTION,
   ...EN_CANVAS,
   ...EN_SETUP,

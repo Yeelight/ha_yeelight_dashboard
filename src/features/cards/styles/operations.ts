@@ -30,6 +30,14 @@ export const dashboardCardOperationsStyles = css`
     gap: 12px;
     min-width: 0;
     min-height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    appearance: none;
   }
 
   .ops-icon {

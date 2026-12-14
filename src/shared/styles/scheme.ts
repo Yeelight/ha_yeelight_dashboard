@@ -11,8 +11,7 @@ const LIGHT_SURFACE_LUMINANCE = 0.4;
 
 export type ColorScheme = "light" | "dark";
 
-/** WCAG 相对亮度。透明、空串、还没算出来的值（jsdom、var()）返回 undefined。 */
-export function relativeLuminance(color: string): number | undefined {
+function parseRgb(color: string): [number, number, number] | undefined {
   const value = color.trim();
   let rgb: [number, number, number] | undefined;
   const hex = /^#([0-9a-f]{3,8})$/i.exec(value);
@@ -26,6 +25,20 @@ export function relativeLuminance(color: string): number | undefined {
     if (functional && functional[4] !== "0") rgb = [Number(functional[1]), Number(functional[2]), Number(functional[3])];
   }
   if (!rgb || rgb.some((channel) => !Number.isFinite(channel))) return undefined;
+  return rgb;
+}
+
+/** 只有暖琥珀色系的易来主题需要覆写 --yd-primary-text 琥珀文字兜底；蓝色系（如 Yeelight Classic）保持走主色混色，不强制落回琥珀。 */
+function isWarmBrandAccent(color: string): boolean {
+  const rgb = parseRgb(color);
+  if (!rgb) return true;
+  return rgb[0] > rgb[2];
+}
+
+/** WCAG 相对亮度。透明、空串、还没算出来的值（jsdom、var()）返回 undefined。 */
+export function relativeLuminance(color: string): number | undefined {
+  const rgb = parseRgb(color);
+  if (!rgb) return undefined;
   const linear = rgb.map((channel) => {
     const c = channel / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
@@ -50,7 +63,7 @@ export function applyColorScheme(host: HTMLElement, options: { probe?: Element |
   if (scheme) host.setAttribute("data-scheme", scheme);
   else host.removeAttribute("data-scheme");
   const brandAccent = getComputedStyle(host).getPropertyValue("--yl-accent").trim();
-  if (brandAccent && !brandAccent.includes("var(")) host.setAttribute("data-brand", "yeelight");
+  if (brandAccent && !brandAccent.includes("var(") && isWarmBrandAccent(brandAccent)) host.setAttribute("data-brand", "yeelight");
   else host.removeAttribute("data-brand");
   return scheme;
 }

@@ -32,6 +32,14 @@ export const dashboardCardComfortStyles = css`
     gap: 12px;
     min-width: 0;
     min-height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    appearance: none;
   }
 
   .comfort-gauge {
@@ -128,6 +136,12 @@ export const dashboardCardComfortStyles = css`
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 1.1;
+  }
+
+  .comfort-reading.is-state strong {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--yd-text-muted);
   }
 
   .comfort-reading span {

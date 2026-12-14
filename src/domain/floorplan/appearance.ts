@@ -88,6 +88,82 @@ export const OPENING_MATERIAL_LABEL: Record<OpeningMaterial, string> = {
 export const DOOR_STATES: readonly DoorState[] = ["closed", "ajar", "open"];
 export const DOOR_STATE_LABEL: Record<DoorState, string> = { closed: "关闭", ajar: "半开", open: "全开" };
 
+export const STYLE_SLOT_LABEL_EN: Record<StyleSlot, string> = {
+  body: "Body",
+  soft: "Upholstery",
+  accent: "Accent",
+  glass: "Glass",
+  leaf: "Foliage",
+  metal: "Metal",
+  water: "Water"
+};
+
+export const SURFACE_MATERIAL_LABEL_EN: Record<SurfaceMaterial, string> = {
+  matte: "Matte",
+  gloss: "Gloss",
+  metal: "Metal",
+  fabric: "Fabric",
+  wood: "Wood",
+  glass: "Glass"
+};
+
+export const FLOOR_MATERIAL_LABEL_EN: Record<FloorMaterial, string> = {
+  wood: "Wood",
+  tile: "Tile",
+  stone: "Stone",
+  carpet: "Carpet",
+  concrete: "Concrete"
+};
+
+export const WALL_MATERIAL_LABEL_EN: Record<WallMaterial, string> = {
+  paint: "Paint",
+  wallpaper: "Wallpaper",
+  tile: "Tile",
+  wood: "Wood Panel",
+  concrete: "Concrete"
+};
+
+export const OPENING_MATERIAL_LABEL_EN: Record<OpeningMaterial, string> = {
+  wood: "Wood",
+  paint: "Painted",
+  glass: "Glass",
+  metal: "Metal"
+};
+
+export const DOOR_STATE_LABEL_EN: Record<DoorState, string> = {
+  closed: "Closed",
+  ajar: "Ajar",
+  open: "Open"
+};
+
+function isZhLang(language: string | undefined): boolean {
+  return !language || /^zh(?:$|[-_])/i.test(language);
+}
+
+export function styleSlotLabel(slot: StyleSlot, language?: string): string {
+  return isZhLang(language) ? STYLE_SLOT_LABEL[slot] : STYLE_SLOT_LABEL_EN[slot];
+}
+
+export function surfaceMaterialLabel(material: SurfaceMaterial, language?: string): string {
+  return isZhLang(language) ? SURFACE_MATERIAL_LABEL[material] : SURFACE_MATERIAL_LABEL_EN[material];
+}
+
+export function floorMaterialLabel(material: FloorMaterial, language?: string): string {
+  return isZhLang(language) ? FLOOR_MATERIAL_LABEL[material] : FLOOR_MATERIAL_LABEL_EN[material];
+}
+
+export function wallMaterialLabel(material: WallMaterial, language?: string): string {
+  return isZhLang(language) ? WALL_MATERIAL_LABEL[material] : WALL_MATERIAL_LABEL_EN[material];
+}
+
+export function openingMaterialLabel(material: OpeningMaterial, language?: string): string {
+  return isZhLang(language) ? OPENING_MATERIAL_LABEL[material] : OPENING_MATERIAL_LABEL_EN[material];
+}
+
+export function doorStateLabel(state: DoorState, language?: string): string {
+  return isZhLang(language) ? DOOR_STATE_LABEL[state] : DOOR_STATE_LABEL_EN[state];
+}
+
 /** 窗框可选的材质（玻璃对窗框没有意义，不列出）。 */
 export const WINDOW_FRAME_MATERIALS: readonly OpeningMaterial[] = ["paint", "wood", "metal"];
 

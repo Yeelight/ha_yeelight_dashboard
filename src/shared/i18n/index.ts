@@ -8,7 +8,7 @@ export function localize(
   key: TranslationKey,
   values: Record<string, string | number> = {}
 ): string {
-  return localizeLanguage(hass?.locale?.language, key, values);
+  return localizeLanguage(hass?.locale?.language ?? hass?.language, key, values);
 }
 
 export function localizeLanguage(
@@ -101,6 +101,10 @@ export function relativeTime(hass: HomeAssistant | undefined, iso: string | unde
   if (diff < 86_400_000) return format(-Math.round(diff / 3_600_000), "hour");
   // 短月份名在中文里就是「12月3日」，numeric 在 Node/ICU 的中文下会给「12/3」这种美式写法。
   return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(time);
+}
+
+export function isChineseLanguage(language: string | undefined): boolean {
+  return isChinese(language);
 }
 
 function isChinese(language: string | undefined): boolean {

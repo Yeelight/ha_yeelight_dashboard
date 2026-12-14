@@ -361,17 +361,21 @@ export class FloorplanGeometryCard extends LitElement {
     this.requestUpdate();
   }
 
-  private async copyEditorPanelYaml(): Promise<void> {
-    const yaml = [
+  private editorPanelYaml(): string {
+    return [
       "panel_custom:",
       "  - name: lucore-floorplan-editor",
-      "    sidebar_title: 户型编辑器",
+      `    sidebar_title: ${localize(this.hass, "floorplan.editor_entry")}`,
       "    sidebar_icon: mdi:floor-plan",
       "    url_path: lucore-floorplan-editor",
       "    module_url: /hacsfiles/ha_yeelight_dashboard/ha_yeelight_floorplan_editor.js",
+      "    require_admin: true",
     ].join("\n");
+  }
+
+  private async copyEditorPanelYaml(): Promise<void> {
     try {
-      await navigator.clipboard?.writeText(yaml);
+      await navigator.clipboard?.writeText(this.editorPanelYaml());
       this.editorGuideCopied = true;
       this.requestUpdate();
     } catch {
@@ -381,29 +385,22 @@ export class FloorplanGeometryCard extends LitElement {
 
   private renderEditorGuide(): Renderable {
     if (!this.editorGuideOpen) return nothing;
-    const yaml = [
-      "panel_custom:",
-      "  - name: lucore-floorplan-editor",
-      "    sidebar_title: 户型编辑器",
-      "    sidebar_icon: mdi:floor-plan",
-      "    url_path: lucore-floorplan-editor",
-      "    module_url: /hacsfiles/ha_yeelight_dashboard/ha_yeelight_floorplan_editor.js",
-    ].join("\n");
+    const yaml = this.editorPanelYaml();
     return html`<div
       class="fp-pop"
       data-side="none"
       role="dialog"
-      aria-label="启用户型编辑器"
+      aria-label=${localize(this.hass, "floorplan.editor_guide_aria")}
       style="position:absolute;inset:auto 16px 16px auto;max-width:440px;z-index:30;padding:16px;border-radius:14px;background:var(--card-background-color,#1e1e1e);border:1px solid var(--divider-color,rgba(255,255,255,.12));box-shadow:0 12px 32px rgba(0,0,0,.35);"
     >
-      <div style="font-weight:600;font-size:15px;margin-bottom:8px;">在标准 Home Assistant 中启用户型编辑器</div>
+      <div style="font-weight:600;font-size:15px;margin-bottom:8px;">${localize(this.hass, "floorplan.editor_guide_title")}</div>
       <div style="font-size:13px;opacity:.85;line-height:1.5;margin-bottom:10px;">
-        当前 HA 尚未注册侧栏面板 <code>/lucore-floorplan-editor</code>。请在 <code>configuration.yaml</code> 中添加以下片段并重启 HA，即可从侧栏打开编辑器绘制户型图；导出 <code>floorplan.json</code> 后上传到 <code>/config/www/floorplan.json</code> 或「媒体 → 我的媒体」即可自动生效：
+        ${localize(this.hass, "floorplan.editor_guide_body")}
       </div>
       <pre style="margin:0 0 12px;padding:10px;border-radius:8px;background:rgba(0,0,0,.28);font-size:12px;overflow:auto;user-select:all;">${yaml}</pre>
       <div style="display:flex;gap:8px;justify-content:flex-end;">
         <button type="button" class="fp-btn" @click=${() => void this.copyEditorPanelYaml()}>
-          ${this.editorGuideCopied ? "已复制配置" : "复制配置"}
+          ${localize(this.hass, this.editorGuideCopied ? "floorplan.editor_guide_copied" : "floorplan.editor_guide_copy")}
         </button>
         <button
           type="button"
@@ -413,7 +410,7 @@ export class FloorplanGeometryCard extends LitElement {
             this.requestUpdate();
           }}
         >
-          关闭
+          ${localize(this.hass, "floorplan.close")}
         </button>
       </div>
     </div>`;
@@ -651,6 +648,12 @@ export class FloorplanGeometryCard extends LitElement {
       window.clearTimeout(this.widgetCloseTimer);
       this.widgetCloseTimer = 0;
     }
+    if (this.spinTimer !== 0) {
+      window.clearTimeout(this.spinTimer);
+      this.spinTimer = 0;
+    }
+    for (const timer of this.draftTimers.values()) clearTimeout(timer);
+    this.draftTimers.clear();
     if (this.wheelFrame) cancelAnimationFrame(this.wheelFrame);
     if (this.wheel3d.frame) cancelAnimationFrame(this.wheel3d.frame);
     if (this.renderFrame) cancelAnimationFrame(this.renderFrame);
@@ -1787,6 +1790,26 @@ export class FloorplanGeometryCard extends LitElement {
     el.viewMode = this.viewMode;
     el.projectPlan = this.projectPlanAnchor;
     el.toPlan = this.boardPointToPlan;
+    el.roomNames = this.floorplanRoomNames();
+  }
+
+  /** 区域 id → 户型图房间名：优先当前楼层房间，再补其余楼层，保证灯光挂件房名与户型图一致。 */
+  private floorplanRoomNames(): Record<string, string> {
+    const names: Record<string, string> = {};
+    const layers = this.layers ?? [];
+    const active = this.activeLayer();
+    for (const layer of layers) {
+      if (layer === active) continue;
+      for (const room of layer.rooms) {
+        if (room.areaId && room.name) names[room.areaId] = room.name;
+      }
+    }
+    if (active) {
+      for (const room of active.rooms) {
+        if (room.areaId && room.name) names[room.areaId] = room.name;
+      }
+    }
+    return names;
   }
 
   /** plan 锚点 → 挂件层内坐标：平面按米制换算，立体按相机投影；不在当前楼层或转出画面返回 null。 */
@@ -3470,11 +3493,12 @@ export class FloorplanGeometryCard extends LitElement {
     return html`<button
       class="fp-toggle"
       data-board-toggle
+      aria-label=${label}
       aria-expanded=${on ? "true" : "false"}
       title=${label}
       @click=${() => this.onBoardEdit(new CustomEvent("board-edit", { detail: { edit: !on } }))}
     >
-      <ha-icon icon=${on ? "mdi:check" : "mdi:view-dashboard-edit-outline"}></ha-icon>
+      <ha-icon icon=${on ? "mdi:check" : "mdi:widgets-outline"}></ha-icon>
       <span>${label}</span>
     </button>`;
   }
@@ -3485,6 +3509,7 @@ export class FloorplanGeometryCard extends LitElement {
     return html`<button
       class="fp-toggle"
       data-widget-toggle
+      aria-label=${label}
       aria-expanded=${this.widgetOpen ? "true" : "false"}
       title=${label}
       @click=${() => (this.widgetOpen ? this.closeWidgets() : this.openWidgets())}

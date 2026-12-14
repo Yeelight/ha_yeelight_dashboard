@@ -123,23 +123,40 @@ export class YeelightDashboardFloorplanCard extends LitElement implements Lovela
   hass?: HomeAssistant;
   private index?: RegistryIndex;
   private model: FloorplanFloorGroup[] = [];
+  private loadToken = 0;
 
-  override async willUpdate(changed: Map<string, unknown>): Promise<void> {
+  override connectedCallback(): void {
+    super.connectedCallback();
+    if (this.hass && !this.index) void this.refreshModel();
+  }
+
+  protected override willUpdate(changed: Map<string, unknown>): void {
     if (changed.has("hass") && this.hass) {
-      try {
-        const registry = await loadRegistry(this.hass);
-        this.index = buildRegistryIndex(this.hass, registry);
-        this.model = buildFloorplanModel(
-          this.index.areas as AreaRegistryEntry[],
-          registry.floors,
-          this.hass.states,
-          this.index.entitiesByArea
-        );
-      } catch {
-        // registry 拉不到时保持空模型，卡片显示空态而不是崩掉整个视图
-        this.index = this.index || undefined;
-        this.model = [];
-      }
+      void this.refreshModel();
+    }
+  }
+
+  private async refreshModel(): Promise<void> {
+    const hass = this.hass;
+    if (!hass) return;
+    const token = ++this.loadToken;
+    try {
+      const registry = await loadRegistry(hass);
+      if (token !== this.loadToken || hass !== this.hass) return;
+      this.index = buildRegistryIndex(hass, registry);
+      this.model = buildFloorplanModel(
+        this.index.areas as AreaRegistryEntry[],
+        registry.floors,
+        hass.states,
+        this.index.entitiesByArea
+      );
+      this.requestUpdate();
+    } catch {
+      if (token !== this.loadToken || hass !== this.hass) return;
+      // registry 拉不到时保持空模型，卡片显示空态而不是崩掉整个视图
+      this.index = this.index || undefined;
+      this.model = [];
+      this.requestUpdate();
     }
   }
 

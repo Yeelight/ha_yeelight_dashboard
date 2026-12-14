@@ -344,13 +344,29 @@ function renderDeviceRow(host: ProductRenderHost, entity: NormalizedEntity, show
   return renderEntityTile(host, host.hass, entity, showActions ? actionFor(entity) : "", "device-row", { showDevice: true });
 }
 
+/** 环境卡主读数：温控器与天气优先展示实际温度（带单位），避免把温控显示成裸露的「制冷/制热」。 */
+function environmentReadingText(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
+  const unit = (typeof entity.attributes.temperature_unit === "string" && entity.attributes.temperature_unit)
+    || (typeof entity.attributes.unit_of_measurement === "string" && entity.attributes.unit_of_measurement)
+    || (typeof hass?.config?.unit_system?.temperature === "string" ? hass.config.unit_system.temperature : "");
+  if (entity.domain === "climate") {
+    const current = entity.attributes.current_temperature ?? entity.attributes.temperature;
+    if (typeof current === "number" || (typeof current === "string" && current.trim())) return `${current}${unit}`;
+  }
+  if (entity.domain === "weather") {
+    const temp = entity.attributes.temperature;
+    if (typeof temp === "number" || (typeof temp === "string" && temp.trim())) return `${temp}${unit}`;
+  }
+  return entityReadingText(hass, entity);
+}
+
 function renderEnvironmentFeature(host: ProductRenderHost, entity: NormalizedEntity): TemplateResult {
   return html`
     <button class="environment-primary" type="button" @click=${() => fireMoreInfo(host, entity.entityId)}>
       <ha-icon .icon=${entity.icon}></ha-icon>
       <div>
         <span>${localize(host.hass, "label.primary_environment")}</span>
-        <strong>${entityReadingText(host.hass, entity)}</strong>
+        <strong>${environmentReadingText(host.hass, entity)}</strong>
         <small>${entity.name}</small>
       </div>
     </button>
@@ -361,7 +377,7 @@ function renderEnvironmentStat(host: ProductRenderHost, entity: NormalizedEntity
   return html`
     <button class=${`environment-stat ${entity.available ? "" : "muted"}`} type="button" @click=${() => fireMoreInfo(host, entity.entityId)}>
       <ha-icon .icon=${entity.icon}></ha-icon>
-      <strong>${entityReadingText(host.hass, entity)}</strong>
+      <strong>${environmentReadingText(host.hass, entity)}</strong>
       <span>${entity.name}</span>
     </button>
   `;

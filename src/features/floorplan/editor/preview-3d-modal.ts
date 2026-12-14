@@ -23,6 +23,7 @@ import {
   type IsoViewPreset,
 } from "../../../domain/floorplan/projection";
 import { appearanceSignature } from "../../../domain/floorplan/appearance";
+import { localizeLanguage, type TranslationKey } from "../../../shared/i18n/index";
 import type { FloorplanGeometryLayer } from "../../../domain/floorplan/types";
 import {
   DRAG_SLOP_PX,
@@ -72,6 +73,7 @@ export type Preview3dModalState = {
   boundStates: Map<string, BoundEntityState> | null;
   /** 房间 id → 照明参数；和 boundStates 一样，来自真实实体状态而不是估算。 */
   roomLights: Map<string, Preview3dRoomLight> | null;
+  language?: string;
 };
 
 export type Preview3dModalHandlers = {
@@ -217,22 +219,22 @@ export class LucoreFloorplanPreview3d extends LitElement {
       >
         <div class="shell">
           <header>
-            <h2>3D 预览</h2>
+            <h2>${localizeLanguage(state?.language, "fp_editor.preview_3d_heading")}</h2>
             <span class="spacer"></span>
             <div class="presets">
-              ${presetButton("iso", "立体")} ${presetButton("top", "俯视")} ${presetButton("elevation", "平视")}
+              ${presetButton("iso", localizeLanguage(state?.language, "fp_editor.preset_iso"))} ${presetButton("top", localizeLanguage(state?.language, "fp_editor.preset_top"))} ${presetButton("elevation", localizeLanguage(state?.language, "fp_editor.preset_elevation"))}
             </div>
             <button class=${state?.cutaway ? "on" : ""} @click=${() => this.handlers?.onToggleCutaway()}>
-              <ha-icon icon="mdi:wall"></ha-icon>矮墙
+              <ha-icon icon="mdi:wall"></ha-icon>${localizeLanguage(state?.language, "fp_editor.preview_cutaway")}
             </button>
             <button class=${state?.labels ? "on" : ""} @click=${() => this.handlers?.onToggleLabels()}>
-              <ha-icon icon="mdi:label-outline"></ha-icon>房名
+              <ha-icon icon="mdi:label-outline"></ha-icon>${localizeLanguage(state?.language, "fp_editor.preview_labels")}
             </button>
             <button @click=${() => this.handlers?.onReset()}>
-              <ha-icon icon="mdi:image-filter-center-focus"></ha-icon>复位
+              <ha-icon icon="mdi:image-filter-center-focus"></ha-icon>${localizeLanguage(state?.language, "fp_editor.preview_reset")}
             </button>
             <button @click=${() => this.handlers?.onClose()}>
-              <ha-icon icon="mdi:close"></ha-icon>关闭
+              <ha-icon icon="mdi:close"></ha-icon>${localizeLanguage(state?.language, "fp_editor.close")}
             </button>
           </header>
           <div class="body">
@@ -247,9 +249,9 @@ export class LucoreFloorplanPreview3d extends LitElement {
                   @contextmenu=${(event: Event) => event.preventDefault()}
                 ></canvas>
                 <div class="overlay">
-                  <ha-icon icon="mdi:gesture-swipe"></ha-icon>左键拖动旋转 · 滚轮/双指捏合缩放 · Shift 或中键拖动平移 · 点击家具选中
+                  <ha-icon icon="mdi:gesture-swipe"></ha-icon>${localizeLanguage(state?.language, "fp_editor.preview_hint")}
                 </div>`
-              : html`<div class="empty">这一层还没有房间，先在 2D 画布上画出房间再看 3D。</div>`}
+              : html`<div class="empty">${localizeLanguage(state?.language, "fp_editor.preview_empty")}</div>`}
           </div>
         </div>
       </dialog>
@@ -386,8 +388,9 @@ export class LucoreFloorplanPreview3d extends LitElement {
         context.scene.remove(this.group.group);
         this.group.dispose();
       }
+      const unnamed = localizeLanguage(state.language, "fp_editor.unnamed");
       const labels = state.labels
-        ? new Map(layer.rooms.map((room) => [room.roomId, room.name || "未命名"]))
+        ? new Map(layer.rooms.map((room) => [room.roomId, room.name || unnamed]))
         : new Map<string, string>();
       const group = mod.buildFloorGroup(
         layer,

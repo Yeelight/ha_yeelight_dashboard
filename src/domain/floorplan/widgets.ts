@@ -28,6 +28,7 @@ export type WidgetHass = {
     ) => Promise<unknown>;
   };
   auth?: unknown;
+  config?: { unit_system?: { temperature?: string; wind_speed?: string } };
 };
 
 /** 一次展示的上限：挂件是"看一眼"，不是完整列表。 */
@@ -51,6 +52,7 @@ export type WeatherNow = {
   temperature: number | null;
   humidity: number | null;
   windSpeed: number | null;
+  windSpeedUnit?: string;
   unit: string;
   /** 体感温度（HA 的 apparent_temperature），集成没给就是 null */
   feelsLike: number | null;
@@ -112,6 +114,12 @@ export function readWeatherNow(hass: WidgetHass | undefined, entityId: string): 
     temperature: num(attributes.temperature),
     humidity: num(attributes.humidity),
     windSpeed: num(attributes.wind_speed),
+    windSpeedUnit:
+      typeof attributes.wind_speed_unit === "string" && attributes.wind_speed_unit
+        ? attributes.wind_speed_unit
+        : typeof hass?.config?.unit_system?.wind_speed === "string" && hass.config.unit_system.wind_speed
+          ? hass.config.unit_system.wind_speed
+          : "km/h",
     unit,
     feelsLike: num(attributes.apparent_temperature),
     pressure: num(attributes.pressure),

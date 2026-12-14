@@ -21,13 +21,13 @@ import {
   DEFAULT_OPENING_COLORS,
   DEFAULT_WALL_COLORS,
   DOOR_STATES,
-  DOOR_STATE_LABEL,
+  doorStateLabel,
   FLOOR_MATERIALS,
-  FLOOR_MATERIAL_LABEL,
+  floorMaterialLabel,
   OPENING_MATERIALS,
-  OPENING_MATERIAL_LABEL,
+  openingMaterialLabel,
   WALL_MATERIALS,
-  WALL_MATERIAL_LABEL,
+  wallMaterialLabel,
   WINDOW_FRAME_MATERIALS,
   type FloorMaterial,
   type FurnitureStyle,
@@ -36,6 +36,7 @@ import {
   type RoomWallStyle,
   type WallMaterial
 } from "../../../domain/floorplan/appearance";
+import { isChineseLanguage, localizeLanguage, type TranslationKey } from "../../../shared/i18n/index";
 import { lightCategory } from "../../../domain/floorplan/catalog";
 import { WALL_THICKNESS_M } from "../../../domain/floorplan/geometry";
 import {
@@ -47,7 +48,7 @@ import {
 import { findRoomsWithoutArea, hasAnyAreaAssignment } from "../../../domain/floorplan/validate";
 
 import {
-  AI_PROVIDER_PRESETS,
+  aiProviderPresets,
   DEFAULT_QUERY_IMAGE_MODEL,
   type AnalyzeConfig,
   type HaAiSetupInput,
@@ -70,6 +71,7 @@ export function entityFilterKey(floorId: string | null, kind: string, id: string
 }
 
 export type SideState = {
+  language?: string;
   doc: FloorplanDocument;
   activeFloorId: string | null;
   /** 当前楼层的文档数据，用于取选中房间属性 */
@@ -219,59 +221,61 @@ export type SideHandlers = {
   onSetWallThickness: (value: number) => void;
 };
 
-const DOOR_STATE_OPTIONS: ReadonlyArray<ChoiceOption> = DOOR_STATES.map(
-  (state) => [state, DOOR_STATE_LABEL[state]] as const
-);
-const DOOR_MATERIAL_OPTIONS: ReadonlyArray<ChoiceOption> = OPENING_MATERIALS.map(
-  (material) => [material, OPENING_MATERIAL_LABEL[material]] as const
-);
-const WINDOW_MATERIAL_OPTIONS: ReadonlyArray<ChoiceOption> = WINDOW_FRAME_MATERIALS.map(
-  (material) => [material, OPENING_MATERIAL_LABEL[material]] as const
-);
-const FLOOR_MATERIAL_OPTIONS: ReadonlyArray<ChoiceOption> = FLOOR_MATERIALS.map(
-  (material) => [material, FLOOR_MATERIAL_LABEL[material]] as const
-);
-const WALL_MATERIAL_OPTIONS: ReadonlyArray<ChoiceOption> = WALL_MATERIALS.map(
-  (material) => [material, WALL_MATERIAL_LABEL[material]] as const
-);
+function doorStateOptions(language?: string): ReadonlyArray<ChoiceOption> {
+  return DOOR_STATES.map((state) => [state, doorStateLabel(state, language)] as const);
+}
+function doorMaterialOptions(language?: string): ReadonlyArray<ChoiceOption> {
+  return OPENING_MATERIALS.map((material) => [material, openingMaterialLabel(material, language)] as const);
+}
+function windowMaterialOptions(language?: string): ReadonlyArray<ChoiceOption> {
+  return WINDOW_FRAME_MATERIALS.map((material) => [material, openingMaterialLabel(material, language)] as const);
+}
+function floorMaterialOptions(language?: string): ReadonlyArray<ChoiceOption> {
+  return FLOOR_MATERIALS.map((material) => [material, floorMaterialLabel(material, language)] as const);
+}
+function wallMaterialOptions(language?: string): ReadonlyArray<ChoiceOption> {
+  return WALL_MATERIALS.map((material) => [material, wallMaterialLabel(material, language)] as const);
+}
+function tr(language: string | undefined, key: TranslationKey, values?: Record<string, string | number>): string {
+  return localizeLanguage(language, key, values);
+}
 
-/** 在面板里配置识图服务：选服务商 → 填 Key → 保存到 HA。Key 只发给 HA 的配置条目，浏览器不保存。 */
 function renderAiSetupForm(state: SideState, handlers: SideHandlers): TemplateResult {
-  const first = AI_PROVIDER_PRESETS[0];
+  const presets = aiProviderPresets(state.language);
+  const first = presets[0];
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => tr(state.language, key, values);
   return html`
     <div class="ai-setup">
-      <p class="hint">还没有配置识图服务。选一家服务商、填上它的 API Key，点「保存到 Home Assistant」即可；Key 只保存在这台 Home Assistant 里，浏览器不保存。</p>
-      <label>服务商
-        <select data-ai-provider @change=${onAiProviderChange}>
-          ${AI_PROVIDER_PRESETS.map(
+      <p class="hint">${t("fp_editor.ai_setup_intro")}</p>
+      <label>${t("fp_editor.ai_provider")}
+        <select data-ai-provider @change=${(event: Event) => onAiProviderChange(event, state.language)}>
+          ${presets.map(
             (preset) => html`<option value=${preset.id} ?selected=${preset.id === first.id}>${preset.label}</option>`
           )}
         </select>
       </label>
-      <label>接口地址
+      <label>${t("fp_editor.ai_base_url")}
         <input type="url" data-ai-base-url .value=${first.baseUrl} placeholder="https://…" spellcheck="false" />
       </label>
       <label>API Key
         <input type="password" data-ai-api-key autocomplete="off" spellcheck="false" />
       </label>
-      <label>识图模型
+      <label>${t("fp_editor.ai_model")}
         <input type="text" data-ai-model .value=${first.models[0]} spellcheck="false" />
       </label>
-      <!-- 说明文字用属性绑定而不是子节点：换服务商时这里会被直接改写，子节点会落在 Lit 的管辖里 -->
       <p class="hint" data-ai-provider-hint .textContent=${first.hint}></p>
       <button type="button" ?disabled=${state.aiSetupBusy} @click=${(event: Event) => submitAiSetup(event.currentTarget as HTMLElement, handlers)}>
-        保存到 Home Assistant
+        ${t("fp_editor.ai_save_btn")}
       </button>
-      ${state.aiSetupBusy ? html`<p class="hint">正在连接接口并保存…</p>` : nothing}
+      ${state.aiSetupBusy ? html`<p class="hint">${t("fp_editor.ai_saving")}</p>` : nothing}
       ${state.aiSetupError ? html`<p class="hint error" role="alert">${state.aiSetupError}</p>` : nothing}
     </div>
   `;
 }
 
-/** 换服务商时把接口地址、示例模型和说明一起换掉（直接改输入框，不触发整块重渲染）。 */
-function onAiProviderChange(event: Event): void {
+function onAiProviderChange(event: Event, language?: string): void {
   const select = event.target as HTMLSelectElement;
-  const preset = AI_PROVIDER_PRESETS.find((item) => item.id === select.value);
+  const preset = aiProviderPresets(language).find((item) => item.id === select.value);
   const root = select.closest(".ai-setup");
   if (!preset || !root) return;
   const baseUrl = root.querySelector("[data-ai-base-url]") as HTMLInputElement | null;
@@ -282,7 +286,6 @@ function onAiProviderChange(event: Event): void {
   if (hint) hint.textContent = preset.hint;
 }
 
-/** 读取表单交给宿主；缺字段的提示由 HA 那边返回（接口地址、模型名的校验在后端）。 */
 function submitAiSetup(button: HTMLElement, handlers: SideHandlers): void {
   const root = button.closest(".ai-setup");
   if (!root) return;
@@ -297,95 +300,96 @@ function submitAiSetup(button: HTMLElement, handlers: SideHandlers): void {
 
 /** 底图 / 校准 / AI 识别通道：建图时用一次，之后长期不动，收进「底图」弹层。 */
 function renderBaseSheet(state: SideState, handlers: SideHandlers): TemplateResult {
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => tr(state.language, key, values);
   return html`
     <div class="sheet-section">
       <div class="field-row">
-        <label class="file-label grow">上传户型图图片
+        <label class="file-label grow">${t("fp_editor.upload_image")}
           <input type="file" accept="image/*" @change=${(event: Event) => handlers.onImageChosen(event)} />
         </label>
-        <label class="file-label ai grow${state.analyzeReady ? "" : " dimmed"}">AI 识别户型图
+        <label class="file-label ai grow${state.analyzeReady ? "" : " dimmed"}">${t("fp_editor.empty_ai_btn")}
           <input type="file" accept="image/*" @change=${(event: Event) => handlers.onAnalyzeChosen(event)} />
         </label>
       </div>
-      <p class="sheet-note">上传一张户型图作底图，让程序或 AI 自动识别出房间与门窗。识别质量取决于图像清晰度。</p>
+      <p class="sheet-note">${t("fp_editor.base_sheet_note")}</p>
       <div class="field-row">
         <button class="trace-btn grow" data-autotrace ?disabled=${!state.traceAvailable || state.traceBusy}
-          title=${state.traceAvailable ? "" : "先上传一张户型图作底图"} @click=${handlers.onAutotrace}>
-          ${state.traceBusy ? "正在识别…" : "自动识别房间（不用 AI）"}
+          title=${state.traceAvailable ? "" : t("fp_editor.autotrace_need_image")} @click=${handlers.onAutotrace}>
+          ${state.traceBusy ? t("fp_editor.autotrace_busy") : t("fp_editor.autotrace_btn")}
         </button>
       </div>
       ${state.traceCount > 0
         ? html`<div class="trace-result" role="status">
             <p class="hint">${state.traceNotice}</p>
             <div class="field-row">
-              <button class="trace-btn grow" data-trace-accept @click=${handlers.onTraceAccept}>采用这 ${state.traceCount} 个房间</button>
-              <button class="trace-btn ghost grow" data-trace-discard @click=${handlers.onTraceDiscard}>放弃</button>
+              <button class="trace-btn grow" data-trace-accept @click=${handlers.onTraceAccept}>${t("fp_editor.trace_accept", { count: state.traceCount })}</button>
+              <button class="trace-btn ghost grow" data-trace-discard @click=${handlers.onTraceDiscard}>${t("fp_editor.trace_discard")}</button>
             </div>
           </div>`
         : state.traceNotice
           ? html`<p class="hint warn" role="status" data-trace-notice>${state.traceNotice}</p>`
           : nothing}
       <details class="ai-settings">
-        <summary>AI 识别通道设置</summary>
-        <label>通道
+        <summary>${t("fp_editor.ai_settings_summary")}</summary>
+        <label>${t("fp_editor.ai_channel")}
           <select @change=${(event: Event) => handlers.onAnalyzeMode((event.target as HTMLSelectElement).value)}>
-            <option value="ha_query_image" ?selected=${state.analyzeCfg.mode === "ha_query_image"}>HA 集成识图（推荐）</option>
+            <option value="ha_query_image" ?selected=${state.analyzeCfg.mode === "ha_query_image"}>${t("fp_editor.ai_channel_ha")}</option>
             ${state.hasAiTaskService
-              ? html`<option value="ai_task" ?selected=${state.analyzeCfg.mode === "ai_task"}>HA AI 任务（ai_task）</option>`
+              ? html`<option value="ai_task" ?selected=${state.analyzeCfg.mode === "ai_task"}>${t("fp_editor.ai_channel_task")}</option>`
               : nothing}
-            <option value="openai" ?selected=${state.analyzeCfg.mode === "openai"}>浏览器直调 OpenAI 兼容 API（网关需允许跨域）</option>
-            <option value="anthropic" ?selected=${state.analyzeCfg.mode === "anthropic"}>浏览器直调 Anthropic 兼容 API（网关需允许跨域）</option>
+            <option value="openai" ?selected=${state.analyzeCfg.mode === "openai"}>${t("fp_editor.ai_channel_openai")}</option>
+            <option value="anthropic" ?selected=${state.analyzeCfg.mode === "anthropic"}>${t("fp_editor.ai_channel_anthropic")}</option>
           </select>
         </label>
         ${state.analyzeCfg.mode === "ha_query_image"
           ? html`
               ${state.haAiEntries.length > 0
                 ? html`
-                    <label>识图条目
+                    <label>${t("fp_editor.ai_entry")}
                       <select @change=${(event: Event) => handlers.onAnalyzeField({ entryId: (event.target as HTMLSelectElement).value })}>
                         ${state.haAiEntries.map(
-                          (entry) => html`<option value=${entry.entry_id} ?selected=${state.analyzeCfg.mode === "ha_query_image" && state.analyzeCfg.entryId === entry.entry_id}>${entry.title || entry.entry_id}${entry.loaded === false ? "（未加载）" : ""}</option>`
+                          (entry) => html`<option value=${entry.entry_id} ?selected=${state.analyzeCfg.mode === "ha_query_image" && state.analyzeCfg.entryId === entry.entry_id}>${entry.title || entry.entry_id}${entry.loaded === false ? t("fp_editor.not_loaded") : ""}</option>`
                         )}
                       </select>
                     </label>
-                    <label>模型
+                    <label>${t("fp_editor.model")}
                       <input type="text" .value=${state.analyzeCfg.mode === "ha_query_image" ? state.analyzeCfg.model : ""} placeholder=${DEFAULT_QUERY_IMAGE_MODEL}
                         @input=${(event: Event) => handlers.onAnalyzeField({ model: (event.target as HTMLInputElement).value })} />
                     </label>
-                    <p class="hint">识别走你在 HA 里配置的模型与 Key（Extended OpenAI Conversation 集成）。图片先自动上传到 HA 本地媒体（/media）再调服务，本页不保存任何 Key。</p>
+                    <p class="hint">${t("fp_editor.ai_ha_hint")}</p>
                     ${state.hasQueryImageService
                       ? nothing
-                      : html`<p class="hint warn">识图条目还没加载成功：多半是接口地址或 API Key 不对，可在 HA 的「设置 → 设备与服务」里检查这个条目。</p>`}
+                      : html`<p class="hint warn">${t("fp_editor.ai_ha_not_loaded_warn")}</p>`}
                   `
                 : state.aiStatus?.available
                   ? html`${renderAiSetupForm(state, handlers)}`
-                  : html`<p class="hint warn">当前 HA 没有可用的识图服务：请先安装并配置 Extended OpenAI Conversation 集成（HACS）。</p>`}
+                  : html`<p class="hint warn">${t("fp_editor.ai_ha_unavailable_warn")}</p>`}
             `
           : state.analyzeCfg.mode === "ai_task"
           ? html`
-              <label>AI 任务实体
+              <label>${t("fp_editor.ai_task_entity")}
                 <select @change=${(event: Event) => handlers.onAnalyzeField({ entityId: (event.target as HTMLSelectElement).value })}>
-                  <option value="">（HA 首选实体）</option>
+                  <option value="">${t("fp_editor.ai_task_default_entity")}</option>
                   ${state.taskEntities.map(
                     (entity) => html`<option value=${entity.entityId} ?selected=${state.analyzeCfg.mode === "ai_task" && state.analyzeCfg.entityId === entity.entityId}>${entity.name || entity.entityId}</option>`
                   )}
                 </select>
               </label>
-              <label>任务名
-                <input type="text" .value=${state.analyzeCfg.taskName} placeholder="户型图识别"
+              <label>${t("fp_editor.ai_task_name")}
+                <input type="text" .value=${state.analyzeCfg.taskName} placeholder=${t("fp_editor.ai_task_default_name")}
                   @input=${(event: Event) => handlers.onAnalyzeField({ taskName: (event.target as HTMLInputElement).value })} />
               </label>
-              <p class="hint">走 HA 原生 AI 任务服务（OpenAI 对话 / Google / Ollama / Anthropic 等集成都可）。图片自动上传到 HA 媒体库；模型与 Key 由 HA 管理，本面板不保存。</p>
+              <p class="hint">${t("fp_editor.ai_task_hint")}</p>
               ${state.hasAiTaskService
                 ? nothing
-                : html`<p class="hint warn">当前 HA 没有可用的 AI 任务提供者：请先在 HA 里配置任一 AI 任务集成（OpenAI 对话 / Google / Ollama / Anthropic）。Extended OpenAI Conversation 只提供识图通道，不提供 AI 任务实体。</p>`}
+                : html`<p class="hint warn">${t("fp_editor.ai_task_unavailable_warn")}</p>`}
             `
           : html`
-              <label>API 地址
+              <label>${t("fp_editor.ai_base_url")}
                 <input type="text" .value=${state.analyzeCfg.baseUrl}
                   @input=${(event: Event) => handlers.onAnalyzeField({ baseUrl: (event.target as HTMLInputElement).value })} />
               </label>
-              <label>模型
+              <label>${t("fp_editor.model")}
                 <input type="text" .value=${state.analyzeCfg.model}
                   @input=${(event: Event) => handlers.onAnalyzeField({ model: (event.target as HTMLInputElement).value })} />
               </label>
@@ -393,21 +397,21 @@ function renderBaseSheet(state: SideState, handlers: SideHandlers): TemplateResu
                 <input type="password" .value=${state.analyzeCfg.apiKey}
                   @input=${(event: Event) => handlers.onAnalyzeField({ apiKey: (event.target as HTMLInputElement).value })} />
               </label>
-              <p class="hint">浏览器直接请求模型服务，不经过 HA。Key 仅保存在本浏览器（localStorage）。大多数中转站不允许浏览器跨域调用（会报 CORS），这种情况请改用「HA 集成识图」。</p>
+              <p class="hint">${t("fp_editor.ai_direct_hint")}</p>
             `}
       </details>
       ${state.image
         ? html`
-            <label>透明度 ${Math.round(state.imageOpacity * 100)}%
+            <label>${t("fp_editor.image_opacity", { percent: Math.round(state.imageOpacity * 100) })}
               <input type="range" min="0" max="1" step="0.05" .value=${String(state.imageOpacity)}
                 @input=${(event: Event) => handlers.onImageOpacity(Number((event.target as HTMLInputElement).value))} />
             </label>
             ${state.calibrationPts && state.calibrationPts.length >= 2
-              ? html`<label>线段真实长度（米）
+              ? html`<label>${t("fp_editor.calib_length")}
                   <input class="calibration-meters" type="number" min="0.1" step="0.1" value="3" />
                 </label>
-                <button class="primary" @click=${() => handlers.onConfirmCalibration()}>完成校准</button>`
-              : html`<button @click=${() => handlers.onStartCalibration()}>校准比例</button>`}
+                <button class="primary" @click=${() => handlers.onConfirmCalibration()}>${t("fp_editor.calib_confirm")}</button>`
+              : html`<button @click=${() => handlers.onStartCalibration()}>${t("fp_editor.calib_start")}</button>`}
           `
         : nothing}
     </div>
@@ -416,112 +420,111 @@ function renderBaseSheet(state: SideState, handlers: SideHandlers): TemplateResu
 
 /** 数据备份 / 迁移：导入导出与批量匹配，低频，收进「数据」弹层。 */
 function renderDataSheet(state: SideState, handlers: SideHandlers): TemplateResult {
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => tr(state.language, key, values);
+  const sep = isChineseLanguage(state.language) ? "、" : ", ";
   const unassigned = findRoomsWithoutArea(state.doc);
   const blocked = unassigned.length > 0 && !hasAnyAreaAssignment(state.doc);
   return html`
     <div class="sheet-section">
-      <button class="primary wide" @click=${() => handlers.onAutoMatch()} title="按房间与名称给未绑定的设备自动建议实体">
-        <ha-icon icon="mdi:auto-fix"></ha-icon>一键匹配设备
+      <button class="primary wide" @click=${() => handlers.onAutoMatch()} title=${t("fp_editor.auto_match_title")}>
+        <ha-icon icon="mdi:auto-fix"></ha-icon>${t("fp_editor.auto_match_btn")}
       </button>
       <div class="field-row">
         <button class="grow" @click=${() => handlers.onExportJson()}>
-          <ha-icon icon="mdi:download"></ha-icon>导出 JSON
+          <ha-icon icon="mdi:download"></ha-icon>${t("fp_editor.export_json")}
         </button>
-        <label class="file-label grow">导入 JSON
+        <label class="file-label grow">${t("fp_editor.import_json")}
           <input type="file" accept="application/json,.json" @change=${(event: Event) => handlers.onJsonChosen(event)} />
         </label>
       </div>
-      <p class="sheet-note">导出用于备份或迁移到别的设备；导入会整体替换当前户型。</p>
+      <p class="sheet-note">${t("fp_editor.data_sheet_note")}</p>
       ${unassigned.length > 0
         ? html`<p class="warn">
             ${blocked
-              ? "还没有房间关联区域，导出会得到一张全零的户型图。"
-              : `${unassigned.map((room) => room.roomName).join("、")} 没关联区域，这些房间的灯光统计会是 0。`}
+              ? t("fp_editor.data_no_area_warn")
+              : t("fp_editor.data_partial_area_warn", { rooms: unassigned.map((room) => room.roomName).join(sep) })}
           </p>`
         : nothing}
     </div>
   `;
 }
 
-
 function activeFloorName(state: SideState): string {
   const floor = state.doc.floors.find((candidate) => candidate.id === state.activeFloorId);
-  return floor?.name ?? floor?.id ?? "当前楼层";
+  return floor?.name ?? floor?.id ?? tr(state.language, "fp_editor.current_floor");
 }
 
-/**
- * 楼层切换：压成一行。
- *
- * 早先是「每个楼层一颗按钮 + 新建 + 删除」两到三行胶囊，一层户型就占掉 70px。
- * 楼层数一般 1~3，用下拉 + 两个图标按钮足够，删除的二次确认挪到下拉旁边就地展开。
- */
 function renderFloorRow(state: SideState, handlers: SideHandlers): TemplateResult {
-  if (state.doc.floors.length === 0) {
-    return html`<div class="floor-row">
-      <button class="ghost grow" @click=${() => handlers.onAddFloor()}>
-        <ha-icon icon="mdi:plus"></ha-icon>新建楼层
-      </button>
-    </div>`;
-  }
-  return html`<div class="floor-row">
-    <ha-icon class="floor-icon" icon="mdi:layers-outline"></ha-icon>
-    <select
-      .value=${state.activeFloorId ?? ""}
-      title="切换楼层"
-      @change=${(event: Event) => handlers.onPickFloor((event.target as HTMLSelectElement).value)}
-    >
-      ${state.doc.floors.map(
-        (floor) => html`<option value=${floor.id} ?selected=${floor.id === state.activeFloorId}>
-          ${floor.name ?? floor.id}
-        </option>`
-      )}
-    </select>
-    <button class="icon-btn" title="新建楼层" @click=${() => handlers.onAddFloor()}>
-      <ha-icon icon="mdi:plus"></ha-icon>
-    </button>
-    ${state.confirmingDeleteFloor
-      ? html`<button class="icon-btn danger" title="确认删除「${activeFloorName(state)}」及其中全部房间、门窗、家具" @click=${() => handlers.onDeleteFloor()}>
-          <ha-icon icon="mdi:check"></ha-icon>
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => tr(state.language, key, values);
+  const floors = state.doc.floors;
+  if (floors.length <= 1) {
+    return html`
+      <div class="floor-row">
+        <span class="floor-pill">${activeFloorName(state)}</span>
+        <button class="text-btn" @click=${() => handlers.onAddFloor()}>
+          <ha-icon icon="mdi:plus"></ha-icon>${t("fp_editor.add_floor")}
         </button>
-        <button class="icon-btn" title="取消删除" @click=${() => handlers.onCancelDeleteFloor()}>
-          <ha-icon icon="mdi:close"></ha-icon>
-        </button>`
-      : html`<button class="icon-btn" title="删除当前楼层（需再点一次确认，可 Ctrl/Cmd+Z 撤销）" @click=${() => handlers.onDeleteFloor()}>
-          <ha-icon icon="mdi:trash-can-outline"></ha-icon>
-        </button>`}
-  </div>`;
+      </div>
+    `;
+  }
+  return html`
+    <div class="floor-row">
+      <select
+        class="floor-select"
+        title=${t("fp_editor.switch_floor")}
+        @change=${(event: Event) => handlers.onPickFloor((event.target as HTMLSelectElement).value)}
+      >
+        ${floors.map(
+          (floor) =>
+            html`<option value=${floor.id} ?selected=${floor.id === state.activeFloorId}>
+              ${floor.name ?? floor.id}
+            </option>`
+        )}
+      </select>
+      <button class="icon-btn" title=${t("fp_editor.add_floor")} @click=${() => handlers.onAddFloor()}>
+        <ha-icon icon="mdi:plus"></ha-icon>
+      </button>
+      ${state.confirmingDeleteFloor
+        ? html`<button class="icon-btn danger" title=${t("fp_editor.confirm_delete_floor_title", { name: activeFloorName(state) })} @click=${() => handlers.onDeleteFloor()}>
+              <ha-icon icon="mdi:check"></ha-icon>
+            </button>
+            <button class="icon-btn" title=${t("fp_editor.cancel_delete")} @click=${() => handlers.onCancelDeleteFloor()}>
+              <ha-icon icon="mdi:close"></ha-icon>
+            </button>`
+        : html`<button class="icon-btn" title=${t("fp_editor.delete_floor_title")} @click=${() => handlers.onDeleteFloor()}>
+            <ha-icon icon="mdi:trash-can-outline"></ha-icon>
+          </button>`}
+    </div>
+  `;
 }
 
-/** 门窗属性面板：以前选中门窗只有一个"删除"，改开向/换窗型/调宽窄都得重新放一个。 */
-/**
- * 多选面板。
- *
- * 框选或 Shift 点选到两项以上时出现。以前多选只有"拖动一起移、Delete 全删"两种
- * 手势，既看不见也发现不了；这里把可做的动作显式摆出来。
- */
 function renderMultiSelection(state: SideState, handlers: SideHandlers): TemplateResult {
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => tr(state.language, key, values);
   const picked = state.multiSelection;
   if (picked.length < 2) return html`${nothing}`;
   const rooms = picked.filter((item) => item.kind === "room").length;
   const fixtures = picked.length - rooms;
-  const detail = [rooms > 0 ? `${rooms} 间房` : "", fixtures > 0 ? `${fixtures} 个门窗/家具` : ""]
+  const detail = [
+    rooms > 0 ? t("fp_editor.count_rooms", { count: rooms }) : "",
+    fixtures > 0 ? t("fp_editor.count_openings_furn", { count: fixtures }) : ""
+  ]
     .filter(Boolean)
-    .join(" + ");
+    .join(" · ");
   return html`
-    <div class="group">
+    <div class="group multi-group" data-multi-selection>
       <div class="group-title">
-        已选中 ${picked.length} 项
-        ${tip("拖动任意一项会整组一起移动，对齐参考线按第一间房算；按 Esc 取消选择。")}
+        ${t("fp_editor.multi_selected", { count: picked.length })}
+        ${tip(t("fp_editor.multi_tip"))}
       </div>
       <div class="hint">${detail}</div>
       <div class="actions-row">
         <button class="subtle grow" ?disabled=${rooms === 0}
-          title=${rooms === 0 ? "复制只对房间生效：门窗和家具请单独复制" : "每间房复制一份并错开半米"}
+          title=${rooms === 0 ? t("fp_editor.multi_dup_disabled_title") : t("fp_editor.multi_dup_title")}
           @click=${() => handlers.onDuplicateSelection()}>
-          <ha-icon icon="mdi:content-copy"></ha-icon>复制所选
+          <ha-icon icon="mdi:content-copy"></ha-icon>${t("fp_editor.duplicate_selected")}
         </button>
         <button class="danger" @click=${() => handlers.onDeleteMultiSelection()}>
-          <ha-icon icon="mdi:trash-can-outline"></ha-icon>删除
+          <ha-icon icon="mdi:trash-can-outline"></ha-icon>${t("fp_editor.ctx_delete")}
         </button>
       </div>
     </div>
@@ -529,6 +532,7 @@ function renderMultiSelection(state: SideState, handlers: SideHandlers): Templat
 }
 
 function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): TemplateResult {
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => tr(state.language, key, values);
   const selection = state.selection;
   if (!selection || (selection.kind !== "door" && selection.kind !== "window")) return html`${nothing}`;
   const floor = state.doc.floors.find((candidate) => candidate.id === selection.floorId);
@@ -541,11 +545,10 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
   const win = !isDoor ? (item as FloorplanDocWindow) : null;
   const patch = (values: Record<string, unknown>) => handlers.onPatchFixture(selection.kind as "door" | "window", selection.id, values);
   const labelScale = item.labelScale ?? state.labelScales.fixture;
-  // 离墙的门窗：画布上只有一个橙色十字，仪表盘上干脆不画——在这里说清楚为什么、怎么办
   const offWall = state.orphaned
-    ? html`<p class="warn" role="status">
-        这${isDoor ? "扇门" : "扇窗"}不在任何墙上，仪表盘上不会显示。把它拖到墙边会自动吸附回去；不需要了就删除。
-      </p>`
+    ? html`<div class="orphan-banner" role="alert">
+        ${isDoor ? t("fp_editor.orphan_door_warn") : t("fp_editor.orphan_window_warn")}
+      </div>`
     : nothing;
   const slider = (
     caption: string,
@@ -563,7 +566,6 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
       <span class="slider-value">${show(value)}</span>
     </div>
   `;
-  // 外观：门扇 / 窗框的材质与颜色。门洞不装扇，窗洞不装框，都没有外观可配
   const doorMaterial = door?.material ?? ((door?.kind ?? "single") === "sliding" ? "glass" : "wood");
   const windowMaterial = win?.material ?? "paint";
   const appearance = isDoor
@@ -572,12 +574,12 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
       : html`
           <section class="group appearance-group" data-appearance>
             <div class="group-title">
-              外观
-              ${tip("颜色在平面图和立体图里都生效。材质决定立体图里门扇的样子：玻璃门带框透光，推拉门默认是玻璃。")}
+              ${t("fp_editor.appearance")}
+              ${tip(t("fp_editor.door_appearance_tip"))}
             </div>
-            ${choiceField("门扇材质", doorMaterial, DOOR_MATERIAL_OPTIONS, (value) => patch({ material: value }))}
-            ${colorField("门的颜色", door?.color, DEFAULT_OPENING_COLORS[doorMaterial as OpeningMaterial], (color) =>
-              patch({ color })
+            ${choiceField(t("fp_editor.door_material"), doorMaterial, doorMaterialOptions(state.language), (value) => patch({ material: value }), undefined, state.language)}
+            ${colorField(t("fp_editor.door_color"), door?.color, DEFAULT_OPENING_COLORS[doorMaterial as OpeningMaterial], (color) =>
+              patch({ color }), state.language
             )}
           </section>
         `
@@ -586,136 +588,142 @@ function renderSelectedWallFixture(state: SideState, handlers: SideHandlers): Te
       : html`
           <section class="group appearance-group" data-appearance>
             <div class="group-title">
-              外观
-              ${tip("窗框的材质与颜色，在平面图和立体图里都生效；玻璃的颜色随主题，不用单独配。")}
+              ${t("fp_editor.appearance")}
+              ${tip(t("fp_editor.window_appearance_tip"))}
             </div>
-            ${choiceField("窗框材质", windowMaterial, WINDOW_MATERIAL_OPTIONS, (value) => patch({ material: value }))}
-            ${colorField("窗框颜色", win?.color, DEFAULT_OPENING_COLORS[windowMaterial as OpeningMaterial], (color) =>
-              patch({ color })
+            ${choiceField(t("fp_editor.window_material"), windowMaterial, windowMaterialOptions(state.language), (value) => patch({ material: value }), undefined, state.language)}
+            ${colorField(t("fp_editor.window_color"), win?.color, DEFAULT_OPENING_COLORS[windowMaterial as OpeningMaterial], (color) =>
+              patch({ color }), state.language
             )}
           </section>
         `;
+  const doorKinds = doorKindOptions(state.language);
+  const windowKinds = windowKindOptions(state.language);
   return html`
     ${offWall}
     ${appearance}
     <div class="group">
       <div class="group-title">
-        ${isDoor ? "门" : "窗"}
-        ${tip("门窗贴在墙上：拖动会沿墙滑动；拖离墙超过半米时保持原位不动。")}
+        ${isDoor ? t("fp_editor.tool_door") : t("fp_editor.tool_window")}
+        ${tip(t("fp_editor.opening_tip"))}
       </div>
-      <label class="field-label">名称
+      <label class="field-label">${t("fp_editor.name")}
         <input
+          class="fixture-name"
           .value=${item.name ?? ""}
-          placeholder=${isDoor ? "例如：入户门" : "例如：客厅落地窗"}
+          placeholder=${isDoor ? t("fp_editor.door_name_placeholder") : t("fp_editor.window_name_placeholder")}
           @change=${(event: Event) => patch({ name: (event.target as HTMLInputElement).value })}
         />
       </label>
       ${isDoor
         ? html`
-            <label class="field-label">门型
+            <label class="field-label">${t("fp_editor.door_kind")}
               <select
                 .value=${door?.kind ?? "single"}
                 @change=${(event: Event) => patch({ kind: (event.target as HTMLSelectElement).value })}
               >
-                ${DOOR_KIND_OPTIONS.map(
+                ${doorKinds.map(
                   (option) => html`<option value=${option.value} ?selected=${(door?.kind ?? "single") === option.value}>${option.label}</option>`
                 )}
               </select>
             </label>
-            <div class="field-row">
-              <label class="field-label grow">铰链
-                <select
-                  .value=${door?.hinge ?? "start"}
-                  @change=${(event: Event) => patch({ hinge: (event.target as HTMLSelectElement).value })}
-                >
-                  <option value="start" ?selected=${(door?.hinge ?? "start") === "start"}>左侧</option>
-                  <option value="end" ?selected=${door?.hinge === "end"}>右侧</option>
-                </select>
-              </label>
-              <label class="field-label grow">开向
-                <select
-                  .value=${door?.swing ?? "in"}
-                  @change=${(event: Event) => patch({ swing: (event.target as HTMLSelectElement).value })}
-                >
-                  <option value="in" ?selected=${(door?.swing ?? "in") === "in"}>向内</option>
-                  <option value="out" ?selected=${door?.swing === "out"}>向外</option>
-                </select>
-              </label>
-            </div>
-            ${slider("宽度", item.width ?? 0, 0.4, 3, 0.05, (next) => patch({ width: next }))}
+            ${(door?.kind ?? "single") === "single"
+              ? html`
+                  <div class="row">
+                    <label class="field-label grow">${t("fp_editor.hinge")}
+                      <select
+                        .value=${door?.hinge ?? "start"}
+                        @change=${(event: Event) => patch({ hinge: (event.target as HTMLSelectElement).value })}
+                      >
+                        <option value="start" ?selected=${(door?.hinge ?? "start") === "start"}>${t("fp_editor.hinge_left")}</option>
+                        <option value="end" ?selected=${door?.hinge === "end"}>${t("fp_editor.hinge_right")}</option>
+                      </select>
+                    </label>
+                    <label class="field-label grow">${t("fp_editor.swing")}
+                      <select
+                        .value=${door?.swing ?? "in"}
+                        @change=${(event: Event) => patch({ swing: (event.target as HTMLSelectElement).value })}
+                      >
+                        <option value="in" ?selected=${(door?.swing ?? "in") === "in"}>${t("fp_editor.swing_in")}</option>
+                        <option value="out" ?selected=${door?.swing === "out"}>${t("fp_editor.swing_out")}</option>
+                      </select>
+                    </label>
+                  </div>
+                `
+              : nothing}
+            ${slider(t("fp_editor.width"), item.width ?? 0, 0.4, 3, 0.05, (next) => patch({ width: next }))}
             ${heightField({
-              caption: "门高",
+              caption: t("fp_editor.door_height"),
               value: door?.height,
               fallback: DEFAULT_DOOR_HEIGHT_M,
-              min: 1.6,
-              max: 3,
+              min: 1.5,
+              max: 3.5,
               apply: (next) => patch({ height: next }),
-              tip: "门洞的高度：立体图按它画门扇与门头，平面图不表达。"
+              tip: t("fp_editor.door_height_tip"),
+              language: state.language
             })}
             ${(door?.kind ?? "single") !== "opening"
-              ? choiceField("开启状态", door?.state ?? "closed", DOOR_STATE_OPTIONS, (value) => patch({ state: value }))
+              ? choiceField(t("fp_editor.door_state"), door?.state ?? "closed", doorStateOptions(state.language), (value) => patch({ state: value }), undefined, state.language)
               : nothing}
           `
         : html`
-            <label class="field-label">窗型
+            <label class="field-label">${t("fp_editor.window_kind")}
               <select
                 .value=${win?.kind ?? "fixed"}
                 @change=${(event: Event) => patch({ kind: (event.target as HTMLSelectElement).value })}
               >
-                ${WINDOW_KIND_OPTIONS.map(
+                ${windowKinds.map(
                   (option) => html`<option value=${option.value} ?selected=${(win?.kind ?? "fixed") === option.value}>${option.label}</option>`
                 )}
               </select>
             </label>
-            ${slider("宽度", item.width ?? 0, 0.3, 6, 0.05, (next) => patch({ width: next }))}
+            ${slider(t("fp_editor.width"), item.width ?? 0, 0.3, 6, 0.05, (next) => patch({ width: next }))}
             ${heightField({
-              caption: "窗高",
+              caption: t("fp_editor.window_height"),
               value: win?.height,
               fallback: DEFAULT_WINDOW_HEIGHT_M,
               min: 0.3,
               max: 3,
               apply: (next) => patch({ height: next }),
-              tip: "立体图按它画玻璃的高度；平面图上窗台高决定线型（高窗虚线、落地窗加粗）。"
+              tip: t("fp_editor.window_height_tip"),
+              language: state.language
             })}
             ${heightField({
-              caption: "窗台高",
+              caption: t("fp_editor.window_sill"),
               value: win?.sill,
               fallback: DEFAULT_WINDOW_SILL_M,
               min: 0,
               max: 2.2,
               apply: (next) => patch({ sill: next }),
-              tip: "窗底离地多高：≥ 1.5 米的窗在平面图上画虚线，≤ 0.1 米（落地窗）加粗。"
+              tip: t("fp_editor.window_sill_tip"),
+              language: state.language
             })}
           `}
-      ${slider("标注字号", labelScale, 0.5, 2.5, 0.05, (next) => patch({ labelScale: next }), (next) => `${Math.round(next * 100)}%`)}
+      ${slider(t("fp_editor.label_scale"), labelScale, 0.5, 2.5, 0.05, (next) => patch({ labelScale: next }), (next) => `${Math.round(next * 100)}%`)}
       <div class="actions-row">
         <span class="grow"></span>
         <button class="danger" @click=${() => handlers.onDeleteSelection()}>
-          <ha-icon icon="mdi:trash-can-outline"></ha-icon>删除${isDoor ? "门" : "窗"}
+          <ha-icon icon="mdi:trash-can-outline"></ha-icon>${isDoor ? t("fp_editor.delete_door") : t("fp_editor.delete_window")}
         </button>
       </div>
     </div>
-    ${renderOpeningDeviceGroup(state, handlers, selection.kind as "door" | "window", item.entity)}
+    ${renderWallFixtureDevice(state, handlers, isDoor ? "door" : "window", item.entity)}
   `;
 }
 
-/**
- * 门窗的「设备」面板：门磁、智能锁、车库门电机、窗帘电机都挂在这里。
- *
- * 早先门窗面板只有尺寸与外观，用户想给入户门绑一把智能锁只能干瞪眼——
- * 文档类型、几何层、仪表盘的徽标与点击早就支持 `entity` 了，唯独编辑器没有入口。
- */
-function renderOpeningDeviceGroup(
+function renderWallFixtureDevice(
   state: SideState,
   handlers: SideHandlers,
   kind: "door" | "window",
   currentEntity: string | undefined
 ): TemplateResult {
+  const t = (key: TranslationKey) => tr(state.language, key);
   const selection = state.selection;
   if (!selection) return html`${nothing}`;
-  const filter = state.entityFilters.get(entityFilterKey(selection.floorId, selection.kind, selection.id)) ?? EMPTY_ENTITY_FILTER;
+  const filter = state.entityFilters.get(entityFilterKey(selection.floorId, kind, selection.id)) ?? EMPTY_ENTITY_FILTER;
+  const domains = kind === "door" ? DOMAIN_BY_KIND.door : DOMAIN_BY_KIND.window;
   const ranked = rankEntityOptions(state.entities, {
-    domains: DOMAIN_BY_KIND[kind] ?? [],
+    domains,
     roomAreaId: state.roomAreaId,
     current: currentEntity,
     filter,
@@ -725,16 +733,14 @@ function renderOpeningDeviceGroup(
   return html`
     <section class="group fixture-group">
       <div class="group-title">
-        设备
-        ${tip(kind === "door"
-          ? "给这樘门绑上智能锁、门磁或车库门电机：绑定后在户型图上点这樘门就能直接控制，徽标会显示门锁状态。"
-          : "给这扇窗绑上窗帘电机或窗磁：绑定后在户型图上点这扇窗就能直接控制。")}
+        ${t("fp_editor.device")}
+        ${tip(kind === "door" ? t("fp_editor.door_device_tip") : t("fp_editor.window_device_tip"))}
       </div>
       ${currentEntity
-        ? renderBoundCard(currentEntity, current, state.areaNames, () => handlers.onBindFixtureEntity(kind, selection.id, ""))
+        ? renderBoundCard(currentEntity, current, state.areaNames, () => handlers.onBindFixtureEntity(kind, selection.id, ""), state.language)
         : nothing}
       ${renderEntityPicker(
-        { current: currentEntity, ranked, entities: state.entities, filter, areaNames: state.areaNames },
+        { current: currentEntity, ranked, entities: state.entities, filter, areaNames: state.areaNames, language: state.language },
         {
           onBind: (entityId) => handlers.onBindFixtureEntity(kind, selection.id, entityId),
           onFilter: (patch) => handlers.onEntityFilter(entityFilterKey(selection.floorId, kind, selection.id), patch)
@@ -744,47 +750,50 @@ function renderOpeningDeviceGroup(
   `;
 }
 
-const DOOR_KIND_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "single", label: "单开" },
-  { value: "double", label: "双开" },
-  { value: "sliding", label: "推拉" },
-  { value: "opening", label: "门洞" }
-];
+function doorKindOptions(language?: string): Array<{ value: string; label: string }> {
+  return [
+    { value: "single", label: tr(language, "fp_editor.door_single") },
+    { value: "double", label: tr(language, "fp_editor.door_double") },
+    { value: "sliding", label: tr(language, "fp_editor.door_sliding") },
+    { value: "opening", label: tr(language, "fp_editor.door_opening") }
+  ];
+}
 
-const WINDOW_KIND_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "fixed", label: "固定窗" },
-  { value: "sliding", label: "推拉窗" },
-  { value: "casement", label: "平开窗" },
-  { value: "opening", label: "窗洞" }
-];
+function windowKindOptions(language?: string): Array<{ value: string; label: string }> {
+  return [
+    { value: "fixed", label: tr(language, "fp_editor.win_fixed") },
+    { value: "sliding", label: tr(language, "fp_editor.win_sliding") },
+    { value: "casement", label: tr(language, "fp_editor.win_casement") },
+    { value: "opening", label: tr(language, "fp_editor.win_opening") }
+  ];
+}
 
 function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResult {
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => tr(state.language, key, values);
   const selection = state.selection;
   const selectedRoom =
     selection?.kind === "room" ? state.floorRooms.find((room) => room.id === selection.id) : null;
   if (!selectedRoom) return html`${nothing}`;
-  const roomName = selectedRoom.name || "这个房间";
+  const roomName = selectedRoom.name || t("fp_editor.this_room");
   return html`
     <div class="group">
       <div class="group-title">
-        房间
-        ${tip(selectedRoom.outdoor
-          ? "户外区域在立体图里画成栏杆，不强制关联 区域。"
-          : "关联区域后，仪表盘户型图才会统计该房间的灯具状态；房间名与区域名同名时，改名会自动关联。")}
+        ${t("fp_editor.ctx_room")}
+        ${tip(selectedRoom.outdoor ? t("fp_editor.room_outdoor_tip") : t("fp_editor.room_area_tip"))}
       </div>
-      <label class="field-label">名称
+      <label class="field-label">${t("fp_editor.name")}
         <input
           class="room-name"
           .value=${selectedRoom.name || ""}
-          placeholder="例如：客厅"
+          placeholder=${t("fp_editor.room_name_placeholder")}
           @change=${(event: Event) =>
             handlers.onRenameRoom(selectedRoom.id, (event.target as HTMLInputElement).value)}
         />
       </label>
-      <label class="field-label">区域
+      <label class="field-label">${t("fp_editor.area")}
         <select @change=${(event: Event) =>
           handlers.onAssignArea(selectedRoom.id, (event.target as HTMLSelectElement).value)}>
-          <option value="">（不关联）</option>
+          <option value="">${t("fp_editor.no_area_option")}</option>
           ${state.areas.map(
             (area) => html`<option value=${area.id} ?selected=${selectedRoom.area === area.id}>${area.name}</option>`
           )}
@@ -793,7 +802,7 @@ function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResu
       ${selectedRoom.area
         ? nothing
         : html`<button class="wide subtle" @click=${() => handlers.onCreateArea(selectedRoom.id)}>
-            <ha-icon icon="mdi:plus-box-outline"></ha-icon>新建「${roomName}」区域并关联
+            <ha-icon icon="mdi:plus-box-outline"></ha-icon>${t("fp_editor.create_and_link_area", { name: roomName })}
           </button>`}
       <label class="checkbox"
         ><input
@@ -801,23 +810,20 @@ function renderRoomGroup(state: SideState, handlers: SideHandlers): TemplateResu
           .checked=${selectedRoom.outdoor === true}
           @change=${(event: Event) =>
             handlers.onSetRoomOutdoor(selectedRoom.id, (event.target as HTMLInputElement).checked)}
-        />户外区域（阳台 / 露台 / 花园 / 车库）</label
+        />${t("fp_editor.outdoor_checkbox")}</label
       >
       <div class="actions-row">
         <span class="grow"></span>
         <button class="danger" @click=${() => handlers.onDeleteSelection()}>
-          <ha-icon icon="mdi:trash-can-outline"></ha-icon>删除房间
+          <ha-icon icon="mdi:trash-can-outline"></ha-icon>${t("fp_editor.ctx_delete_room")}
         </button>
       </div>
     </div>
   `;
 }
 
-/**
- * 房间的地板与墙面：材质 + 颜色，各管各的。
- * 户外区域没有墙面（立体里是栏杆），只给地板；墙面的自定义只在立体图里生效。
- */
 function renderRoomAppearance(state: SideState, handlers: SideHandlers): TemplateResult {
+  const t = (key: TranslationKey) => tr(state.language, key);
   const selection = state.selection;
   const room = selection?.kind === "room" ? state.floorRooms.find((candidate) => candidate.id === selection.id) : null;
   if (!room) return html`${nothing}`;
@@ -847,27 +853,26 @@ function renderRoomAppearance(state: SideState, handlers: SideHandlers): Templat
   return html`
     <section class="group appearance-group" data-appearance>
       <div class="group-title">
-        地板与墙面
-        ${tip("地板颜色在平面图和立体图里都生效；材质是立体图里的质感。墙面只在立体图里生效——平面图上的墙带保持中性，房间才分得清。")}
+        ${t("fp_editor.floor_wall")}
+        ${tip(t("fp_editor.floor_wall_tip"))}
       </div>
-      ${choiceField("地板材质", floorMaterial, FLOOR_MATERIAL_OPTIONS, (value) => setFloor({ material: value }))}
-      ${colorField("地板颜色", floor.color, DEFAULT_FLOOR_COLORS[floorMaterial], (color) => setFloor({ color }))}
+      ${choiceField(t("fp_editor.floor_material"), floorMaterial, floorMaterialOptions(state.language), (value) => setFloor({ material: value }), undefined, state.language)}
+      ${colorField(t("fp_editor.floor_color"), floor.color, DEFAULT_FLOOR_COLORS[floorMaterial], (color) => setFloor({ color }), state.language)}
       ${room.outdoor
         ? nothing
         : html`
-            ${choiceField("墙面材质", wallMaterial, WALL_MATERIAL_OPTIONS, (value) => setWall({ material: value }))}
-            ${colorField("墙面颜色", wall.color, DEFAULT_WALL_COLORS[wallMaterial], (color) => setWall({ color }))}
+            ${choiceField(t("fp_editor.wall_material"), wallMaterial, wallMaterialOptions(state.language), (value) => setWall({ material: value }), undefined, state.language)}
+            ${colorField(t("fp_editor.wall_color"), wall.color, DEFAULT_WALL_COLORS[wallMaterial], (color) => setWall({ color }), state.language)}
           `}
       ${customized
         ? html`<button class="subtle wide" @click=${() => handlers.onApplyRoomStyleToAll(room.id)}>
-            <ha-icon icon="mdi:check-all"></ha-icon>把地板与墙面应用到全部房间
+            <ha-icon icon="mdi:check-all"></ha-icon>${t("fp_editor.apply_all_rooms")}
           </button>`
         : nothing}
     </section>
   `;
 }
 
-/** 选中家具时的设备面板：复用 fixture-group 的渲染，宿主只做数据装配。 */
 function renderSelectedFixture(state: SideState, handlers: SideHandlers): TemplateResult {
   const selection = state.selection;
   if (!selection || selection.kind !== "furniture") return html`${nothing}`;
@@ -885,7 +890,8 @@ function renderSelectedFixture(state: SideState, handlers: SideHandlers): Templa
         roomAreaId: state.roomAreaId,
         areaNames: state.areaNames,
         labelScale: furniture.labelScale ?? state.labelScales.furniture,
-        filter
+        filter,
+        language: state.language
       },
       {
         onBindEntity: handlers.onBindEntity,
@@ -903,13 +909,15 @@ function renderSelectedFixture(state: SideState, handlers: SideHandlers): Templa
       furniture.type,
       furniture.style,
       light !== null || Boolean(furniture.light),
-      (style) => handlers.onSetFurnitureStyle(selection.id, style)
+      (style) => handlers.onSetFurnitureStyle(selection.id, style),
+      state.language
     )}
   `;
 }
 
 /** 标注字号与显示档位：全局视觉调参，收进「显示」弹层。随文档保存，仪表盘同步生效。 */
 function renderLabelSheet(state: SideState, handlers: SideHandlers): TemplateResult {
+  const t = (key: TranslationKey) => tr(state.language, key);
   const mode = state.doc.labelMode ?? "full";
   const category = (kind: "room" | "furniture" | "fixture", label: string) => {
     const value = state.labelScales[kind];
@@ -923,22 +931,22 @@ function renderLabelSheet(state: SideState, handlers: SideHandlers): TemplateRes
   return html`
     <div class="sheet-section">
       <label class="select-row">
-        <span>标注内容</span>
+        <span>${t("fp_editor.label_content")}</span>
         <select @change=${(event: Event) => handlers.onLabelMode((event.target as HTMLSelectElement).value)}>
-          <option value="full" ?selected=${mode === "full"}>房间名 + 面积 + 灯数</option>
-          <option value="name" ?selected=${mode === "name"}>仅房间名</option>
-          <option value="hidden" ?selected=${mode === "hidden"}>隐藏标注</option>
+          <option value="full" ?selected=${mode === "full"}>${t("fp_editor.label_mode_full")}</option>
+          <option value="name" ?selected=${mode === "name"}>${t("fp_editor.label_mode_name")}</option>
+          <option value="hidden" ?selected=${mode === "hidden"}>${t("fp_editor.label_mode_hidden")}</option>
         </select>
       </label>
-      ${category("room", "房间名")}
-      ${category("fixture", "门窗")}
-      ${category("furniture", "家具")}
+      ${category("room", t("fp_editor.label_cat_room"))}
+      ${category("fixture", t("fp_editor.label_cat_fixture"))}
+      ${category("furniture", t("fp_editor.label_cat_furniture"))}
       <p class="sheet-note">
-        这三档是「这类东西默认多大」。选中单个房间 / 门窗 / 家具时，侧栏里还能单独再调它的字号，单件优先于分类。
-        设置随户型文档保存，仪表盘上的户型图同步生效。
+        ${t("fp_editor.label_note_1")}
+        ${t("fp_editor.label_note_2")}
       </p>
       <label class="select-row ceiling-row">
-        <span>本层层高</span>
+        <span>${t("fp_editor.ceiling_height")}</span>
         <input
           class="ceiling-height"
           type="number"
@@ -951,11 +959,11 @@ function renderLabelSheet(state: SideState, handlers: SideHandlers): TemplateRes
           )}
           @change=${(event: Event) => handlers.onSetCeilingHeight(Number((event.target as HTMLInputElement).value))}
         />
-        <span class="unit">米</span>
+        <span class="unit">${t("fp_editor.unit_m")}</span>
       </label>
-      <p class="sheet-note">立体图切到全高时按这个高度立墙；默认 2.7 米，常规住宅 2.2–4.5 米。</p>
+      <p class="sheet-note">${t("fp_editor.ceiling_note")}</p>
       <label class="select-row ceiling-row">
-        <span>墙厚</span>
+        <span>${t("fp_editor.wall_thickness")}</span>
         <input
           class="ceiling-height wall-thickness"
           type="number"
@@ -965,116 +973,111 @@ function renderLabelSheet(state: SideState, handlers: SideHandlers): TemplateRes
           .value=${String(state.doc.wallThickness ?? WALL_THICKNESS_M)}
           @change=${(event: Event) => handlers.onSetWallThickness(Number((event.target as HTMLInputElement).value))}
         />
-        <span class="unit">米</span>
+        <span class="unit">${t("fp_editor.unit_m")}</span>
       </label>
-      <p class="sheet-note">平面图的墙带与门窗洞口、立体图的墙体与门窗套都按它画，整份户型共用；默认 0.12 米，可填 0.05–0.4。</p>
+      <p class="sheet-note">${t("fp_editor.wall_thickness_note")}</p>
     </div>
   `;
 }
 
 /** 引导进度（顶栏细条用）：返回当前步骤序号与完成数。 */
 export function guideProgress(state: SideState): { current: number; done: number; total: number; label: string } {
+  const t = (key: TranslationKey) => tr(state.language, key);
   const hasRooms = state.floorRooms.length > 0;
   const hasFurniture = (state.doc.floors.find((floor) => floor.id === state.activeFloorId)?.furniture ?? []).length > 0;
   const hasArea = hasAnyAreaAssignment(state.doc);
   const steps: Array<{ label: string; done: boolean }> = [
-    { label: "上传底图", done: state.image !== null || hasRooms },
-    { label: "画房间", done: hasRooms },
-    { label: "放门窗与家具", done: hasFurniture },
-    { label: "关联区域", done: hasArea },
-    { label: "保存", done: !state.dirty && hasArea }
+    { label: t("fp_editor.step_upload"), done: state.image !== null || hasRooms },
+    { label: t("fp_editor.step_draw"), done: hasRooms },
+    { label: t("fp_editor.step_furnish"), done: hasFurniture },
+    { label: t("fp_editor.step_area"), done: hasArea },
+    { label: t("fp_editor.step_save"), done: !state.dirty && hasArea }
   ];
   const done = steps.filter((step) => step.done).length;
   const current = Math.min(steps.findIndex((step) => !step.done), steps.length - 1);
   return { current: current < 0 ? steps.length - 1 : current, done, total: steps.length, label: steps[current < 0 ? steps.length - 1 : current].label };
 }
 
-/**
- * 新手引导的当前一步，只渲染一条。
- *
- * 原先这里是五步清单，折叠在侧栏底部仍占一整块。既然顶栏已经有进度细条，
- * 侧栏只需要回答「我现在该点哪里」——把当前那一步做成按钮就够了。
- * 只在空态出现：一旦选中了对象，用户显然已经知道该干什么。
- */
 function renderNextStep(state: SideState, handlers: SideHandlers): TemplateResult {
+  const t = (key: TranslationKey) => tr(state.language, key);
   const hasRooms = state.floorRooms.length > 0;
+  const hasFixtures = state.doc.floors.some(
+    (floor) => (floor.doors?.length ?? 0) + (floor.windows?.length ?? 0) + (floor.furniture?.length ?? 0) > 0
+  );
   const hasArea = hasAnyAreaAssignment(state.doc);
   const steps = [
     {
-      done: state.image !== null || hasRooms,
-      label: "沿底图画出第一个房间",
-      hint: "按 R 开始，点出墙面拐点，点回起点闭合",
+      done: hasRooms,
+      label: t("fp_editor.next_draw_label"),
+      hint: t("fp_editor.next_draw_hint"),
       onClick: () => handlers.onGuideTool("room")
     },
     {
-      done: hasRooms,
-      label: "放门窗与家具",
-      hint: "顶栏切到「门」「窗」「家具」后在图上点位置",
+      done: hasFixtures,
+      label: t("fp_editor.next_furnish_label"),
+      hint: t("fp_editor.next_furnish_hint"),
       onClick: () => handlers.onGuideTool("furniture")
     },
     {
       done: hasArea,
-      label: "把房间关联到 区域",
-      hint: "关联后仪表盘才统计得了这间房的灯",
+      label: t("fp_editor.next_area_label"),
+      hint: t("fp_editor.next_area_hint"),
       onClick: () => handlers.onGuidePickRoom()
     },
     {
       done: !state.dirty && hasArea,
-      label: "保存到仪表盘",
-      hint: "写入 www/floorplan.json，户型图立即生效",
+      label: t("fp_editor.next_save_label"),
+      hint: t("fp_editor.next_save_hint"),
       onClick: () => handlers.onSave()
     }
   ];
-  const current = steps.find((step) => !step.done);
-  if (!current) return html`${nothing}`;
-  return html`<button class="next-step" @click=${current.onClick}>
-    <span class="next-step-tag">下一步</span>
-    <span class="next-step-text">
-      <span class="next-step-label">${current.label}</span>
-      <span class="next-step-hint">${current.hint}</span>
-    </span>
-    <ha-icon icon="mdi:arrow-right"></ha-icon>
-  </button>`;
+  const next = steps.find((step) => !step.done);
+  if (!next) return html`${nothing}`;
+  return html`
+    <button class="next-step" @click=${next.onClick}>
+      <span class="next-step-tag">${t("fp_editor.next_step_tag")}</span>
+      <strong>${next.label}</strong>
+      <span class="next-step-hint">${next.hint}</span>
+    </button>
+  `;
 }
 
-/** 无选中项时的空态：告诉用户"在这里能改什么"，而不是一列空白卡片。 */
 function renderEmptyState(state: SideState): TemplateResult {
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => tr(state.language, key, values);
   const floor = state.doc.floors.find((candidate) => candidate.id === state.activeFloorId);
   const counts = {
     rooms: floor?.rooms.length ?? 0,
-    furniture: floor?.furniture?.length ?? 0,
-    fixtures: (floor?.doors?.length ?? 0) + (floor?.windows?.length ?? 0)
+    fixtures: (floor?.doors?.length ?? 0) + (floor?.windows?.length ?? 0),
+    furniture: floor?.furniture?.length ?? 0
   };
   return html`
-    <div class="empty-state">
+    <div class="side-empty">
       <ha-icon icon="mdi:cursor-default-click-outline"></ha-icon>
-      <p class="empty-title">${counts.rooms === 0 ? "还没画房间" : "点选画布上的对象"}</p>
-      <p class="empty-hint">
-        ${counts.rooms === 0
-          ? "按 R 沿底图点出房间边线，点回起点闭合；或先在「底图」里上传户型图让 AI 识别。"
-          : "房间、门窗、家具都可以点选后在这里改属性；也可以直接右键对象打开快捷菜单。"}
+      <p class="empty-title">${counts.rooms === 0 ? t("fp_editor.empty_no_rooms") : t("fp_editor.empty_pick_title")}</p>
+      <p class="empty-desc">
+        ${counts.rooms === 0 ? t("fp_editor.empty_no_rooms_desc") : t("fp_editor.empty_pick_desc")}
       </p>
       ${counts.rooms > 0
         ? html`<div class="empty-stats">
-            <span>${counts.rooms} 间房</span>
-            <span>${counts.fixtures} 个门窗</span>
-            <span>${counts.furniture} 件家具</span>
+            <span>${t("fp_editor.stat_rooms", { count: counts.rooms })}</span>
+            <span>${t("fp_editor.stat_fixtures", { count: counts.fixtures })}</span>
+            <span>${t("fp_editor.stat_furniture", { count: counts.furniture })}</span>
           </div>`
         : nothing}
     </div>
   `;
 }
 
-/** 设置弹层：三个低频分栏，覆盖侧栏显示，关掉就回到属性面板。 */
 function renderSheet(state: SideState, handlers: SideHandlers): TemplateResult {
   if (!state.sheet) return html`${nothing}`;
+  const t = (key: TranslationKey) => tr(state.language, key);
   const tabs: Array<{ key: SheetTab; label: string; icon: string }> = [
-    { key: "base", label: "底图", icon: "mdi:image-outline" },
-    { key: "labels", label: "显示", icon: "mdi:format-size" },
-    { key: "data", label: "数据", icon: "mdi:database-outline" }
+    { key: "base", label: t("fp_editor.sheet_base"), icon: "mdi:image-outline" },
+    { key: "labels", label: t("fp_editor.sheet_labels"), icon: "mdi:format-size" },
+    { key: "data", label: t("fp_editor.sheet_data"), icon: "mdi:database-outline" }
   ];
   return html`
-    <div class="sheet" role="dialog" aria-label="设置">
+    <div class="sheet" role="dialog" aria-label=${t("fp_editor.sheet_dialog_aria")}>
       <div class="sheet-head">
         <div class="sheet-tabs">
           ${tabs.map(
@@ -1087,7 +1090,7 @@ function renderSheet(state: SideState, handlers: SideHandlers): TemplateResult {
             </button>`
           )}
         </div>
-        <button class="icon-btn" title="关闭（Esc）" @click=${() => handlers.onCloseSheet()}>
+        <button class="icon-btn" title=${t("fp_editor.close_esc")} @click=${() => handlers.onCloseSheet()}>
           <ha-icon icon="mdi:close"></ha-icon>
         </button>
       </div>
@@ -1101,6 +1104,7 @@ function renderSheet(state: SideState, handlers: SideHandlers): TemplateResult {
 }
 
 export function renderSidePanel(state: SideState, handlers: SideHandlers): TemplateResult {
+  const t = (key: TranslationKey) => tr(state.language, key);
   const selection = state.selection;
   const multiSelected = state.multiSelection.length >= 2;
   const nothingSelected = !multiSelected && !selection;
@@ -1109,15 +1113,15 @@ export function renderSidePanel(state: SideState, handlers: SideHandlers): Templ
       <div class="side-head">
         ${renderFloorRow(state, handlers)}
         <div class="side-tools">
-          <button class=${`icon-btn ${state.sheet === "base" ? "active" : ""}`} title="底图 · 上传 / AI 识别 / 校准比例"
+          <button class=${`icon-btn ${state.sheet === "base" ? "active" : ""}`} title=${t("fp_editor.sheet_base_title")}
             @click=${() => handlers.onSheet(state.sheet === "base" ? null : "base")}>
             <ha-icon icon="mdi:image-outline"></ha-icon>
           </button>
-          <button class=${`icon-btn ${state.sheet === "labels" ? "active" : ""}`} title="显示 · 标注字号与内容"
+          <button class=${`icon-btn ${state.sheet === "labels" ? "active" : ""}`} title=${t("fp_editor.sheet_labels_title")}
             @click=${() => handlers.onSheet(state.sheet === "labels" ? null : "labels")}>
             <ha-icon icon="mdi:format-size"></ha-icon>
           </button>
-          <button class=${`icon-btn ${state.sheet === "data" ? "active" : ""}`} title="数据 · 导入导出 / 一键匹配设备"
+          <button class=${`icon-btn ${state.sheet === "data" ? "active" : ""}`} title=${t("fp_editor.sheet_data_title")}
             @click=${() => handlers.onSheet(state.sheet === "data" ? null : "data")}>
             <ha-icon icon="mdi:database-outline"></ha-icon>
           </button>
@@ -1126,9 +1130,7 @@ export function renderSidePanel(state: SideState, handlers: SideHandlers): Templ
 
       <div class="side-body">
         ${multiSelected
-          ? // 多选时只给批量动作：此时再铺一张单选属性面板，
-            // 用户会以为改的是"那一个"，而实际作用对象是整组
-            renderMultiSelection(state, handlers)
+          ? renderMultiSelection(state, handlers)
           : html`
               ${renderRoomGroup(state, handlers)}
               ${renderRoomAppearance(state, handlers)}
@@ -1140,16 +1142,15 @@ export function renderSidePanel(state: SideState, handlers: SideHandlers): Templ
 
       ${state.message ? html`<div class="message">${state.message}</div>` : nothing}
       ${state.busy ? html`<div class="message busy">${state.busy}</div>` : nothing}
-      <!-- 保存被拦的原因要一直摆着：原来只在点了保存之后才说，右下角那个按钮看上去一直是能点的 -->
       ${state.saveBlocked
         ? html`<div class="message warn" role="status">${state.saveBlocked}</div>`
         : nothing}
 
       <div class="side-foot">
-        ${state.dirty ? html`<span class="dirty-dot" title="有改动还没保存到仪表盘">未保存</span>` : nothing}
-        <button class="primary grow" title="写入 HA 的 www/floorplan.json，仪表盘户型图立即生效"
+        ${state.dirty ? html`<span class="dirty-dot" title=${t("fp_editor.dirty_title")}>${t("fp_editor.dirty_dot")}</span>` : nothing}
+        <button class="primary grow" title=${t("fp_editor.save_btn_title")}
           @click=${() => handlers.onSave()}>
-          <ha-icon icon="mdi:content-save-outline"></ha-icon>保存到仪表盘
+          <ha-icon icon="mdi:content-save-outline"></ha-icon>${t("fp_editor.save_btn")}
         </button>
       </div>
 

@@ -10,11 +10,14 @@ import { html, nothing, svg, type TemplateResult } from "lit";
 
 import {
   furnitureByGroup,
+  furnitureLabel,
   furnitureLibrary,
   lightCategory,
+  lightLabel,
   LIGHT_CATALOG,
   type FurnitureCategory
 } from "../../../domain/floorplan/catalog";
+import { localizeLanguage, type TranslationKey } from "../../../shared/i18n/index";
 import { furnitureSymbol } from "../components/plan-2d";
 
 export type LibraryItem = {
@@ -37,6 +40,8 @@ export type LibraryCategory = {
 };
 
 export type LibraryState = {
+  /** UI 语言（"en" / "zh-Hans"…），缺省中文 */
+  language?: string;
   /** 当前要放置的类型（对应磁贴高亮） */
   furnitureType: string;
   /** 选中房间（或选中家具所在房间）的名字：决定「适合」分类推什么 */
@@ -61,8 +66,8 @@ export type LibraryHandlers = {
   onTilePointerDown: (type: string, event: PointerEvent) => void;
 };
 
-function toLibraryItem(item: FurnitureCategory, group: string): LibraryItem {
-  return { key: item.key, label: item.label, size: item.size, group, light: false };
+function toLibraryItem(item: FurnitureCategory, group: string, language?: string): LibraryItem {
+  return { key: item.key, label: furnitureLabel(item, language), size: item.size, group, light: false };
 }
 
 const FURNITURE_ITEMS: LibraryItem[] = furnitureByGroup().flatMap((bucket) =>
@@ -77,6 +82,20 @@ const LIGHT_ITEMS: LibraryItem[] = LIGHT_CATALOG.map((item) => ({
 }));
 const ALL_ITEMS: LibraryItem[] = [...FURNITURE_ITEMS, ...LIGHT_ITEMS];
 const BY_KEY = new Map(ALL_ITEMS.map((item) => [item.key, item]));
+
+/** 语言态的条目表：磁贴与页脚用本地化后的名字；搜索同时匹配中英文。 */
+function localizedItems(language?: string): { furniture: LibraryItem[]; lights: LibraryItem[] } {
+  if (!language || /^zh(?:$|[-_])/i.test(language)) return { furniture: FURNITURE_ITEMS, lights: LIGHT_ITEMS };
+  const furniture = furnitureByGroup(language).flatMap((bucket) => bucket.items.map((item) => toLibraryItem(item, bucket.group, language)));
+  const lights = LIGHT_CATALOG.map((item) => ({
+    key: item.key,
+    label: lightLabel(item, language),
+    size: item.size,
+    group: "light",
+    light: true
+  }));
+  return { furniture, lights };
+}
 
 /** 最近使用最多留这么多项：再多就不是「最近」，而是第二个全量列表。 */
 export const LIBRARY_RECENT_LIMIT = 12;
@@ -112,37 +131,58 @@ export function normalizeQuery(text: string): string {
 }
 
 /** 按名称或 key 搜索：多个词用空格分开，全部命中才算。 */
-export function searchLibrary(query: string, limit = SEARCH_LIMIT): LibraryItem[] {
+export function searchLibrary(query: string, limit = SEARCH_LIMIT, language?: string): LibraryItem[] {
   const terms = normalizeQuery(query).split(/\s+/).filter(Boolean);
   if (terms.length === 0) return [];
+  const { furniture, lights } = localizedItems(language);
+  const localizedByKey = new Map(furniture.concat(lights).map((item) => [item.key, item]));
   return ALL_ITEMS.filter((item) => {
-    const haystack = `${normalizeQuery(item.label)} ${normalizeQuery(item.key)}`;
+    const localized = localizedByKey.get(item.key);
+    const haystack = `${normalizeQuery(item.label)} ${normalizeQuery(item.key)}${
+      localized && localized.label !== item.label ? ` ${normalizeQuery(localized.label)}` : ""
+    }`;
     return terms.every((term) => haystack.includes(term));
-  }).slice(0, limit);
+  })
+    .map((item) => localizedByKey.get(item.key) ?? item)
+    .slice(0, limit);
 }
 
 /** 素材库的分类栏：最近使用、适合当前房间、灯具、再是全部家具分组。 */
-export function libraryCategories(state: Pick<LibraryState, "recent" | "roomName">): LibraryCategory[] {
+export function libraryCategories(
+  state: Pick<LibraryState, "recent" | "roomName" | "language">,
+  language = state.language
+): LibraryCategory[] {
   const categories: LibraryCategory[] = [];
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => localizeLanguage(language, key, values);
+  const { furniture, lights } = localizedItems(language);
 
-  const recent = state.recent.map((key) => BY_KEY.get(key)).filter((item): item is LibraryItem => Boolean(item));
+  const byKey = new Map(furniture.concat(lights).map((item) => [item.key, item]));
+  const recent = state.recent.map((key) => byKey.get(key)).filter((item): item is LibraryItem => Boolean(item));
   if (recent.length > 0) {
-    categories.push({ id: "recent", label: "最近使用", short: "最近", items: recent, icon: recent[0].key });
+    categories.push({ id: "recent", label: t("fp_editor.cat_recent"), short: t("fp_editor.cat_recent_short"), items: recent, icon: recent[0].key });
   }
 
   // 「适合」沿用家具库既有的按房间推荐（furnitureLibrary）：同一个房间两次算出来是同一批
-  const { hint, sections } = furnitureLibrary(state.roomName, { onlyRecommended: true });
+  const { hint, sections } = furnitureLibrary(state.roomName, { onlyRecommended: true, language });
   if (hint) {
-    const items = sections.flatMap((section) => section.items.map((item) => toLibraryItem(item, section.group)));
+    const items = sections.flatMap((section) =>
+      section.items.map((item) => byKey.get(item.key) ?? toLibraryItem(item, section.group, language))
+    );
     if (items.length > 0) {
-      categories.push({ id: "fit", label: `适合 · ${hint.label}`, short: `适合·${hint.label}`, items, icon: items[0].key });
+      categories.push({
+        id: "fit",
+        label: t("fp_editor.cat_fit", { label: hint.label }),
+        short: t("fp_editor.cat_fit_short", { label: hint.label }),
+        items,
+        icon: items[0].key
+      });
     }
   }
 
-  categories.push({ id: "light", label: "灯具", short: "灯具", items: LIGHT_ITEMS, icon: "ceiling" });
+  categories.push({ id: "light", label: t("fp_editor.cat_light"), short: t("fp_editor.cat_light"), items: lights, icon: "ceiling" });
 
-  for (const bucket of furnitureByGroup()) {
-    const items = FURNITURE_ITEMS.filter((item) => item.group === bucket.group);
+  for (const bucket of furnitureByGroup(language)) {
+    const items = furniture.filter((item) => item.group === bucket.group);
     if (items.length === 0) continue;
     categories.push({
       id: bucket.group,
@@ -361,17 +401,18 @@ function moveTileFocus(event: KeyboardEvent, horizontal: number, vertical: numbe
 }
 
 export function renderLibrary(state: LibraryState, handlers: LibraryHandlers): TemplateResult {
+  const t = (key: TranslationKey, values?: Record<string, string | number>) => localizeLanguage(state.language, key, values);
   const categories = libraryCategories(state);
   const category = resolveCategory(categories, state.category, state.furnitureType);
-  const results = searchLibrary(state.query);
+  const results = searchLibrary(state.query, undefined, state.language);
   const searching = normalizeQuery(state.query).length > 0;
   const items = searching ? results : category?.items ?? [];
-  const current = BY_KEY.get(state.furnitureType);
+  const current = categories.flatMap((entry) => entry.items).find((item) => item.key === state.furnitureType);
 
-  return html`<aside class="library" aria-label="素材库">
+  return html`<aside class="library" aria-label=${t("fp_editor.library")}>
     <header class="library-head">
-      <span class="library-title">素材库</span>
-      <button class="icon-btn" type="button" title="退出放置（Esc）" aria-label="退出放置" @click=${() => handlers.onClose()}>
+      <span class="library-title">${t("fp_editor.library")}</span>
+      <button class="icon-btn" type="button" title=${t("fp_editor.library_exit_title")} aria-label=${t("fp_editor.library_exit_aria")} @click=${() => handlers.onClose()}>
         <ha-icon icon="mdi:close"></ha-icon>
       </button>
     </header>
@@ -379,25 +420,25 @@ export function renderLibrary(state: LibraryState, handlers: LibraryHandlers): T
       <ha-icon icon="mdi:magnify"></ha-icon>
       <input
         type="text"
-        placeholder="搜索家具、设备、灯具…"
-        aria-label="搜索素材"
+        placeholder=${t("fp_editor.library_search_placeholder")}
+        aria-label=${t("fp_editor.library_search_aria")}
         autocomplete="off"
         spellcheck="false"
         .value=${state.query}
         @input=${(event: Event) => handlers.onSearch((event.target as HTMLInputElement).value)}
       />
       ${searching
-        ? html`<span class="library-count">${items.length} 项</span>
-            <button class="icon-btn" type="button" title="清空搜索" aria-label="清空搜索" @click=${() => handlers.onSearch("")}>
+        ? html`<span class="library-count">${t("fp_editor.library_count", { count: items.length })}</span>
+            <button class="icon-btn" type="button" title=${t("fp_editor.library_clear_search")} aria-label=${t("fp_editor.library_clear_search")} @click=${() => handlers.onSearch("")}>
               <ha-icon icon="mdi:close"></ha-icon>
             </button>`
         : nothing}
-      <button class="icon-btn library-close-inline" type="button" title="收起素材库（Esc）" aria-label="收起素材库" @click=${() => handlers.onClose()}>
+      <button class="icon-btn library-close-inline" type="button" title=${t("fp_editor.library_collapse_title")} aria-label=${t("fp_editor.library_collapse_aria")} @click=${() => handlers.onClose()}>
         <ha-icon icon="mdi:chevron-down"></ha-icon>
       </button>
     </label>
     <div class="library-body">
-      <nav class="library-rail" aria-label="素材分类">
+      <nav class="library-rail" aria-label=${t("fp_editor.library_categories_aria")}>
         ${categories.map((entry) => html`<button
           class=${`lib-cat${category?.id === entry.id && !searching ? " active" : ""}`}
           type="button"
@@ -413,7 +454,7 @@ export function renderLibrary(state: LibraryState, handlers: LibraryHandlers): T
       <div
         class="library-grid"
         role="listbox"
-        aria-label=${searching ? `搜索结果：${items.length} 项` : category?.label ?? "素材"}
+        aria-label=${searching ? t("fp_editor.library_results_aria", { count: items.length }) : category?.label ?? t("fp_editor.library_items_fallback")}
         @keydown=${(event: KeyboardEvent) => {
           if (event.key === "ArrowRight") moveTileFocus(event, 1, 0);
           else if (event.key === "ArrowLeft") moveTileFocus(event, -1, 0);
@@ -424,8 +465,8 @@ export function renderLibrary(state: LibraryState, handlers: LibraryHandlers): T
         ${items.map((item) => renderTile(item, item.key === state.furnitureType, handlers))}
         ${items.length === 0
           ? html`<div class="library-empty">
-              没有找到「${state.query.trim()}」<br />
-              <span>换个说法试试：沙发、开关、灯、空调</span>
+              ${t("fp_editor.library_empty", { query: state.query.trim() })}<br />
+              <span>${t("fp_editor.library_empty_hint")}</span>
             </div>`
           : nothing}
       </div>
@@ -438,7 +479,7 @@ export function renderLibrary(state: LibraryState, handlers: LibraryHandlers): T
             <span class="library-current-size">${formatSize(current.size)}</span>
           </span>`
         : nothing}
-      <span class="library-tip">点一下选中，再到图上点击放置；也可以直接拖到图上</span>
+      <span class="library-tip">${t("fp_editor.library_tip")}</span>
     </footer>
     ${state.dragging
       ? html`<span class="library-ghost" aria-hidden="true"><span class="library-ghost-icon">${libraryGlyph(state.dragging)}</span></span>`

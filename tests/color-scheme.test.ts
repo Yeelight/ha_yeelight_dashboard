@@ -143,7 +143,7 @@ describe("text-level color tokens", () => {
   it("splits the selected state (accent) from the lit state (warm)", () => {
     expect(colorTextTokens.cssText).toContain("--yd-selected-color: var(--yd-accent);");
     expect(colorTextTokens.cssText).toContain("--yd-lit-color: var(--yl-warm, var(--yd-accent));");
-    expect(dashboardColorTokens.cssText).toContain("--yd-radius-card: 14px;");
+    expect(dashboardColorTokens.cssText).toContain("--yd-radius-card: var(--ha-card-border-radius, 12px);");
     expect(dashboardColorTokens.cssText).toContain("--yd-radius-panel: 20px;");
   });
 });

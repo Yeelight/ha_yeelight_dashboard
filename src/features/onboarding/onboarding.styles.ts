@@ -21,10 +21,10 @@ export const onboardingCardStyles = [
     /* 卡片贴在右下角，只有它自己接事件，其余区域全部穿透给页面。 */
     .sheet {
       position: absolute;
-      right: 20px;
-      bottom: 20px;
-      width: min(360px, calc(100vw - 40px));
-      max-height: min(72vh, 640px);
+      right: max(16px, env(safe-area-inset-right, 0px));
+      bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+      width: min(340px, calc(100vw - 32px));
+      max-height: min(64vh, 560px);
       display: flex;
       pointer-events: auto;
     }
@@ -91,14 +91,20 @@ export const onboardingCardStyles = [
       padding: 10px 14px;
     }
 
-    /* 收起后只留一行入口，右下角常驻但不遮内容。 */
+    /* 收起后缩为贴边轻胶囊：留出底边安全区、半透明磨砂背景，不死压底部卡片的操作按钮。 */
     :host(.is-collapsed) .sheet {
+      right: max(12px, env(safe-area-inset-right, 0px));
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px));
       width: auto;
-      max-width: min(300px, calc(100vw - 40px));
+      max-width: min(248px, calc(100vw - 24px));
     }
 
     :host(.is-collapsed) ha-card {
       border-radius: 999px;
+      background: color-mix(in srgb, var(--yd-surface) 88%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 6px 20px rgba(18, 24, 38, 0.2);
     }
 
     /* 收起态：一枚胶囊，只报进度，不占版面。 */

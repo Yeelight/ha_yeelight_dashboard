@@ -7,6 +7,7 @@ import { ZH_RECIPE } from "./locales/zh/recipe";
 import { ZH_ONBOARDING } from "./locales/zh/onboarding";
 import { ZH_EMPTY } from "./locales/zh/empty";
 import { ZH_FLOORPLAN } from "./locales/zh/floorplan";
+import { ZH_FLOORPLAN_EDITOR } from "./locales/zh/floorplan-editor";
 import { ZH_SECTION } from "./locales/zh/section";
 import { ZH_CANVAS } from "./locales/zh/canvas";
 import { ZH_SETUP } from "./locales/zh/setup";
@@ -28,6 +29,7 @@ export const ZH = {
   ...ZH_ONBOARDING,
   ...ZH_EMPTY,
   ...ZH_FLOORPLAN,
+  ...ZH_FLOORPLAN_EDITOR,
   ...ZH_SECTION,
   ...ZH_CANVAS,
   ...ZH_SETUP,

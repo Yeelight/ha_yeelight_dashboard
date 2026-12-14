@@ -25,7 +25,7 @@ export const dashboardColorTokens = css`
     --yd-border: var(--yl-border, var(--divider-color, rgba(0, 0, 0, 0.12)));
     --yd-shadow: var(--ha-card-box-shadow, 0 3px 16px rgba(0, 0, 0, 0.36));
     --yd-icon-unavailable: color-mix(in srgb, var(--yd-text-muted) 85%, var(--yd-surface-muted));
-    --yd-radius-card: 14px;
+    --yd-radius-card: var(--ha-card-border-radius, 12px);
     --yd-radius-panel: 20px;
   }
 `;

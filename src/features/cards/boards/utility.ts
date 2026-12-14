@@ -177,12 +177,17 @@ function imageSources(hass: HomeAssistant | undefined, entities: NormalizedEntit
   const manual = [...(config.image_url ? [config.image_url] : []), ...(config.image_urls || [])].map((url, index) => imageSourceFromLine(hass, url, index === 0 ? captions[0] : captions[index + 1], index));
   const cameraImages = entities
     .filter((entity) => entity.domain === "camera")
-    .map((entity) => ({
-      url: `/api/camera_proxy/${entity.entityId}`,
-      label: entity.name,
-      detail: entityReadingText(hass, entity),
-      entityId: entity.entityId
-    }));
+    .map((entity) => {
+      const picture = typeof entity.attributes.entity_picture === "string" ? entity.attributes.entity_picture.trim() : "";
+      const token = typeof entity.attributes.access_token === "string" ? entity.attributes.access_token.trim() : "";
+      const url = picture || (token ? `/api/camera_proxy/${entity.entityId}?token=${encodeURIComponent(token)}` : `/api/camera_proxy/${entity.entityId}`);
+      return {
+        url,
+        label: entity.name,
+        detail: entityReadingText(hass, entity),
+        entityId: entity.entityId
+      };
+    });
   return [...manual, ...cameraImages].filter((item) => validUrl(item.url)).slice(0, limit);
 }
 

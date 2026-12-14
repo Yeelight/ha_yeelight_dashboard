@@ -4,7 +4,7 @@ import { css } from "lit";
 export const floorplanEditorStyles = css`
 :host { display: block; height: 100vh; background: var(--primary-background-color, #f5f5f5); color: var(--primary-text-color, #212121); }
 /* overflow: hidden —— 窄屏下侧栏抽屉收起时停在视口右外侧，不裁掉会把整页撑出一条横向滚动 */
-.editor-shell { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+.editor-shell { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; container-type: inline-size; container-name: fp-editor; }
 .topbar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--divider-color, #e0e0e0); flex-wrap: wrap; }
 .title { font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
 .dirty { font-size: 11px; font-weight: 500; color: var(--accent-color, #ff9800); }
@@ -61,9 +61,9 @@ export const floorplanEditorStyles = css`
 /* 房名与面积/灯数：文字自带一圈与地面同色的描边当光晕。
    吸顶灯几乎总装在房间正中，正好压在房名上；用 paint-order: stroke 给文字描边，
    比估算一个底衬矩形可靠（文字宽度/行高估算必然偏，实测会飘到文字下面）。 */
-.room-label { text-anchor: middle; fill: var(--fp-on-surface, #e8eaed); pointer-events: none; paint-order: stroke; stroke: var(--fp-ground, #1d2129); stroke-width: var(--fp-label-halo, 0.03); stroke-linejoin: round; }
+.room-label { text-anchor: middle; fill: var(--fp-canvas-ink, #e8eaed); pointer-events: none; paint-order: stroke; stroke: var(--fp-ground, #242932); stroke-width: var(--fp-label-halo, 0.03); stroke-linejoin: round; }
 /* 面积/灯数：比房名小一号、压一档亮度，读者先看房名再看数字 */
-.room-meta { text-anchor: middle; fill: var(--fp-muted, #9aa0a6); pointer-events: none; paint-order: stroke; stroke: var(--fp-ground, #1d2129); stroke-width: var(--fp-label-halo, 0.03); stroke-linejoin: round; font-variant-numeric: tabular-nums; }
+.room-meta { text-anchor: middle; fill: var(--fp-canvas-muted, #a6adb8); pointer-events: none; paint-order: stroke; stroke: var(--fp-ground, #242932); stroke-width: var(--fp-label-halo, 0.03); stroke-linejoin: round; font-variant-numeric: tabular-nums; }
 .room-meta.lit { fill: var(--fp-lit, #f6a400); }
 /* 亮灯房间：地面一层极淡暖色，光晕由 radialGradient 叠加，不做满屋渐变 */
 .room-poly.lit { fill: var(--fx-floor, var(--fp-ground-lit, #2e2a22)); }
@@ -75,7 +75,7 @@ export const floorplanEditorStyles = css`
 .room-glow { pointer-events: none; }
 /* 米制网格：垫在最底层，不能抢房间轮廓的注意力。
    线宽由 svg 根下发的 --fp-w-* 决定，不在这里写死。 */
-.canvas-grid .grid-line { stroke: var(--fp-line, #2f333b); stroke-width: var(--fp-w-hair, 0.008); stroke-opacity: 0.5; }
+.canvas-grid .grid-line { stroke: var(--fp-canvas-line, #2f333b); stroke-width: var(--fp-w-hair, 0.008); stroke-opacity: 0.5; }
 .canvas-grid .grid-line.major { stroke-width: var(--fp-w-thin, 0.012); stroke-opacity: 0.85; }
 /* 地面上那层网格：地面不透明，不补这一层就只剩房间外面一圈网格，
    平面图失去"图纸"的连续感。压到一半浓度，够看出格距又不干扰家具与文字。 */
@@ -89,8 +89,8 @@ export const floorplanEditorStyles = css`
 .wall-band.is-outdoor { fill: var(--fp-muted, #9aa0a6); }
 .wall-rail { stroke: var(--fp-muted, #9aa0a6); stroke-width: var(--fp-w-mid, 0.015); stroke-opacity: 0.7; stroke-linecap: round; }
 /* 外框尺寸标注：建筑图那种细线 + 小字，弱于房间轮廓 */
-.canvas-dims .dim-line { stroke: var(--fp-muted, #9aa0a6); stroke-opacity: 0.75; stroke-width: var(--fp-w-hair, 0.008); }
-.canvas-dims .dim-text { text-anchor: middle; fill: var(--fp-muted, #9aa0a6); font-variant-numeric: tabular-nums; }
+.canvas-dims .dim-line { stroke: var(--fp-canvas-muted, #a6adb8); stroke-opacity: 0.75; stroke-width: var(--fp-w-hair, 0.008); }
+.canvas-dims .dim-text { text-anchor: middle; fill: var(--fp-canvas-muted, #a6adb8); font-variant-numeric: tabular-nums; }
 .drawing-line { stroke: var(--primary-color, #03a9f4); stroke-dasharray: 0.2px 0.15px; fill: none; vector-effect: non-scaling-stroke; stroke-width: 2px; }
 /* 边长标注的光晕：描边宽度必须带 vector-effect: non-scaling-stroke。
    画布 viewBox 是米制，CSS 里的 3px 就是 3 个用户单位 = 3 米：白描边配默认的 miter 拼接，
@@ -114,6 +114,12 @@ export const floorplanEditorStyles = css`
   --fp-on-surface: var(--primary-text-color, #e8eaed);
   --fp-muted: var(--secondary-text-color, #9aa0a6);
   --fp-line: var(--divider-color, #2f333b);
+  /* UI 控件槽底色（素材库卡片/搜索框/改名输入框）：跟随 HA 亮暗主题，避免亮色下把深色画布底配深色字。 */
+  --fp-control-bg: var(--secondary-background-color, color-mix(in srgb, var(--fp-on-surface, #e8eaed) 6%, var(--fp-surface, #1b1e25)));
+  /* 深色图纸画布专用前景墨色：独立于 HA 亮暗壳色，确保亮色模式下暗房房名与构件线条仍高对比清晰。 */
+  --fp-canvas-ink: #e8eaed;
+  --fp-canvas-muted: #a6adb8;
+  --fp-canvas-line: #2f333b;
   /* 3D 调色板：scene-3d 的 readPalette() 只认这几个变量，读不到就落灰白兜底。
      仪表盘户型卡是在自己的 .card 里按浅色主题派生的；编辑器是深色壳，
      缺这几个变量时 3D 弹窗就是一屋子灰盒子——和仪表盘上的立体效果完全两回事。
@@ -144,7 +150,7 @@ export const floorplanEditorStyles = css`
   --fp-window: #9fc4d8;
   --fp-lit: var(--yl-warm, #f6a400);
   /* 平面图的墨色：自定义颜色的描边由锚色掺它得到（plan-appearance.ts） */
-  --fp-ink: var(--fp-on-surface, #e8eaed);
+  --fp-ink: var(--fp-canvas-ink, #e8eaed);
 }
 .fixture { cursor: move; }
 .fixture:hover .door-cut, .fixture:hover .win-cut { stroke: var(--fp-select); stroke-opacity: 0.55; }
@@ -168,8 +174,8 @@ export const floorplanEditorStyles = css`
    stroke-width 退回初始的 1 个用户单位 = 1 米，门洞会变成一条 60 多像素宽的橡皮。 */
 .door-cut, .win-cut { stroke: var(--fx-gap, var(--fp-ground)); stroke-width: var(--fp-w-gap, 0.133); stroke-linecap: butt; }
 .door-cut.is-near, .door-cut.is-far, .win-cut.is-near, .win-cut.is-far { stroke-width: var(--fp-w-gap-half, 0.073); }
-.door-leaf { stroke: var(--fx-part, var(--fp-on-surface)); stroke-opacity: 0.72; stroke-width: 0.035px; }
-.door-arc { fill: none; stroke: var(--fp-on-surface); stroke-opacity: 0.45; stroke-width: 0.02px; stroke-dasharray: 0.06 0.05; }
+.door-leaf { stroke: var(--fx-part, var(--fp-canvas-ink, #e8eaed)); stroke-opacity: 0.78; stroke-width: 0.035px; }
+.door-arc { fill: none; stroke: var(--fp-canvas-ink, #e8eaed); stroke-opacity: 0.48; stroke-width: 0.02px; stroke-dasharray: 0.06 0.05; }
 /* 窗不用饱和蓝——那是 UI 强调色，画在平面图上像贴了一条蓝色胶带。
    改成与墙同色系的细线，靠"墙体被挖开"的留白表达窗（与仪表盘 2D 一致）。 */
 /* --fx-part：门扇 / 窗框的外观（自定义色直接用，木色 / 烤漆掺墙面色），没设时走主题默认 */
@@ -180,7 +186,7 @@ export const floorplanEditorStyles = css`
 .is-floor .win-frame { stroke-width: 0.09px; }
 .win-leaf { stroke: var(--fx-part, var(--fp-window, #9fc4d8)); stroke-width: 0.03px; stroke-opacity: 0.7; }
 .win-arc { fill: none; stroke: var(--fp-window, #9fc4d8); stroke-opacity: 0.4; stroke-width: 0.02px; stroke-dasharray: 0.05 0.05; }
-.fixture-label { text-anchor: middle; fill: var(--fp-on-surface); fill-opacity: 0.8; paint-order: stroke; stroke: var(--fp-surface); stroke-width: 2px; stroke-opacity: 0.85; pointer-events: none; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.fixture-label { text-anchor: middle; fill: var(--fp-canvas-ink, #e8eaed); fill-opacity: 0.86; paint-order: stroke; stroke: var(--fp-ground, #242932); stroke-width: 2px; stroke-opacity: 0.9; pointer-events: none; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 /* 家具缩放手柄：四角等比、四边单轴、正上方旋转。屏幕恒定半径，任何缩放下都好抓。 */
 .furniture-handle { fill: var(--fp-surface); stroke: var(--fp-select); stroke-width: 2px; vector-effect: non-scaling-stroke; cursor: pointer; }
 .furniture-handle:hover { fill: var(--fp-select); }
@@ -194,15 +200,15 @@ export const floorplanEditorStyles = css`
 /* 家具/设备符号与仪表盘 2D 同一套（plan-2d），编辑器里所见即所得。
    线宽不内联，统一认符号带的 --fp-sym-hair（画布里是 0.012 个米单位 = 1px），
    这样下面的选中态规则才能把线换成 2px 强调色。 */
-.fixture .fp-furniture { fill: var(--divider-color, #e0e0e0); fill-opacity: 0.55; stroke: none; }
-.fixture .fp-furniture-line { fill: none; stroke: var(--primary-text-color, #212121); stroke-opacity: 0.42; stroke-width: var(--fp-sym-hair, 0.012px); stroke-linecap: round; stroke-linejoin: round; }
+.fixture .fp-furniture { fill: var(--fp-canvas-ink, #e8eaed); fill-opacity: 0.18; stroke: none; }
+.fixture .fp-furniture-line { fill: none; stroke: var(--fp-canvas-ink, #e8eaed); stroke-opacity: 0.55; stroke-width: var(--fp-sym-hair, 0.012px); stroke-linecap: round; stroke-linejoin: round; }
 .fixture .fp-furniture-line.fp-furniture-edge { stroke-width: calc(var(--fp-sym-hair, 0.012px) * 1.5); }
 .fixture .fp-furniture-line.fp-sym-dash { stroke-dasharray: calc(var(--fp-sym-hair, 0.012px) * 4) calc(var(--fp-sym-hair, 0.012px) * 3); }
-.fixture .fp-furniture-part { fill: var(--divider-color, #e0e0e0); fill-opacity: 0.28; stroke: var(--primary-text-color, #212121); stroke-opacity: 0.32; stroke-width: var(--fp-sym-hair, 0.012px); stroke-linecap: round; stroke-linejoin: round; }
-.fixture .fp-part-dark { fill: var(--primary-text-color, #212121); fill-opacity: 0.22; }
-.fixture .fp-part-glass { fill: var(--primary-color, #03a9f4); fill-opacity: 0.16; }
-.fixture .fp-furniture-dot { fill: var(--primary-text-color, #212121); fill-opacity: 0.55; }
-.fixture .fp-rug { fill: var(--divider-color, #e0e0e0); fill-opacity: 0.22; stroke: var(--primary-text-color, #212121); stroke-opacity: 0.32; stroke-width: var(--fp-sym-hair, 0.012px); stroke-dasharray: calc(var(--fp-sym-hair, 0.012px) * 4) calc(var(--fp-sym-hair, 0.012px) * 3); }
+.fixture .fp-furniture-part { fill: var(--fp-canvas-ink, #e8eaed); fill-opacity: 0.14; stroke: var(--fp-canvas-ink, #e8eaed); stroke-opacity: 0.42; stroke-width: var(--fp-sym-hair, 0.012px); stroke-linecap: round; stroke-linejoin: round; }
+.fixture .fp-part-dark { fill: var(--fp-canvas-ink, #e8eaed); fill-opacity: 0.26; }
+.fixture .fp-part-glass { fill: var(--primary-color, #03a9f4); fill-opacity: 0.2; }
+.fixture .fp-furniture-dot { fill: var(--fp-canvas-ink, #e8eaed); fill-opacity: 0.62; }
+.fixture .fp-rug { fill: var(--fp-canvas-ink, #e8eaed); fill-opacity: 0.1; stroke: var(--fp-canvas-ink, #e8eaed); stroke-opacity: 0.38; stroke-width: var(--fp-sym-hair, 0.012px); stroke-dasharray: calc(var(--fp-sym-hair, 0.012px) * 4) calc(var(--fp-sym-hair, 0.012px) * 3); }
 /* 灯具：与仪表盘同一组类名（fp-light-fixture / -core / -ray） */
 .fixture .fp-light-fixture { fill: var(--fp-lit, #f6a400); fill-opacity: 0.3; stroke: var(--fp-lit, #f6a400); stroke-width: var(--fp-sym-hair, 0.012px); }
 .fixture .fp-light-fixture-core { fill: var(--fp-lit, #f6a400); fill-opacity: 0.9; stroke: none; }
@@ -215,11 +221,11 @@ export const floorplanEditorStyles = css`
    --fx-line 由 plan-appearance.ts 给出（锚色掺画布墨色），var() 的兜底只在变量缺失时兜底。
    灯罩 = 主体槽（与 3D 取 body.color 一致），灯芯仍是灯光色。 */
 .has-style .fp-furniture { fill: color-mix(in srgb, var(--fx-body) 34%, transparent); stroke: none; }
-.has-style .fp-furniture-line { stroke: var(--fx-line, var(--fp-on-surface)); stroke-opacity: 0.92; }
-.has-style .fp-furniture-part { stroke: var(--fx-line, var(--fp-on-surface)); stroke-opacity: 0.7; }
-.has-style .fp-furniture-dot { fill: var(--fx-line, var(--fp-on-surface)); fill-opacity: 0.9; }
+.has-style .fp-furniture-line { stroke: var(--fx-line, var(--fp-canvas-ink, #e8eaed)); stroke-opacity: 0.92; }
+.has-style .fp-furniture-part { stroke: var(--fx-line, var(--fp-canvas-ink, #e8eaed)); stroke-opacity: 0.7; }
+.has-style .fp-furniture-dot { fill: var(--fx-line, var(--fp-canvas-ink, #e8eaed)); fill-opacity: 0.9; }
 .has-style .fp-rug { fill: color-mix(in srgb, var(--fx-body) 45%, transparent); }
-.has-style .fp-light-fixture { fill: color-mix(in srgb, var(--fx-body) 40%, transparent); stroke: var(--fx-line, var(--fp-on-surface)); stroke-opacity: 0.8; }
+.has-style .fp-light-fixture { fill: color-mix(in srgb, var(--fx-body) 40%, transparent); stroke: var(--fx-line, var(--fp-canvas-ink, #e8eaed)); stroke-opacity: 0.8; }
 /* 其余槽位的自定义颜色 → 符号上对应的笔画（与仪表盘 2D 同一组 class，见 plan-2d-common.ts）：
    soft = 软装面，glass = 屏面 / 灶头 / 舱门，accent = 深色零件面与点，leaf = 叶冠描边，water = 水面。
    深色底上一律半透明铺色；这些规则保持两级的特异性，选中态（三级）才压得过它们。 */
@@ -227,10 +233,10 @@ export const floorplanEditorStyles = css`
 .has-glass .fp-part-glass { fill: color-mix(in srgb, var(--fx-glass) 40%, transparent); }
 .has-accent .fp-part-dark { fill: color-mix(in srgb, var(--fx-accent) 55%, transparent); }
 .has-accent .fp-furniture-dot { fill: var(--fx-accent, var(--fp-select)); fill-opacity: 0.9; }
-.has-leaf .fp-furniture-line { stroke: var(--fx-leaf, var(--fp-on-surface)); stroke-opacity: 0.9; }
+.has-leaf .fp-furniture-line { stroke: var(--fx-leaf, var(--fp-canvas-ink, #e8eaed)); stroke-opacity: 0.9; }
 .has-water .fp-water { fill: color-mix(in srgb, var(--fx-water, #4da3ff) 55%, transparent); stroke: var(--fx-water, #4da3ff); stroke-opacity: 0.7; }
 /* 吊装标记：灯具装在剖切面之上时符号外的一圈虚线（与仪表盘 2D 同一个判定），线宽与虚线节奏走画布根上的变量 */
-.fp-mount-ring { fill: none; stroke: var(--fp-on-surface); stroke-opacity: 0.4; stroke-width: var(--fp-w-hair, 0.008); stroke-dasharray: calc(var(--fp-w-thin, 0.01) * 4) calc(var(--fp-w-thin, 0.01) * 2.5); pointer-events: none; }
+.fp-mount-ring { fill: none; stroke: var(--fp-canvas-ink, #e8eaed); stroke-opacity: 0.44; stroke-width: var(--fp-w-hair, 0.008); stroke-dasharray: calc(var(--fp-w-thin, 0.01) * 4) calc(var(--fp-w-thin, 0.01) * 2.5); pointer-events: none; }
 .fixture .fp-device { fill: color-mix(in srgb, var(--primary-color, #03a9f4) 18%, transparent); fill-opacity: 1; stroke: var(--primary-color, #03a9f4); stroke-width: 0.012px; }
 .fixture .fp-device-key, .fixture .fp-device-dot { fill: var(--primary-color, #03a9f4); fill-opacity: 1; }
 .fixture .fp-device-screen { fill: #1f2733; fill-opacity: 1; }
@@ -258,7 +264,7 @@ export const floorplanEditorStyles = css`
    以前整列共用一个 overflow-y，滚到最底下才发现保存按钮，改一点东西还要再滚回去。 */
 /* 901px 以上侧栏随视口收放：1024 宽的笔记本上定宽 296px（含边框 297px）会把画布挤到 700px 出头，
    窄一档（24vw，下限 236px）把宽度还给画布；1440 以上回到 296px。 */
-.side { position: relative; width: clamp(236px, 24vw, 296px); border-left: 1px solid var(--fp-line, #2f333b); display: flex; flex-direction: column; min-height: 0; background: var(--fp-surface, #1b1e25); }
+.side { position: relative; width: clamp(236px, 24cqi, 296px); border-left: 1px solid var(--fp-line, #2f333b); display: flex; flex-direction: column; min-height: 0; background: var(--fp-surface, #1b1e25); }
 .side-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--fp-line, #2f333b); }
 .side-tools { display: flex; gap: 4px; }
 .side-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
@@ -489,9 +495,9 @@ export const floorplanEditorStyles = css`
 .library-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 0 14px; }
 .library-title { font-size: 13px; font-weight: 600; }
 .library .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: none; border-radius: 999px; background: transparent; color: var(--fp-muted, #9aa0a6); cursor: pointer; }
-.library .icon-btn:hover { background: rgb(255 255 255 / 0.08); color: var(--fp-on-surface, #e8eaed); }
+.library .icon-btn:hover { background: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 8%, transparent); color: var(--fp-on-surface, #e8eaed); }
 .library .icon-btn ha-icon { --mdc-icon-size: 18px; }
-.library-search { display: flex; align-items: center; gap: 4px; margin: 8px 10px; padding: 0 4px 0 10px; min-height: 34px; border: 1px solid var(--fp-line, #2f333b); border-radius: 8px; background: var(--fp-canvas, #111318); }
+.library-search { display: flex; align-items: center; gap: 4px; margin: 8px 10px; padding: 0 4px 0 10px; min-height: 34px; border: 1px solid var(--fp-line, #2f333b); border-radius: 8px; background: var(--fp-control-bg); }
 .library-search:focus-within { border-color: var(--fp-select, #4da3ff); }
 .library-search > ha-icon { --mdc-icon-size: 18px; color: var(--fp-muted, #9aa0a6); flex: none; }
 .library-search input { flex: 1 1 auto; min-width: 0; height: 32px; border: none; background: transparent; color: var(--fp-on-surface, #e8eaed); font-size: 13px; outline: none; }
@@ -499,17 +505,17 @@ export const floorplanEditorStyles = css`
 .library-body { display: flex; flex: 1 1 auto; min-height: 0; }
 .library-rail { display: flex; flex-direction: column; flex: none; gap: 2px; width: 68px; padding: 4px 6px 8px; overflow-y: auto; border-right: 1px solid var(--fp-line, #2f333b); scrollbar-width: thin; -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 18px), transparent 100%); mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 18px), transparent 100%); }
 .lib-cat { display: flex; flex-direction: column; align-items: center; gap: 3px; flex: none; min-height: 52px; padding: 6px 2px 5px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--fp-muted, #9aa0a6); cursor: pointer; font-size: 11px; line-height: 1.2; }
-.lib-cat:hover { background: rgb(255 255 255 / 0.06); color: var(--fp-on-surface, #e8eaed); }
+.lib-cat:hover { background: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 7%, transparent); color: var(--fp-on-surface, #e8eaed); }
 .lib-cat.active { border-color: color-mix(in srgb, var(--fp-select, #4da3ff) 55%, transparent); background: color-mix(in srgb, var(--fp-select, #4da3ff) 16%, transparent); color: var(--fp-on-surface, #e8eaed); }
 .lib-cat-icon { display: block; width: 28px; height: 28px; }
 .lib-cat-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: max-content; gap: 6px; align-content: start; flex: 1 1 auto; min-width: 0; min-height: 0; padding: 4px 10px 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.lib-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 8px 4px 6px; border: 1px solid var(--fp-line, #2f333b); border-radius: 10px; background: var(--fp-canvas, #111318); color: var(--fp-on-surface, #e8eaed); cursor: grab; text-align: center; touch-action: none; user-select: none; -webkit-user-select: none; }
-.lib-tile:hover { border-color: color-mix(in srgb, var(--fp-select, #4da3ff) 60%, transparent); background: color-mix(in srgb, var(--fp-select, #4da3ff) 8%, var(--fp-canvas, #111318)); }
+.lib-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 8px 4px 6px; border: 1px solid var(--fp-line, #2f333b); border-radius: 10px; background: var(--fp-control-bg); color: var(--fp-on-surface, #e8eaed); cursor: grab; text-align: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.lib-tile:hover { border-color: color-mix(in srgb, var(--fp-select, #4da3ff) 60%, transparent); background: color-mix(in srgb, var(--fp-select, #4da3ff) 10%, var(--fp-control-bg)); }
 .lib-tile.active { border-color: var(--fp-cta, #ffc56d); box-shadow: inset 0 0 0 1px var(--fp-cta, #ffc56d); }
 .lib-tile:focus-visible, .lib-cat:focus-visible, .library .icon-btn:focus-visible, .topbar .current-type:focus-visible { outline: 2px solid var(--fp-select, #4da3ff); outline-offset: 2px; }
 .lib-tile-icon { display: block; width: 44px; height: 44px; }
-.lib-tile-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%; font-size: 12px; line-height: 1.3; word-break: break-all; min-height: 31px; }
+.lib-tile-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%; font-size: 12px; line-height: 1.3; word-break: normal; overflow-wrap: break-word; min-height: 31px; }
 .library-empty { grid-column: 1 / -1; padding: 28px 12px; text-align: center; font-size: 13px; color: var(--fp-on-surface, #e8eaed); line-height: 1.7; }
 .library-empty span { font-size: 12px; color: var(--fp-muted, #9aa0a6); }
 .library-foot { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 10px; border-top: 1px solid var(--fp-line, #2f333b); font-size: 12px; }
@@ -525,16 +531,16 @@ export const floorplanEditorStyles = css`
 .library-ghost-icon { display: block; width: 100%; height: 100%; }
 /* 素材图标复用平面图符号（plan-2d），但素材库是深色底：这里单独给它一套配色 */
 .lib-symbol { display: block; width: 100%; height: 100%; overflow: visible; }
-.lib-symbol .fp-furniture { fill: rgb(232 234 237 / 0.22); }
-.lib-symbol rect:not([class]) { fill: rgb(232 234 237 / 0.22); }
+.lib-symbol .fp-furniture { fill: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 18%, transparent); }
+.lib-symbol rect:not([class]) { fill: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 18%, transparent); }
 .lib-symbol .fp-furniture-line { fill: none; stroke: var(--fp-on-surface, #e8eaed); stroke-opacity: 0.9; stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--fp-sym-hair, 0.05px); }
 .lib-symbol .fp-furniture-line.fp-furniture-edge { stroke-width: calc(var(--fp-sym-hair, 0.05px) * 1.5); }
 .lib-symbol .fp-furniture-line.fp-sym-dash { stroke-dasharray: calc(var(--fp-sym-hair, 0.05px) * 4) calc(var(--fp-sym-hair, 0.05px) * 3); }
-.lib-symbol .fp-furniture-part { fill: rgb(232 234 237 / 0.14); stroke: var(--fp-on-surface, #e8eaed); stroke-opacity: 0.9; stroke-width: var(--fp-sym-hair, 0.05px); stroke-linecap: round; stroke-linejoin: round; }
-.lib-symbol .fp-part-dark { fill: rgb(232 234 237 / 0.42); }
+.lib-symbol .fp-furniture-part { fill: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 12%, transparent); stroke: var(--fp-on-surface, #e8eaed); stroke-opacity: 0.9; stroke-width: var(--fp-sym-hair, 0.05px); stroke-linecap: round; stroke-linejoin: round; }
+.lib-symbol .fp-part-dark { fill: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 36%, transparent); }
 .lib-symbol .fp-part-glass { fill: rgb(77 163 255 / 0.4); }
 .lib-symbol .fp-furniture-dot { fill: var(--fp-on-surface, #e8eaed); fill-opacity: 0.8; }
-.lib-symbol .fp-rug { fill: rgb(232 234 237 / 0.08); stroke: var(--fp-on-surface, #e8eaed); stroke-opacity: 0.7; stroke-width: var(--fp-sym-hair, 0.05px); stroke-dasharray: calc(var(--fp-sym-hair, 0.05px) * 4) calc(var(--fp-sym-hair, 0.05px) * 3); }
+.lib-symbol .fp-rug { fill: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 8%, transparent); stroke: var(--fp-on-surface, #e8eaed); stroke-opacity: 0.7; stroke-width: var(--fp-sym-hair, 0.05px); stroke-dasharray: calc(var(--fp-sym-hair, 0.05px) * 4) calc(var(--fp-sym-hair, 0.05px) * 3); }
 .lib-symbol .fp-device { fill: color-mix(in srgb, var(--fp-select, #4da3ff) 30%, transparent); stroke: var(--fp-select, #4da3ff); stroke-width: 0.045px; }
 .lib-symbol .fp-device-key, .lib-symbol .fp-device-dot { fill: var(--fp-select, #4da3ff); }
 .lib-symbol .fp-device-screen { fill: #0d1117; }
@@ -542,12 +548,12 @@ export const floorplanEditorStyles = css`
 .lib-symbol .fp-light-fixture { fill: var(--fp-lit, #f6a400); }
 .lib-symbol .fp-light-fixture-core { fill: #fff; fill-opacity: 0.9; }
 .lib-symbol .fp-light-ray { stroke: var(--fp-lit, #f6a400); stroke-width: 0.07px; stroke-linecap: round; }
-.lib-symbol .lib-hole { fill: var(--fp-canvas, #111318); }
+.lib-symbol .lib-hole { fill: var(--fp-control-bg); }
 /* 灯具图标里的结构件：吊线、灯杆、轨道、显示器轮廓……用中性色，和琥珀色的发光件分开 */
 .lib-symbol .lib-line { fill: none; stroke: var(--fp-on-surface, #e8eaed); stroke-opacity: 0.86; stroke-width: 0.05px; stroke-linecap: round; stroke-linejoin: round; }
 .lib-symbol .lib-thick { stroke-width: 0.1px; }
 .lib-symbol .lib-blade { stroke-width: 0.17px; stroke-opacity: 0.78; }
-.lib-symbol .lib-frame { fill: rgb(232 234 237 / 0.06); stroke: var(--fp-on-surface, #e8eaed); stroke-opacity: 0.86; stroke-width: 0.05px; }
+.lib-symbol .lib-frame { fill: color-mix(in srgb, var(--fp-on-surface, #e8eaed) 7%, transparent); stroke: var(--fp-on-surface, #e8eaed); stroke-opacity: 0.86; stroke-width: 0.05px; }
 .lib-symbol .lib-solid { fill: var(--fp-on-surface, #e8eaed); fill-opacity: 0.86; }
 .lib-symbol .lib-cone { fill: var(--fp-lit, #f6a400); fill-opacity: 0.22; }
 .lib-cat-icon .lib-line, .lib-cat-icon .lib-frame { stroke-width: 0.085px; }
@@ -563,7 +569,7 @@ export const floorplanEditorStyles = css`
 .rename-dialog form { display: flex; flex-direction: column; gap: 12px; }
 .rename-title { margin: 0; font-size: 15px; font-weight: 600; }
 .rename-dialog label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--fp-muted, #9aa0a6); }
-.rename-dialog input { min-height: 34px; padding: 6px 10px; border: 1px solid var(--fp-line, #2f333b); border-radius: 6px; background: var(--fp-canvas, #111318); color: var(--fp-on-surface, #e8eaed); font-size: 14px; }
+.rename-dialog input { min-height: 34px; padding: 6px 10px; border: 1px solid var(--fp-line, #2f333b); border-radius: 6px; background: var(--fp-control-bg); color: var(--fp-on-surface, #e8eaed); font-size: 14px; }
 .rename-dialog input:focus-visible { outline: 2px solid var(--fp-select, #4da3ff); outline-offset: 1px; }
 .rename-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .rename-actions button { min-height: 32px; padding: 6px 14px; border: 1px solid var(--fp-line, #2f333b); border-radius: 6px; background: transparent; color: var(--fp-on-surface, #e8eaed); cursor: pointer; font-size: 13px; }
@@ -573,11 +579,12 @@ export const floorplanEditorStyles = css`
 /* ---------- 窄屏侧栏抽屉 ----------
    以前侧栏定宽 296px 常驻：手机上画布只剩 94px 宽，没法画。 */
 .side-toggle { display: none; }
-@media (max-width: 900px) {
-  .side { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: min(296px, 86vw); max-width: none; transform: translateX(100%); transition: transform 0.2s ease; box-shadow: -8px 0 24px rgb(0 0 0 / 0.35); }
+/* 改用容器查询（@container）按编辑器自身可用宽度切换抽屉，避免 1024px 叠 HA 256px 侧栏时容器仅 768px 却仍走三栏挤扁画布。 */
+@container fp-editor (max-width: 860px) {
+  .side { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: min(296px, 86cqi); max-width: none; transform: translateX(100%); transition: transform 0.2s ease; box-shadow: -8px 0 24px rgb(0 0 0 / 0.35); }
   .workspace.side-open .side { transform: none; }
   .side-toggle { display: inline-flex; position: absolute; top: 10px; right: 10px; z-index: 6; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; border: 1px solid var(--fp-line, #2f333b); border-radius: 999px; background: var(--fp-surface, #1b1e25); color: var(--fp-on-surface, #e8eaed); cursor: pointer; transition: right 0.2s ease; }
-  .side-toggle[aria-expanded="true"] { right: calc(min(296px, 86vw) + 10px); }
+  .side-toggle[aria-expanded="true"] { right: calc(min(296px, 86cqi) + 10px); }
   .canvas-hint { display: none; }
   /* 手机上顶栏折成三行要吃掉 140px：收窄按钮、去掉键盘提示（触屏没有快捷键），两行放得下 */
   .topbar { gap: 6px; padding: 6px 10px; }

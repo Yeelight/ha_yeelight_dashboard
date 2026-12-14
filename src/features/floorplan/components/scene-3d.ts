@@ -2141,13 +2141,15 @@ function buildLabelSprite(
     texture.anisotropy = 8;
     return texture;
   };
-  const darkText = paint(false);
-  const lightText = paint(true);
-  // 两套字色各画一张，按"此刻地面渲染出来是亮还是暗"切换（applyLabelNight）：
+  // 只绘制实际用到的字色纹理，避免未引用的 CanvasTexture 变成孤儿泄漏显存。
   // 白天地面被自然光照亮，深字更干净；夜里没开灯的房间是深褐的，只剩浅字读得出。
   // 开着灯的房间两种光线下地面都是亮的，始终用白天那一套。
-  const dayMap = darkFloor ? lightText : darkText;
-  const nightMap = darkFloor || !lit ? lightText : darkText;
+  const dayUsesLight = darkFloor;
+  const nightUsesLight = darkFloor || !lit;
+  const darkText = !dayUsesLight || !nightUsesLight ? paint(false) : undefined;
+  const lightText = dayUsesLight || nightUsesLight ? paint(true) : undefined;
+  const dayMap = (dayUsesLight ? lightText : darkText)!;
+  const nightMap = (nightUsesLight ? lightText : darkText)!;
   // depthTest: false + 高 renderOrder：名牌是"标注"而不是场景里的物体，
   // 被电视、柜子挡住就完全失去作用。
   // 关掉深度测试后它永远浮在最上层，像是贴在画面上的一层 UI 文字。
@@ -3484,13 +3486,18 @@ type Disposable = { dispose(): void };
 export function disposeObject3D(root: Object3D): void {
   const geometries = new Set<Disposable>();
   const materials = new Set<Disposable>();
+  const textures = new Set<Disposable>();
   root.traverse((child) => {
     const mesh = child as unknown as { geometry?: Disposable; material?: Disposable | Disposable[] };
     if (mesh.geometry) geometries.add(mesh.geometry);
     const material = mesh.material;
     if (Array.isArray(material)) material.forEach((item) => item && materials.add(item));
     else if (material) materials.add(material);
+    const labelMaps = (child.userData as { labelMaps?: { day?: Disposable; night?: Disposable } } | undefined)?.labelMaps;
+    if (labelMaps?.day && typeof labelMaps.day.dispose === "function") textures.add(labelMaps.day);
+    if (labelMaps?.night && typeof labelMaps.night.dispose === "function") textures.add(labelMaps.night);
   });
   geometries.forEach((geometry) => geometry.dispose());
   materials.forEach((material) => material.dispose());
+  textures.forEach((texture) => texture.dispose());
 }

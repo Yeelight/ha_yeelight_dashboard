@@ -10,6 +10,7 @@
 import { FloorplanDocDoor, FloorplanDocFloor, FloorplanDocFurniture, FloorplanDocument, FloorplanDocRoom, FloorplanDocWindow, FloorplanPoint } from "../../../domain/floorplan/types";
 import { FURNITURE_CATALOG, fixtureFootprint, isLightKey } from "../../../domain/floorplan/catalog";
 import { SNAP_TOLERANCE_M } from "../../../domain/floorplan/layer";
+import { localizeLanguage } from "../../../shared/i18n/index";
 import { clampFurnitureBaseHeight, clampFurnitureHeight } from "../../../domain/floorplan/parse";
 import { resolveWallThickness, WALL_THICKNESS_M } from "../../../domain/floorplan/geometry";
 import {
@@ -299,7 +300,8 @@ export function duplicateRoom(
   doc: FloorplanDocument,
   floorId: string,
   roomId: string,
-  offset: FloorplanPoint
+  offset: FloorplanPoint,
+  language?: string
 ): [FloorplanDocument, string | null] {
   const floor = doc.floors.find((candidate) => candidate.id === floorId);
   if (!floor) return [doc, null];
@@ -310,7 +312,7 @@ export function duplicateRoom(
   const copy: FloorplanDocRoom = {
     ...room,
     id,
-    name: room.name ? `${room.name} 副本` : undefined,
+    name: room.name ? localizeLanguage(language, "fp_editor.copy_suffix", { name: room.name }) : undefined,
     // 副本不该继承原房间的区域关联：两间房绑同一个区域会让灯光统计翻倍
     area: undefined,
     points: room.points.map((point) => [r3(point[0] + offset[0]), r3(point[1] + offset[1])] as FloorplanPoint)
@@ -328,7 +330,8 @@ export function duplicateRoom(
 export function duplicateSelection(
   doc: FloorplanDocument,
   floorId: string,
-  roomIds: string[]
+  roomIds: string[],
+  language?: string
 ): [FloorplanDocument, string[]] {
   let next = doc;
   const created: string[] = [];
@@ -337,7 +340,7 @@ export function duplicateSelection(
     const room = floor?.rooms.find((candidate) => candidate.id === roomId);
     if (!room) continue;
     const width = roomBounds(room).maxX - roomBounds(room).minX;
-    const [candidate, id] = duplicateRoom(next, floorId, roomId, [r3(width + 0.5), 0]);
+    const [candidate, id] = duplicateRoom(next, floorId, roomId, [r3(width + 0.5), 0], language);
     if (id) {
       next = candidate;
       created.push(id);

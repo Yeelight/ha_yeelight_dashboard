@@ -8,6 +8,9 @@
 // 长表单，避免右栏越堆越长（用户明确要求降低右栏负担）。
 import { html, nothing, type TemplateResult } from "lit";
 
+import { doorStateLabel, type DoorState } from "../../../domain/floorplan/appearance";
+import { localizeLanguage, type TranslationKey } from "../../../shared/i18n/index";
+
 export type ContextMenuTarget =
   | { kind: "room"; id: string }
   | { kind: "door"; id: string }
@@ -83,22 +86,26 @@ export function renderContextMenu(state: ContextMenuState, onPick: (item: Contex
 }
 
 /** 房间的右键菜单：改名 / 关联区域 / 地板与墙面 / 复制 / 标注字号 / 删除。 */
-export function roomMenu(options: {
-  areaNames: Array<{ id: string; name: string }>;
-  currentArea: string | null;
-  hasCopy: boolean;
-}): ContextMenuSection[] {
+export function roomMenu(
+  options: {
+    areaNames: Array<{ id: string; name: string }>;
+    currentArea: string | null;
+    hasCopy: boolean;
+  },
+  language?: string
+): ContextMenuSection[] {
+  const t = (key: TranslationKey) => localizeLanguage(language, key);
   return [
     {
-      title: "房间",
+      title: t("fp_editor.ctx_room"),
       items: [
-        { label: "重命名", icon: "mdi:rename-box", action: "rename-room" },
-        { label: "复制一间", icon: "mdi:content-duplicate", action: "duplicate-room", disabled: !options.hasCopy },
-        { label: "删除房间", icon: "mdi:delete-outline", action: "delete", danger: true, hint: "Del" }
+        { label: t("fp_editor.ctx_rename"), icon: "mdi:rename-box", action: "rename-room" },
+        { label: t("fp_editor.ctx_duplicate_room"), icon: "mdi:content-duplicate", action: "duplicate-room", disabled: !options.hasCopy },
+        { label: t("fp_editor.ctx_delete_room"), icon: "mdi:delete-outline", action: "delete", danger: true, hint: "Del" }
       ]
     },
     {
-      title: "关联 区域",
+      title: t("fp_editor.ctx_link_area"),
       items:
         options.areaNames.length > 0
           ? options.areaNames.slice(0, 8).map((area) => ({
@@ -107,29 +114,29 @@ export function roomMenu(options: {
               action: "assign-area",
               value: area.id
             }))
-          : [{ label: "还没有 区域", action: "noop", disabled: true }]
+          : [{ label: t("fp_editor.ctx_no_areas"), action: "noop", disabled: true }]
     },
     {
-      title: "外观",
-      items: [{ label: "地板与墙面…", icon: "mdi:texture-box", action: "style-room" }]
+      title: t("fp_editor.appearance"),
+      items: [{ label: t("fp_editor.ctx_floor_wall"), icon: "mdi:texture-box", action: "style-room" }]
     },
     {
-      title: "标注",
+      title: t("fp_editor.ctx_label"),
       items: [
-        { label: "标注字号 +", icon: "mdi:format-size", action: "label-bigger" },
-        { label: "标注字号 −", icon: "mdi:format-size", action: "label-smaller" },
-        { label: "重置标注字号", icon: "mdi:restore", action: "label-reset" }
+        { label: t("fp_editor.ctx_label_bigger"), icon: "mdi:format-size", action: "label-bigger" },
+        { label: t("fp_editor.ctx_label_smaller"), icon: "mdi:format-size", action: "label-smaller" },
+        { label: t("fp_editor.ctx_label_reset"), icon: "mdi:restore", action: "label-reset" }
       ]
     }
   ];
 }
 
 const DOOR_KIND_CYCLE = ["single", "double", "sliding", "opening"] as const;
-const DOOR_STATE_ITEMS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: "closed", label: "关闭" },
-  { value: "ajar", label: "半开" },
-  { value: "open", label: "全开" }
-];
+const DOOR_STATES_ORDER: readonly DoorState[] = ["closed", "ajar", "open"];
+
+function doorStateItems(language?: string): ReadonlyArray<{ value: string; label: string }> {
+  return DOOR_STATES_ORDER.map((state) => ({ value: state, label: doorStateLabel(state, language) }));
+}
 
 /**
  * 门窗菜单。
@@ -138,34 +145,36 @@ const DOOR_STATE_ITEMS: ReadonlyArray<{ value: string; label: string }> = [
  */
 export function fixtureMenu(
   kind: "door" | "window",
-  options: { hasEntity: boolean; doorState?: string; openingKind?: string }
+  options: { hasEntity: boolean; doorState?: string; openingKind?: string },
+  language?: string
 ): ContextMenuSection[] {
-  const widthPlus = { label: "宽度 +10cm", icon: "mdi:arrow-expand-horizontal", action: "width-plus" };
-  const widthMinus = { label: "宽度 −10cm", icon: "mdi:arrow-collapse-horizontal", action: "width-minus" };
+  const t = (key: TranslationKey) => localizeLanguage(language, key);
+  const widthPlus = { label: t("fp_editor.ctx_width_plus"), icon: "mdi:arrow-expand-horizontal", action: "width-plus" };
+  const widthMinus = { label: t("fp_editor.ctx_width_minus"), icon: "mdi:arrow-collapse-horizontal", action: "width-minus" };
   const subtype = options.openingKind ?? (kind === "door" ? "single" : "fixed");
   // 门洞不装扇、窗洞不装框：铰链、开向、开启状态、材质颜色都无从谈起
   const bare = subtype === "opening";
   const first =
     kind === "door"
       ? [
-          { label: "换门型", icon: "mdi:door-closed", action: "cycle-kind" },
+          { label: t("fp_editor.ctx_cycle_door"), icon: "mdi:door-closed", action: "cycle-kind" },
           ...(bare
             ? []
             : [
-                { label: subtype === "sliding" ? "停靠端换边" : "铰链换边", icon: "mdi:swap-horizontal", action: "flip-hinge" },
+                { label: subtype === "sliding" ? t("fp_editor.ctx_flip_slide") : t("fp_editor.ctx_flip_hinge"), icon: "mdi:swap-horizontal", action: "flip-hinge" },
                 // 推拉门沿轨道平移，没有"内开 / 外开"可言
                 ...(subtype === "sliding"
                   ? []
-                  : [{ label: "开向翻转（内/外开）", icon: "mdi:rotate-left", action: "flip-swing" }])
+                  : [{ label: t("fp_editor.ctx_flip_swing"), icon: "mdi:rotate-left", action: "flip-swing" }])
               ])
         ]
-      : [{ label: "换窗型", icon: "mdi:window-closed-variant", action: "cycle-kind" }];
+      : [{ label: t("fp_editor.ctx_cycle_window"), icon: "mdi:window-closed-variant", action: "cycle-kind" }];
   const doorState =
     kind === "door" && !bare
       ? [
           {
-            title: "开启",
-            items: DOOR_STATE_ITEMS.map((state) => ({
+            title: t("fp_editor.ctx_open_state"),
+            items: doorStateItems(language).map((state) => ({
               label: state.label,
               icon: (options.doorState ?? "closed") === state.value ? "mdi:check" : "mdi:circle-small",
               action: "set-door-state",
@@ -176,76 +185,84 @@ export function fixtureMenu(
       : [];
   return [
     {
-      title: kind === "door" ? "门" : "窗",
+      title: kind === "door" ? t("fp_editor.tool_door") : t("fp_editor.tool_window"),
       items: [
         ...first,
         widthPlus,
         widthMinus,
-        { label: "删除", icon: "mdi:delete-outline", action: "delete", danger: true, hint: "Del" }
+        { label: t("fp_editor.ctx_delete"), icon: "mdi:delete-outline", action: "delete", danger: true, hint: "Del" }
       ]
     },
     ...doorState,
     {
-      title: "属性",
+      title: t("fp_editor.ctx_props"),
       items: [
-        { label: options.hasEntity ? "更换绑定设备…" : "绑定设备…", icon: "mdi:devices", action: "bind-entity" },
-        ...(bare ? [] : [{ label: "颜色与材质…", icon: "mdi:palette-outline", action: "style-fixture" }]),
-        { label: "标注字号 +", icon: "mdi:format-size", action: "label-bigger" },
-        { label: "标注字号 −", icon: "mdi:format-size", action: "label-smaller" }
+        { label: t(options.hasEntity ? "fp_editor.ctx_change_entity" : "fp_editor.ctx_bind_entity"), icon: "mdi:devices", action: "bind-entity" },
+        ...(bare ? [] : [{ label: t("fp_editor.ctx_style_fixture"), icon: "mdi:palette-outline", action: "style-fixture" }]),
+        { label: t("fp_editor.ctx_label_bigger"), icon: "mdi:format-size", action: "label-bigger" },
+        { label: t("fp_editor.ctx_label_smaller"), icon: "mdi:format-size", action: "label-smaller" }
       ]
     }
   ];
 }
 
 /** 家具菜单：旋转 / 翻转 / 尺寸复位 / 绑设备 / 删除。 */
-export function furnitureMenu(options: { hasEntity: boolean; hasCustomSize: boolean }): ContextMenuSection[] {
+export function furnitureMenu(
+  options: { hasEntity: boolean; hasCustomSize: boolean },
+  language?: string
+): ContextMenuSection[] {
+  const t = (key: TranslationKey) => localizeLanguage(language, key);
   return [
     {
-      title: "家具",
+      title: t("fp_editor.tool_furniture"),
       items: [
-        { label: "旋转 90°", icon: "mdi:rotate-right", action: "rotate-90" },
-        { label: "旋转 15°", icon: "mdi:rotate-right", action: "rotate-15" },
-        { label: "翻转朝向", icon: "mdi:flip-horizontal", action: "flip-180" },
-        { label: "尺寸复位", icon: "mdi:restore", action: "size-reset", disabled: !options.hasCustomSize },
-        { label: "删除", icon: "mdi:delete-outline", action: "delete", danger: true, hint: "Del" }
+        { label: t("fp_editor.ctx_rotate_90"), icon: "mdi:rotate-right", action: "rotate-90" },
+        { label: t("fp_editor.ctx_rotate_15"), icon: "mdi:rotate-right", action: "rotate-15" },
+        { label: t("fp_editor.ctx_flip_180"), icon: "mdi:flip-horizontal", action: "flip-180" },
+        { label: t("fp_editor.ctx_size_reset"), icon: "mdi:restore", action: "size-reset", disabled: !options.hasCustomSize },
+        { label: t("fp_editor.ctx_delete"), icon: "mdi:delete-outline", action: "delete", danger: true, hint: "Del" }
       ]
     },
     {
-      title: "属性",
+      title: t("fp_editor.ctx_props"),
       items: [
-        { label: options.hasEntity ? "更换绑定设备…" : "绑定设备…", icon: "mdi:devices", action: "bind-entity" },
-        { label: "颜色与材质…", icon: "mdi:palette-outline", action: "style-fixture" },
-        { label: "重命名", icon: "mdi:rename-box", action: "rename-furniture" },
-        { label: "标注字号 +", icon: "mdi:format-size", action: "label-bigger" },
-        { label: "标注字号 −", icon: "mdi:format-size", action: "label-smaller" }
+        { label: t(options.hasEntity ? "fp_editor.ctx_change_entity" : "fp_editor.ctx_bind_entity"), icon: "mdi:devices", action: "bind-entity" },
+        { label: t("fp_editor.ctx_style_fixture"), icon: "mdi:palette-outline", action: "style-fixture" },
+        { label: t("fp_editor.ctx_rename"), icon: "mdi:rename-box", action: "rename-furniture" },
+        { label: t("fp_editor.ctx_label_bigger"), icon: "mdi:format-size", action: "label-bigger" },
+        { label: t("fp_editor.ctx_label_smaller"), icon: "mdi:format-size", action: "label-smaller" }
       ]
     }
   ];
 }
 
 /** 空白处菜单：视图与文档级动作。 */
-export function canvasMenu(options: {
-  canUndo: boolean;
-  canRedo: boolean;
-  hasSelection: boolean;
-  hasRooms: boolean;
-}): ContextMenuSection[] {
+export function canvasMenu(
+  options: {
+    canUndo: boolean;
+    canRedo: boolean;
+    hasSelection: boolean;
+    hasRooms: boolean;
+  },
+  language?: string
+): ContextMenuSection[] {
+  const t = (key: TranslationKey) => localizeLanguage(language, key);
   return [
     {
-      title: "视图",
+      title: t("fp_editor.ctx_view"),
       items: [
-        { label: "适配视图", icon: "mdi:fit-to-screen-outline", action: "fit-view", hint: "0" },
-        { label: "放大", icon: "mdi:magnify-plus-outline", action: "zoom-in", hint: "+" },
-        { label: "缩小", icon: "mdi:magnify-minus-outline", action: "zoom-out", hint: "−" }
+        { label: t("fp_editor.ctx_fit_view"), icon: "mdi:fit-to-screen-outline", action: "fit-view", hint: "0" },
+        { label: t("fp_editor.ctx_zoom_in"), icon: "mdi:magnify-plus-outline", action: "zoom-in", hint: "+" },
+        { label: t("fp_editor.ctx_zoom_out"), icon: "mdi:magnify-minus-outline", action: "zoom-out", hint: "−" }
       ]
     },
     {
-      title: "编辑",
+      title: t("fp_editor.ctx_edit"),
       items: [
-        { label: "撤销", icon: "mdi:undo", action: "undo", disabled: !options.canUndo, hint: "Ctrl+Z" },
-        { label: "重做", icon: "mdi:redo", action: "redo", disabled: !options.canRedo, hint: "Ctrl+Shift+Z" },
-        { label: "全选", icon: "mdi:select-all", action: "select-all", disabled: !options.hasRooms },
-        { label: "取消选择", icon: "mdi:close-circle-outline", action: "clear-selection", disabled: !options.hasSelection, hint: "Esc" }
+        { label: t("fp_editor.undo"), icon: "mdi:undo", action: "undo", disabled: !options.canUndo, hint: "Ctrl+Z" },
+        { label: t("fp_editor.redo"), icon: "mdi:redo", action: "redo", disabled: !options.canRedo, hint: "Ctrl+Shift+Z" },
+        { label: t("fp_editor.ctx_select_all"), icon: "mdi:select-all", action: "select-all", disabled: !options.hasRooms },
+        { label: t("fp_editor.ctx_clear_selection"), icon: "mdi:close-circle-outline", action: "clear-selection", disabled: !options.hasSelection, hint: "Esc" }
       ]
     }
   ];
