@@ -47,7 +47,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
-            gh release create "$RELEASE_TAG" --generate-notes --title "Yeelight Dashboard $RELEASE_TAG"
+          version=$(node -p 'require("./package.json").version')
+          test "$RELEASE_TAG" = "v$version"
+          awk -v key="[$version]" '/^## / { active = ($2 == key); next } active && /^### Added/ { exit } active { print }' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q 'HACS' "$RUNNER_TEMP/notes.md"
           node scripts/package-release.mjs
-          gh release upload "$RELEASE_TAG" dist/yeelight_dashboard.zip#yeelight_dashboard.zip --clobber
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/yeelight_dashboard.zip --clobber
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --title "Yeelight Dashboard $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md" dist/yeelight_dashboard.zip
+          fi

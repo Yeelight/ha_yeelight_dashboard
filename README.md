@@ -2,6 +2,8 @@
 
 [English](README.md) | [中文](README_zh.md)
 
+[v0.1.5 release notes](CHANGELOG.md) · [Download the complete HACS package](https://github.com/Yeelight/ha_yeelight_dashboard/releases/tag/v0.1.5)
+
 Yeelight Dashboard is a Home Assistant Community Dashboard Strategy that generates a complete HA-native Yeelight home dashboard from standard Home Assistant registries and `hass.states`.
 
 It is not a backend device integration, not a runtime dependency on `ha_yeelight_cards`, and not a direct port of the legacy panel runtime.

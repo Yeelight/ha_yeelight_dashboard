@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-15
+
+### Highlights
+
+- Faster local room detection, authenticated `/media/local` floorplan loading and clearer save errors. The editor now supports English. The 3D view releases unused textures, and setup avoids duplicate scenes.
+- 本地户型识别提速，支持带认证加载 `/media/local` 户型图，保存失败会明确提示。编辑器支持英文，3D 视图释放闲置纹理，向导避免重复创建场景。
+- Install the complete `yeelight_dashboard.zip` via HACS. 请通过 HACS 安装完整压缩包；独立 HA 的配置方式见仓库说明。
+
 ### Added
 - Floorplan editor: "Detect rooms without AI" traces the walls of an uploaded plan image in the browser and offers the enclosed regions as dashed outlines; adopting them turns each one into a room on the current floor. Nothing is uploaded.
 - Floorplan editor: image recognition goes through Home Assistant by default. The bundled Extended OpenAI Conversation integration (2.0.3, shipped with the image) is configured from the editor itself — provider preset, endpoint, API key and vision model are saved into a Home Assistant config entry through the new `lucore_floorplan.ai_status` and `ai_configure` services (administrators only; the key never lives in the browser).

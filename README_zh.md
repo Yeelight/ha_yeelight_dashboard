@@ -2,6 +2,8 @@
 
 [English](README.md) | [中文](README_zh.md)
 
+[v0.1.5 更新说明](CHANGELOG.md) · [下载完整 HACS 安装包](https://github.com/Yeelight/ha_yeelight_dashboard/releases/tag/v0.1.5)
+
 Yeelight Dashboard 是一个 Home Assistant Community Dashboard Strategy，用标准 HA registry 和 `hass.states` 自动生成完整的易来家庭中枢仪表盘。
 
 它不是后端设备集成，不运行时依赖 `ha_yeelight_cards`，也不是旧版 Panel runtime 的原样搬运。

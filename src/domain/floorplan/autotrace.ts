@@ -186,6 +186,11 @@ function toGray(image: RgbaImage): Uint8Array {
   const total = width * height;
   const gray = new Uint8Array(total);
   for (let i = 0, p = 0; i < total; i++, p += 4) {
+    if (data[p + 3] === 255) {
+      // 不透明像素（绝大多数）直接加权，结果与下面通式完全相同
+      gray[i] = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
+      continue;
+    }
     const a = clamp(data[p + 3] | 0, 0, 255);
     let r = data[p] | 0;
     let g = data[p + 1] | 0;
@@ -287,9 +292,17 @@ function minPool(gray: Uint8Array, width: number, height: number, factor: number
 
 function transpose(src: Uint8Array, width: number, height: number): Uint8Array {
   const out = new Uint8Array(width * height);
-  for (let y = 0; y < height; y++) {
-    const base = y * width;
-    for (let x = 0; x < width; x++) out[x * height + y] = src[base + x];
+  // 32×32 分块转置：块内跨行读写都落在同几十条缓存行里，比整行逐像素跨行写快得多
+  const tile = 32;
+  for (let y0 = 0; y0 < height; y0 += tile) {
+    const y1 = Math.min(y0 + tile, height);
+    for (let x0 = 0; x0 < width; x0 += tile) {
+      const x1 = Math.min(x0 + tile, width);
+      for (let y = y0; y < y1; y++) {
+        const base = y * width;
+        for (let x = x0; x < x1; x++) out[x * height + y] = src[base + x];
+      }
+    }
   }
   return out;
 }
@@ -369,25 +382,68 @@ function finalizeCoverage(band: Band): void {
 }
 
 /**
- * 按行（或列）扫一遍，得到两组线带：
- *  - raw：原始墨段组成的线带（一段真实画出来的线）；
- *  - bridged：同一行里间距 ≤ k 的墨段桥接后组成的线带（门洞两侧的墙接成一条）。
+ * 每个像素在竖直方向上所在连续墨段的长度（含自身，非墨为 0）。
+ * 线厚 = 采样点向上、向下的连续墨长度之和 + 1；横扫竖墙的横断面时向上/向下会一路走完整条竖墙，
+ * 逐像素现场走一遍在 2048² 上要走近两亿步（CI 上识图超 2 秒的根因），所以先两遍线性扫描把它算成表，采样时 O(1) 查。
  */
+function verticalInkDepth(ink: Uint8Array, width: number, height: number): Int32Array {
+  const out = new Int32Array(width * height);
+  for (let x = 0; x < width; x++) out[x] = ink[x];
+  for (let y = 1; y < height; y++) {
+    const base = y * width;
+    const prev = base - width;
+    for (let x = 0; x < width; x++) out[base + x] = ink[base + x] ? out[prev + x] + 1 : 0;
+  }
+  // 自下而上把「向下」的长度并进去；向下的长度只依赖下一行，用两行缓冲就够
+  let below = new Int32Array(width);
+  let current = new Int32Array(width);
+  const last = (height - 1) * width;
+  for (let x = 0; x < width; x++) below[x] = ink[last + x];
+  for (let y = height - 2; y >= 0; y--) {
+    const base = y * width;
+    for (let x = 0; x < width; x++) {
+      const down = ink[base + x] ? below[x] + 1 : 0;
+      current[x] = down;
+      out[base + x] = down ? out[base + x] + down - 1 : 0;
+    }
+    const swap = below;
+    below = current;
+    current = swap;
+  }
+  return out;
+}
+
+/** 每个像素在水平方向上所在连续墨段的长度（含自身，非墨为 0），给竖扫（转置后）量线厚用。 */
+function horizontalInkDepth(ink: Uint8Array, width: number, height: number): Int32Array {
+  const out = new Int32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const base = y * width;
+    let run = 0;
+    for (let x = 0; x < width; x++) {
+      run = ink[base + x] ? run + 1 : 0;
+      out[base + x] = run;
+    }
+    run = 0;
+    for (let x = width - 1; x >= 0; x--) {
+      run = ink[base + x] ? run + 1 : 0;
+      if (run) out[base + x] += run - 1;
+    }
+  }
+  return out;
+}
+
 /**
- * 一段墨的线厚：沿线取几处采样，量垂直于线方向的连续墨长度，取中位数（采样点正好压在交叉线上时不会被带偏）。
- * buf 是按线方向排好的（竖线已经转置），所以垂直方向就是「相邻的线」。
+ * 一段墨的线厚：沿线取几处采样，量垂直于线方向的连续墨长度（查 depth 表），取中位数（采样点正好压在交叉线上时不会被带偏）。
+ * buf 是按线方向排好的（竖线已经转置）；dir=0 时线是行、采样点在原图里是 (pos, run.c)，depth 是竖向墨段表；
+ * dir=1 时线是列、采样点是 (run.c, pos)，depth 是横向墨段表、行宽是 lineCount。
  */
-function measureThickness(buf: Uint8Array, lineLen: number, lineCount: number, run: LineRun): number {
+function measureThickness(depth: Int32Array, lineLen: number, lineCount: number, run: LineRun, dir: 0 | 1): number {
   const samples: number[] = [];
   const span = run.e - run.s;
   const count = Math.min(5, span);
   for (let i = 0; i < count; i++) {
     const pos = run.s + (((i + 0.5) * span) / count) | 0;
-    let up = 0;
-    while (run.c - up - 1 >= 0 && buf[(run.c - up - 1) * lineLen + pos] !== 0) up++;
-    let down = 0;
-    while (run.c + down + 1 < lineCount && buf[(run.c + down + 1) * lineLen + pos] !== 0) down++;
-    samples.push(1 + up + down);
+    samples.push(dir === 0 ? depth[run.c * lineLen + pos] : depth[pos * lineCount + run.c]);
   }
   samples.sort((a, b) => a - b);
   return samples[samples.length >> 1];
@@ -400,7 +456,7 @@ function measureThickness(buf: Uint8Array, lineLen: number, lineCount: number, r
  *    桥接规则：碎片之间不互接（文字笔画连不成线），两段长线的线厚要相近（贴墙放的家具细线不往粗墙上接），
  *    中间夹的碎片只是过渡（门弧、压在墙线端头上的文字不会把接力断掉）。
  */
-function extractBands(buf: Uint8Array, lineLen: number, lineCount: number, dir: 0 | 1, k: number): { bridged: Band[]; raw: Band[] } {
+function extractBands(buf: Uint8Array, lineLen: number, lineCount: number, dir: 0 | 1, k: number, depth: Int32Array): { bridged: Band[]; raw: Band[] } {
   const bridged: Band[] = [];
   const raw: Band[] = [];
   let openBridged: Band[] = [];
@@ -418,7 +474,7 @@ function extractBands(buf: Uint8Array, lineLen: number, lineCount: number, dir: 
         do p++;
         while (p < lineLen && buf[base + p] !== 0);
         const run: LineRun = { c, s, e: p, ink: p - s, thickness: 1 };
-        run.thickness = measureThickness(buf, lineLen, lineCount, run);
+        run.thickness = measureThickness(depth, lineLen, lineCount, run, dir);
         lineRuns.push(run);
       } else p++;
     }
@@ -646,22 +702,26 @@ function sealWindows(walls: Band[], thinLines: Band[], lineLen: number, mask: Ui
   }
 }
 
-function dilate(mask: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+function dilate(mask: Uint8Array, width: number, height: number, radius: number, box: Box): Uint8Array {
   if (radius <= 0) return mask;
   const tmp = new Uint8Array(width * height);
   const out = new Uint8Array(width * height);
-  for (let y = 0; y < height; y++) {
+  // 横向只会把 mask 包围盒里的行往外扩；竖向最多再往外扫 radius 行、radius 列
+  const yEnd = Math.min(height - 1, box.y1 + radius);
+  const xLo = Math.max(0, box.x0 - radius);
+  const xHi = Math.min(width - 1, box.x1 + radius);
+  for (let y = box.y0; y <= box.y1; y++) {
     const base = y * width;
-    for (let x = 0; x < width; x++) {
+    for (let x = box.x0; x <= box.x1; x++) {
       if (!mask[base + x]) continue;
       const from = Math.max(0, x - radius);
       const to = Math.min(width - 1, x + radius);
       for (let i = from; i <= to; i++) tmp[base + i] = 1;
     }
   }
-  for (let y = 0; y < height; y++) {
+  for (let y = box.y0; y <= yEnd; y++) {
     const base = y * width;
-    for (let x = 0; x < width; x++) {
+    for (let x = xLo; x <= xHi; x++) {
       if (!tmp[base + x]) continue;
       const from = Math.max(0, y - radius);
       const to = Math.min(height - 1, y + radius);
@@ -671,6 +731,50 @@ function dilate(mask: Uint8Array, width: number, height: number, radius: number)
   return out;
 }
 
+/** 像素包围盒（含端点） */
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** 掩膜里为 1 的像素的包围盒；一个都没有返回 null */
+function boundsOf(mask: Uint8Array, width: number, height: number): Box | null {
+  let y0 = -1;
+  let y1 = -1;
+  let x0 = width;
+  let x1 = -1;
+  for (let y = 0; y < height; y++) {
+    const base = y * width;
+    let first = -1;
+    for (let x = 0; x < width; x++) {
+      if (mask[base + x]) {
+        first = x;
+        break;
+      }
+    }
+    if (first < 0) continue;
+    let last = width - 1;
+    while (!mask[base + last]) last--;
+    if (y0 < 0) y0 = y;
+    y1 = y;
+    if (first < x0) x0 = first;
+    if (last > x1) x1 = last;
+  }
+  return y0 < 0 ? null : { x0, y0, x1, y1 };
+}
+
+/** 包围盒四边各外扩 by 像素并裁到图内 */
+function expandBox(box: Box, by: number, width: number, height: number): Box {
+  return {
+    x0: Math.max(0, box.x0 - by),
+    y0: Math.max(0, box.y0 - by),
+    x1: Math.min(width - 1, box.x1 + by),
+    y1: Math.min(height - 1, box.y1 + by)
+  };
+}
+
 interface Component {
   id: number;
   area: number;
@@ -678,65 +782,105 @@ interface Component {
   minY: number;
   maxX: number;
   maxY: number;
+  maxDist: number;
   seedX: number;
   seedY: number;
 }
 
+/** 扫描线泛洪里「已压栈、还没展开」的段首标记；labels 的其他取值是 0（未访问）、-1（室外）、≥1（区域号） */
+const QUEUED = -2;
+
 /** 从四边泛洪得室外（label = -1），其余非墙 4 连通域逐个标号（label ≥ 1）；墙像素保持 0。 */
-function labelRegions(mask: Uint8Array, width: number, height: number): { labels: Int32Array; components: Component[] } {
+function labelRegions(mask: Uint8Array, width: number, height: number, box: Box | null = null): { labels: Int32Array; components: Component[] } {
   const total = width * height;
   const labels = new Int32Array(total);
-  const stack = new Int32Array(total);
   const components: Component[] = [];
-  const flood = (start: number, label: number, comp: Component | null) => {
-    let top = 0;
-    stack[top++] = start;
-    labels[start] = label;
-    while (top > 0) {
-      const idx = stack[--top];
-      const x = idx % width;
-      const y = (idx / width) | 0;
-      if (comp) {
-        comp.area++;
-        if (x < comp.minX) comp.minX = x;
-        if (x > comp.maxX) comp.maxX = x;
-        if (y < comp.minY) comp.minY = y;
-        if (y > comp.maxY) comp.maxY = y;
-      }
-      if (x > 0 && !mask[idx - 1] && labels[idx - 1] === 0) {
-        labels[idx - 1] = label;
-        stack[top++] = idx - 1;
-      }
-      if (x < width - 1 && !mask[idx + 1] && labels[idx + 1] === 0) {
-        labels[idx + 1] = label;
-        stack[top++] = idx + 1;
-      }
-      if (y > 0 && !mask[idx - width] && labels[idx - width] === 0) {
-        labels[idx - width] = label;
-        stack[top++] = idx - width;
-      }
-      if (y < height - 1 && !mask[idx + width] && labels[idx + width] === 0) {
-        labels[idx + width] = label;
-        stack[top++] = idx + width;
+  // 给了墨的包围盒就只泛洪盒子里面：盒外的像素只可能是室外，直接标 -1，四边泛洪改成从盒子的四条边起。
+  // 盒子的边在墨的外侧至少 1 像素，盒内的室外整片都连得到盒边，所以结果与全图泛洪完全一样
+  let x0 = 0;
+  let y0 = 0;
+  let x1 = width - 1;
+  let y1 = height - 1;
+  if (box) {
+    x0 = box.x0;
+    y0 = box.y0;
+    x1 = box.x1;
+    y1 = box.y1;
+    labels.fill(-1, 0, y0 * width);
+    labels.fill(-1, (y1 + 1) * width, total);
+    for (let y = y0; y <= y1; y++) {
+      const base = y * width;
+      labels.fill(-1, base, base + x0);
+      labels.fill(-1, base + x1 + 1, base + width);
+    }
+  }
+  // 扫描线泛洪：一次填满一整段连续像素，再把上下两行里与这段同列、还没访问的自由像素各压一个段首。
+  // 连通关系与逐像素泛洪完全一致，但省掉了每个像素的行列换算和绝大部分压栈。
+  const stack = new Int32Array((x1 - x0 + 1) * (y1 - y0 + 1));
+  let top = 0;
+  const pushRuns = (from: number, to: number) => {
+    let inRun = false;
+    for (let i = from; i <= to; i++) {
+      if (labels[i] === 0 && !mask[i]) {
+        if (!inRun) {
+          stack[top++] = i;
+          labels[i] = QUEUED;
+        }
+        inRun = true;
+      } else {
+        inRun = false;
       }
     }
   };
-  for (let x = 0; x < width; x++) {
-    if (!mask[x] && labels[x] === 0) flood(x, -1, null);
-    const bottom = (height - 1) * width + x;
+  const flood = (start: number, label: number, comp: Component | null) => {
+    top = 0;
+    stack[top++] = start;
+    labels[start] = QUEUED;
+    while (top > 0) {
+      const idx = stack[--top];
+      // 段首可能已被别的段填掉了
+      if (labels[idx] !== QUEUED) continue;
+      const rowStart = idx - (idx % width);
+      const y = (rowStart / width) | 0;
+      const rowEnd = rowStart + width - 1;
+      let l = idx;
+      while (l > rowStart && !mask[l - 1] && labels[l - 1] === 0) l--;
+      let r = idx;
+      while (r < rowEnd && !mask[r + 1] && labels[r + 1] === 0) r++;
+      labels.fill(label, l, r + 1);
+      if (comp) {
+        comp.area += r - l + 1;
+        if (l - rowStart < comp.minX) comp.minX = l - rowStart;
+        if (r - rowStart > comp.maxX) comp.maxX = r - rowStart;
+        if (y < comp.minY) comp.minY = y;
+        if (y > comp.maxY) comp.maxY = y;
+      }
+      if (y > 0) pushRuns(l - width, r - width);
+      if (y < height - 1) pushRuns(l + width, r + width);
+    }
+  };
+  for (let x = x0; x <= x1; x++) {
+    const upper = y0 * width + x;
+    if (!mask[upper] && labels[upper] === 0) flood(upper, -1, null);
+    const bottom = y1 * width + x;
     if (!mask[bottom] && labels[bottom] === 0) flood(bottom, -1, null);
   }
-  for (let y = 0; y < height; y++) {
-    if (!mask[y * width] && labels[y * width] === 0) flood(y * width, -1, null);
-    const right = y * width + width - 1;
+  for (let y = y0; y <= y1; y++) {
+    const left = y * width + x0;
+    if (!mask[left] && labels[left] === 0) flood(left, -1, null);
+    const right = y * width + x1;
     if (!mask[right] && labels[right] === 0) flood(right, -1, null);
   }
-  for (let i = 0; i < total; i++) {
-    if (mask[i] || labels[i] !== 0) continue;
-    const id = components.length + 1;
-    const comp: Component = { id, area: 0, minX: width, minY: height, maxX: 0, maxY: 0, seedX: i % width, seedY: (i / width) | 0 };
-    components.push(comp);
-    flood(i, id, comp);
+  for (let y = y0; y <= y1; y++) {
+    const base = y * width;
+    for (let x = x0; x <= x1; x++) {
+      const i = base + x;
+      if (mask[i] || labels[i] !== 0) continue;
+      const id = components.length + 1;
+      const comp: Component = { id, area: 0, minX: width, minY: height, maxX: 0, maxY: 0, seedX: x, seedY: y, maxDist: 0 };
+      components.push(comp);
+      flood(i, id, comp);
+    }
   }
   return { labels, components };
 }
@@ -747,79 +891,159 @@ function labelRegions(mask: Uint8Array, width: number, height: number): { labels
  * 效果是窄于约 2px 的细颈断开（标注线与墙之间的缝、抗锯齿留下的 1px 缝），否则描出的轮廓带着细长触须、包含关系也判不准；
  * 正常房间只是蜕掉一层再长回来，边界不变。
  */
-function openRegions(labels: Int32Array, dist: Int32Array, width: number, height: number): { labels: Int32Array; components: Component[] } {
+function openRegions(labels: Int32Array, dist: Int32Array, width: number, height: number, box: Box): { labels: Int32Array; components: Component[]; seeds: number[][] } {
   const total = width * height;
   const blocked = new Uint8Array(total);
-  for (let i = 0; i < total; i++) if (labels[i] === 0 || dist[i] < OPEN_MIN_DIST) blocked[i] = 1;
-  const opened = labelRegions(blocked, width, height);
-  const out = opened.labels;
-  // 蜕掉的那层在 labelRegions 里算「墙」，先记成无主（-1），下一步由相邻的核心认领
-  for (let i = 0; i < total; i++) if (blocked[i] && labels[i] > 0) out[i] = -1;
-  for (let y = 0; y < height; y++) {
+  // 只扫墨包围盒盖住的行：盒外全是室外（-1）、离墙又远，不会被蜕层也不会被认领
+  for (let y = box.y0; y <= box.y1; y++) {
     const base = y * width;
-    for (let x = 0; x < width; x++) {
-      const idx = base + x;
-      const id = out[idx];
-      if (id <= 0) continue;
-      const old = labels[idx];
-      const comp = opened.components[id - 1];
-      for (let dy = -1; dy <= 1; dy++) {
-        const ny = y + dy;
-        if (ny < 0 || ny >= height) continue;
-        for (let dx = -1; dx <= 1; dx++) {
-          const nx = x + dx;
-          if (nx < 0 || nx >= width || (dx === 0 && dy === 0)) continue;
-          const n = ny * width + nx;
-          if (labels[n] !== old || out[n] >= 0) continue;
-          out[n] = id;
-          if (nx < comp.minX) comp.minX = nx;
-          if (nx > comp.maxX) comp.maxX = nx;
-          if (ny < comp.minY) comp.minY = ny;
-          if (ny > comp.maxY) comp.maxY = ny;
-        }
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = base + x;
+      if (labels[i] === 0 || dist[i] < OPEN_MIN_DIST) blocked[i] = 1;
+    }
+  }
+  const opened = labelRegions(blocked, width, height, box);
+  const out = opened.labels;
+  // 蜕掉的那层在 labelRegions 里算「墙」，先记成无主（-1），下一步由紧挨着的核心像素认领
+  const shed: number[] = [];
+  for (let y = box.y0; y <= box.y1; y++) {
+    const base = y * width;
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = base + x;
+      if (blocked[i] && labels[i] > 0) {
+        out[i] = -1;
+        shed.push(i);
       }
     }
   }
-  // 蜕掉一层再长回来后面积要重算；封水像素标回 0（labelRegions 把它们和室外一起泛洪成了 -1）
-  for (const comp of opened.components) comp.area = 0;
-  for (let i = 0; i < total; i++) {
-    if (dist[i] === 0) out[i] = 0;
-    else if (out[i] > 0) opened.components[out[i] - 1].area++;
+  // 只看蜕掉的像素自己：认领它的是 8 邻域里行序最靠前、同一个原始区域的那个核心像素，
+  // 和逐个核心像素扫邻居「先到先得」的结果一样，但不用把每个房间像素的 8 个邻居都查一遍
+  for (const idx of shed) {
+    const y = (idx / width) | 0;
+    const x = idx - y * width;
+    const old = labels[idx];
+    let claimer = -1;
+    for (let dy = -1; dy <= 1 && claimer < 0; dy++) {
+      const ny = y + dy;
+      if (ny < 0 || ny >= height) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = x + dx;
+        if (nx < 0 || nx >= width) continue;
+        const n = ny * width + nx;
+        if (out[n] > 0 && labels[n] === old) {
+          claimer = n;
+          break;
+        }
+      }
+    }
+    if (claimer < 0) continue;
+    const id = out[claimer];
+    out[idx] = id;
+    const comp = opened.components[id - 1];
+    if (x < comp.minX) comp.minX = x;
+    if (x > comp.maxX) comp.maxX = x;
+    if (y < comp.minY) comp.minY = y;
+    if (y > comp.maxY) comp.maxY = y;
   }
-  return opened;
+  // 面积和最大墙距在这一遍光栅扫描里按区域号累加到定长数组，免得逐像素去改对象字段；封水像素标回 0
+  // （labelRegions 把它们和室外一起泛洪成了 -1）。顺便把紧挨封水层的候选像素（dist ≤ 4 ⇔ 自己或 8 邻域里有封水像素）
+  // 按区域号、按光栅序收成 seeds，后面描轮廓前的认领只用扫这些像素
+  const comps = opened.components;
+  const areas = new Int32Array(comps.length);
+  const maxDists = new Int32Array(comps.length);
+  const seeds: number[][] = comps.map(() => []);
+  for (let y = box.y0; y <= box.y1; y++) {
+    const base = y * width;
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = base + x;
+      const d = dist[i];
+      if (d === 0) {
+        out[i] = 0;
+        continue;
+      }
+      const c = out[i] - 1;
+      if (c < 0) continue;
+      areas[c]++;
+      if (d > maxDists[c]) maxDists[c] = d;
+      if (d <= 4) seeds[c].push(i);
+    }
+  }
+  for (let c = 0; c < comps.length; c++) {
+    comps[c].area = areas[c];
+    comps[c].maxDist = maxDists[c];
+  }
+  return { labels: out, components: comps, seeds };
 }
 
-function distanceToWall(mask: Uint8Array, width: number, height: number): Int32Array {
+function distanceToWall(mask: Uint8Array, width: number, height: number, box: Box | null): Int32Array {
   const total = width * height;
-  const dist = new Int32Array(total);
   const INF = 1 << 28;
-  for (let i = 0; i < total; i++) dist[i] = mask[i] ? 0 : INF;
-  for (let y = 0; y < height; y++) {
+  const dist = new Int32Array(total).fill(INF);
+  // 只在调用方给的包围盒（墙线外包盒外扩过）外扩 1 像素的带里算：带外的像素只属于室外、离墙至少 2 格，它们的距离值没人读；
+  // 带内任意像素到最近墙线的 3-4 chamfer 传播路径不会出带，所以带内的值与全图计算完全相同
+  if (!box) return dist;
+  const top = box.y0;
+  const bottom = box.y1;
+  const left = box.x0;
+  const right = box.x1;
+  for (let y = top; y <= bottom; y++) {
     const base = y * width;
-    for (let x = 0; x < width; x++) {
+    for (let x = left; x <= right; x++) if (mask[base + x]) dist[base + x] = 0;
+  }
+  if (top < 0) return dist;
+  const y0 = Math.max(0, top - 1);
+  const y1 = Math.min(height - 1, bottom + 1);
+  const x0 = Math.max(0, left - 1);
+  const x1 = Math.min(width - 1, right + 1);
+  for (let y = y0; y <= y1; y++) {
+    const base = y * width;
+    for (let x = x0; x <= x1; x++) {
       const idx = base + x;
       let d = dist[idx];
       if (d === 0) continue;
-      if (x > 0 && dist[idx - 1] + 3 < d) d = dist[idx - 1] + 3;
+      if (x > 0) {
+        const v = dist[idx - 1] + 3;
+        if (v < d) d = v;
+      }
       if (y > 0) {
-        if (dist[idx - width] + 3 < d) d = dist[idx - width] + 3;
-        if (x > 0 && dist[idx - width - 1] + 4 < d) d = dist[idx - width - 1] + 4;
-        if (x < width - 1 && dist[idx - width + 1] + 4 < d) d = dist[idx - width + 1] + 4;
+        const up = idx - width;
+        let v = dist[up] + 3;
+        if (v < d) d = v;
+        if (x > 0) {
+          v = dist[up - 1] + 4;
+          if (v < d) d = v;
+        }
+        if (x < width - 1) {
+          v = dist[up + 1] + 4;
+          if (v < d) d = v;
+        }
       }
       dist[idx] = d;
     }
   }
-  for (let y = height - 1; y >= 0; y--) {
+  for (let y = y1; y >= y0; y--) {
     const base = y * width;
-    for (let x = width - 1; x >= 0; x--) {
+    for (let x = x1; x >= x0; x--) {
       const idx = base + x;
       let d = dist[idx];
       if (d === 0) continue;
-      if (x < width - 1 && dist[idx + 1] + 3 < d) d = dist[idx + 1] + 3;
+      if (x < width - 1) {
+        const v = dist[idx + 1] + 3;
+        if (v < d) d = v;
+      }
       if (y < height - 1) {
-        if (dist[idx + width] + 3 < d) d = dist[idx + width] + 3;
-        if (x < width - 1 && dist[idx + width + 1] + 4 < d) d = dist[idx + width + 1] + 4;
-        if (x > 0 && dist[idx + width - 1] + 4 < d) d = dist[idx + width - 1] + 4;
+        const down = idx + width;
+        let v = dist[down] + 3;
+        if (v < d) d = v;
+        if (x < width - 1) {
+          v = dist[down + 1] + 4;
+          if (v < d) d = v;
+        }
+        if (x > 0) {
+          v = dist[down - 1] + 4;
+          if (v < d) d = v;
+        }
       }
       dist[idx] = d;
     }
@@ -1025,46 +1249,63 @@ function deriveParams(width: number, height: number, k: number): PipelineParams 
 }
 
 /** 加厚后的墙体掩膜按 4 连通分块，只留最大块以及不小于它 25% 的块：孤立的家具轮廓、图签框不在主墙网上。 */
-function keepMainWallNetwork(sealed: Uint8Array, width: number, height: number): void {
+/** 加厚后的墙体掩膜按 4 连通分块，只留最大块以及不小于它 25% 的块：孤立的家具轮廓、图签框不在主墙网上。 */
+function keepMainWallNetwork(sealed: Uint8Array, width: number, height: number, box: Box | null): void {
   const total = width * height;
-  const seen = new Uint8Array(total);
+  const x0 = box ? box.x0 : 0;
+  const y0 = box ? box.y0 : 0;
+  const x1 = box ? box.x1 : width - 1;
+  const y1 = box ? box.y1 : height - 1;
+  // 每个封水像素记所属墙网编号（1 起），只记每个墙网的像素数，不存像素列表；封水像素都在包围盒里，只扫盒子
+  const compId = new Int32Array(total);
   const stack = new Int32Array(total);
-  const members: number[][] = [];
-  for (let i = 0; i < total; i++) {
-    if (!sealed[i] || seen[i]) continue;
-    const list: number[] = [];
-    let top = 0;
-    stack[top++] = i;
-    seen[i] = 1;
-    while (top > 0) {
-      const idx = stack[--top];
-      list.push(idx);
-      const x = idx % width;
-      const y = (idx / width) | 0;
-      if (x > 0 && sealed[idx - 1] && !seen[idx - 1]) {
-        seen[idx - 1] = 1;
-        stack[top++] = idx - 1;
+  const sizes: number[] = [];
+  for (let y = y0; y <= y1; y++) {
+    const base = y * width;
+    for (let x = x0; x <= x1; x++) {
+      const i = base + x;
+      if (!sealed[i] || compId[i]) continue;
+      const id = sizes.length + 1;
+      let size = 0;
+      let top = 0;
+      stack[top++] = i;
+      compId[i] = id;
+      while (top > 0) {
+        const idx = stack[--top];
+        size++;
+        const x = idx % width;
+        const y = (idx / width) | 0;
+        if (x > 0 && sealed[idx - 1] && !compId[idx - 1]) {
+          compId[idx - 1] = id;
+          stack[top++] = idx - 1;
+        }
+        if (x < width - 1 && sealed[idx + 1] && !compId[idx + 1]) {
+          compId[idx + 1] = id;
+          stack[top++] = idx + 1;
+        }
+        if (y > 0 && sealed[idx - width] && !compId[idx - width]) {
+          compId[idx - width] = id;
+          stack[top++] = idx - width;
+        }
+        if (y < height - 1 && sealed[idx + width] && !compId[idx + width]) {
+          compId[idx + width] = id;
+          stack[top++] = idx + width;
+        }
       }
-      if (x < width - 1 && sealed[idx + 1] && !seen[idx + 1]) {
-        seen[idx + 1] = 1;
-        stack[top++] = idx + 1;
-      }
-      if (y > 0 && sealed[idx - width] && !seen[idx - width]) {
-        seen[idx - width] = 1;
-        stack[top++] = idx - width;
-      }
-      if (y < height - 1 && sealed[idx + width] && !seen[idx + width]) {
-        seen[idx + width] = 1;
-        stack[top++] = idx + width;
-      }
+      sizes.push(size);
     }
-    members.push(list);
   }
+  if (sizes.length < 2) return;
   let largest = 0;
-  for (const list of members) if (list.length > largest) largest = list.length;
-  for (const list of members) {
-    if (list.length >= MIN_WALL_COMPONENT_RATIO * largest) continue;
-    for (const idx of list) sealed[idx] = 0;
+  for (const s of sizes) if (s > largest) largest = s;
+  const keep = new Uint8Array(sizes.length);
+  for (let c = 0; c < sizes.length; c++) if (sizes[c] >= MIN_WALL_COMPONENT_RATIO * largest) keep[c] = 1;
+  for (let y = y0; y <= y1; y++) {
+    const base = y * width;
+    for (let x = x0; x <= x1; x++) {
+      const id = compId[base + x];
+      if (id && !keep[id - 1]) sealed[base + x] = 0;
+    }
   }
 }
 
@@ -1083,31 +1324,28 @@ function runPipeline(gray: Uint8Array, width: number, height: number, threshold:
   }
   const inkRatio = total > 0 ? inkCount / total : 0;
   const inkT = transpose(ink, width, height);
-  const horizontal = extractBands(ink, width, height, 0, params.k);
-  const vertical = extractBands(inkT, height, width, 1, params.k);
+  const horizontal = extractBands(ink, width, height, 0, params.k, verticalInkDepth(ink, width, height));
+  const vertical = extractBands(inkT, height, width, 1, params.k, horizontalInkDepth(ink, width, height));
   const mask = new Uint8Array(total);
   markSeeds(horizontal.bridged, width);
   markSeeds(vertical.bridged, height);
   const wallRef = mainWallThickness([horizontal.bridged, vertical.bridged]);
   acceptDirection(horizontal.bridged, horizontal.raw, width, wallRef, mask, width, height, params);
   acceptDirection(vertical.bridged, vertical.raw, height, wallRef, mask, width, height, params);
-  const sealed = dilate(mask, width, height, params.thicken);
-  keepMainWallNetwork(sealed, width, height);
-  const dist = distanceToWall(sealed, width, height);
-  const { labels, components } = openRegions(labelRegions(sealed, width, height).labels, dist, width, height);
+  // 后面几步只在墨的包围盒外扩几像素的范围内有意义：封水层不会超出墨包围盒外扩 thicken，蜕层/认领再往外 1 格，
+  // 所以各步拿到的盒子边都在墨的外侧，结果与全图计算完全一致
+  const maskBox = boundsOf(mask, width, height);
+  const full: Box = { x0: 0, y0: 0, x1: width - 1, y1: height - 1 };
+  const box = maskBox ? expandBox(maskBox, params.thicken + 2, width, height) : full;
+  const sealed = dilate(mask, width, height, params.thicken, maskBox ?? full);
+  keepMainWallNetwork(sealed, width, height, box);
+  const dist = distanceToWall(sealed, width, height, box);
+  const { labels, components, seeds } = openRegions(labelRegions(sealed, width, height, box).labels, dist, width, height, box);
   const short = Math.min(width, height);
   let maxRadius = 0;
   const radiusOf = new Float64Array(components.length);
   for (let ci = 0; ci < components.length; ci++) {
-    const comp = components[ci];
-    let maxDist = 0;
-    for (let y = comp.minY; y <= comp.maxY; y++) {
-      const base = y * width;
-      for (let x = comp.minX; x <= comp.maxX; x++) {
-        if (labels[base + x] === comp.id && dist[base + x] > maxDist) maxDist = dist[base + x];
-      }
-    }
-    const radius = maxDist / 3;
+    const radius = components[ci].maxDist / 3;
     radiusOf[ci] = radius;
     if (radius > maxRadius) maxRadius = radius;
   }
@@ -1117,7 +1355,7 @@ function runPipeline(gray: Uint8Array, width: number, height: number, threshold:
   // 描轮廓前把候选紧贴的、加厚时被盖住但原始不是墙的像素还给候选：从候选边界出发在封水层里向外泛洪，最多走 thicken 步
   // （8 邻域，所以直角不会被啃成斜角），碰到原始墙线就停。轮廓因此贴着墙线内侧而不是加厚后的边；
   // 双线墙之间被封水盖住的白缝只在洞口处被还回来两三个像素，不会被整条划进房间。两个候选夹着的封水像素先到先得。
-  const grown = Int32Array.from(labels);
+  const grown = labels.slice();
   const depthOf = new Int16Array(width * height);
   const frontier: number[] = [];
   const claim = (idx: number, id: number, depth: number) => {
@@ -1144,16 +1382,13 @@ function runPipeline(gray: Uint8Array, width: number, height: number, threshold:
     if (left && down) claim(idx + width - 1, id, depth);
     if (right && down) claim(idx + width + 1, id, depth);
   };
+  // 只有紧挨着封水层的候选像素才 claim 得到东西；seeds 是 openRegions 按区域、按光栅序收好的这些像素，
+  // 逐候选按表扫描和逐像素扫包围盒的认领顺序完全一致；多出来的 spread 调用（封水邻居已被认领）在 claim 里直接返回
   for (let ci = 0; ci < components.length; ci++) {
-    const comp = components[ci];
     if (radiusOf[ci] < minRadius) continue;
     frontier.length = 0;
-    for (let y = comp.minY; y <= comp.maxY; y++) {
-      const base = y * width;
-      for (let x = comp.minX; x <= comp.maxX; x++) {
-        if (labels[base + x] === comp.id) spread(base + x, comp.id);
-      }
-    }
+    const comp = components[ci];
+    for (const idx of seeds[ci]) spread(idx, comp.id);
     while (frontier.length > 0) spread(frontier.pop() as number, comp.id);
   }
   for (let ci = 0; ci < components.length; ci++) {
@@ -1328,6 +1563,15 @@ export function autotraceFloorplan(image: RgbaImage, options: AutotraceOptions =
       return r >= CANDIDATE_INK_MIN && r <= CANDIDATE_INK_MAX;
     });
     if (tried.length === 0) tried = [clamp(otsu, 1, 254)];
+    // 墨像素数相同的阈值得到的是同一张墨掩膜（纯黑白线稿上 7 档阈值全是同一张图），只保留最暗的那档：结果完全一样，低分辨率评估少算几遍
+    const seenInkCounts = new Set<number>();
+    tried = tried.filter((t) => {
+      let count = 0;
+      for (let i = 0; i < t; i++) count += hist[i];
+      if (seenInkCounts.has(count)) return false;
+      seenInkCounts.add(count);
+      return true;
+    });
   }
   const pairs: Array<{ threshold: number; k: number }> = [];
   for (const t of tried) for (const k of gaps) pairs.push({ threshold: t, k });
